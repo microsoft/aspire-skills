@@ -71,7 +71,7 @@ tools:
 pre-agent-steps:
   - name: Generate read-only GitHub token
     id: github-read-token
-    uses: actions/create-github-app-token@v3.3.0
+    uses: actions/create-github-app-token@v3.4.0
     with:
       client-id: ${{ secrets.ASPIRE_BOT_APP_ID }}
       private-key: ${{ secrets.ASPIRE_BOT_PRIVATE_KEY }}
@@ -195,7 +195,7 @@ jobs:
       - name: Generate read-only publication audit token
         id: publication-read-token
         if: needs.safe_outputs.outputs.created_pr_number != '' || needs.safe_outputs.outputs.created_pr_url != ''
-        uses: actions/create-github-app-token@v3.3.0
+        uses: actions/create-github-app-token@v3.4.0
         with:
           client-id: ${{ secrets.ASPIRE_BOT_APP_ID }}
           private-key: ${{ secrets.ASPIRE_BOT_PRIVATE_KEY }}
