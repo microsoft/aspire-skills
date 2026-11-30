@@ -1575,12 +1575,13 @@ function listResourceCommands(entry, input) {
                 && record.status === "running" && !entry.discoveryStale && !modelForRecord(entry, record)?.stale,
             ...(unavailable ? { unavailableReason: "Run commands with secret or dynamically loaded inputs in the canvas." } : {}),
             ...(!unavailable && privateIdentity ? { unavailableReason: "Run commands with private identity or argument metadata in the canvas." } : {}),
-            arguments: inputs.filter((item) => !item.inputType.toLowerCase().includes("secret")).map((item) => ({
+            arguments: command.argumentInputs.filter((item) => !item.inputType.toLowerCase().includes("secret")).map((item) => ({
                 name: text(item.name, 120), label: text(item.label, 240), description: text(item.description),
                 inputType: text(item.inputType, 80), required: item.required, disabled: item.disabled,
                 ...(item.maxLength ? { maxLength: item.maxLength } : {}),
                 allowCustomChoice: item.allowCustomChoice,
-                options: item.options.map((option) => ({ value: text(option.value), label: text(option.label) })),
+                options: item.dynamicLoading ? []
+                    : item.options.map((option) => ({ value: text(option.value), label: text(option.label) })),
             })),
         });
     }
@@ -1622,7 +1623,9 @@ async function runAgentResourceCommand(entry, request) {
         resourceName: target.resource.name,
         commandName: target.command.name,
         ...(result.ok ? { message: "The resource command completed. See the canvas Output panel for details." }
-            : { error: "The resource command failed or could not run. If it started, see the canvas Output panel." }),
+            : { error: result.errorCode === "apphost_busy"
+                ? "Another operation is running for this AppHost. Wait for it to finish before retrying."
+                : "The resource command failed or could not run. If it started, see the canvas Output panel." }),
         ...(result.errorCode ? { errorCode: result.errorCode } : {}),
     };
 }
@@ -1811,7 +1814,8 @@ async function runResourceCommand(entry, request, { agentSignature } = {}) {
         return {
             ok: false,
             status: ["apphost_busy", "command_inputs_changed"].includes(error?.code) ? 409 : 500,
-            ...(error?.code === "command_inputs_changed" ? { errorCode: error.code } : {}),
+            ...(error?.code === "command_inputs_changed" || (agentSignature && error?.code === "apphost_busy")
+                ? { errorCode: error.code } : {}),
             error: (agentSignature ? publicAgentCommandText : publicCommandText)(
                 entry, record, error?.message || error, 1000, sensitiveValues),
         };

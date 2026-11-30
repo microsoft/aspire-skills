@@ -78,7 +78,8 @@ filtered by `appHostId` and `resourceName`. It returns sanitized identities and
 non-secret argument metadata without defaults. Use the exact returned identities
 with `run_resource_command`, providing `appHostId`, `resourceName`, `commandName`,
 and any `arguments`. Commands with secret or dynamically loaded inputs must be
-run in the canvas instead.
+run in the canvas instead. Listing uses the declared input metadata, not
+cached dynamically loaded choices.
 
 The provider rejects stale targets, unavailable commands, and invalid arguments.
 Start commands run directly. For other commands, the first call returns

@@ -496,6 +496,56 @@ test("agent commands refuse secrets, dynamic inputs, invalid targets, arguments 
     assert.equal(h.commandCalls().length, 0);
 });
 
+test("agent listing never exposes cached dynamic command input metadata", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [
+        { name: "region", inputType: "Choice", options: ["east", "west"] },
+        { name: "target", inputType: "Choice", dynamicLoading: { dependsOnInputs: ["region"] } },
+    ];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    h.controls.loader = () => ok([
+        { name: "region", inputType: "Choice", options: ["loaded-private-region"] },
+        { name: "target", inputType: "Choice", options: ["loaded-private-target"] },
+        { name: "extra", inputType: "Text", label: "loaded-private-label" },
+    ]);
+    assert.equal((await h.request(opened, "/api/command-inputs", {
+        ...request, arguments: { region: "east" },
+    })).ok, true);
+    const listed = clone(await h.action("list_resource_commands", { appHostId: request.appHostId }));
+    assert.equal(listed.commands[0].agentRunnable, false);
+    assert.doesNotMatch(JSON.stringify(listed), /loaded-private/);
+    assert.deepEqual(listed.commands[0].arguments.find((item) => item.name === "region").options.map((item) => item.value), ["east", "west"]);
+    assert.deepEqual(listed.commands[0].arguments.find((item) => item.name === "target").options, []);
+});
+
+test("agent command reports AppHost lock contention without exposing other operation details", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const started = deferred();
+    const release = deferred();
+    h.controls.executor = async () => { started.resolve(); await release.promise; return ok({ completed: true }); };
+    const operation = h.request(opened, "/api/command", { ...request, arguments: {} });
+    let confirmation;
+    try {
+        await started.promise;
+        confirmation = await h.action("run_resource_command", request);
+        assert.equal(confirmation.requiresConfirmation, true);
+        const result = await h.action("run_resource_command", { ...request, confirmationToken: confirmation.confirmationToken });
+        assert.equal(result.ok, false);
+        assert.equal(result.status, 409);
+        assert.equal(result.errorCode, "apphost_busy");
+        assert.match(result.error, /another operation.*wait/i);
+        assert.equal(h.commandCalls().length, 1);
+    } finally {
+        release.resolve();
+        await operation;
+    }
+    assert.equal((await h.action("run_resource_command", { ...request, confirmationToken: confirmation.confirmationToken })).ok, false);
+});
+
 test("confirmation cannot authorize another AppHost or a restarted runtime", async (t) => {
     let pid = 123;
     const h = await harness(t, {
