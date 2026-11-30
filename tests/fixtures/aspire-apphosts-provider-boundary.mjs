@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import * as http from "node:http";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve, toNamespacedPath } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { SourceTextModule, SyntheticModule, createContext } from "node:vm";
 import { test } from "node:test";
@@ -552,6 +552,46 @@ test("dot-prefixed workspace AppHosts remain visible and open source without adm
     assert.match(rejected.error, /outside the current workspace/);
     assert.equal(h.canvasOpens.length, 1, "outside source must not open an editor");
 });
+
+for (const target of ["discovered", "requested", "runtime-file"]) {
+    test(`Windows long-path workspace keeps running resources for ${target} AppHosts`, { skip: process.platform !== "win32" }, async (t) => {
+        const root = await mkdtemp(join(tmpdir(), "aspire-long-path-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const workingDirectory = join(root, "workspace");
+        const appHostPath = join(workingDirectory, "Demo.AppHost", "AppHost.cs");
+        const outside = join(root, "workspace-other", "AppHost.cs");
+        await mkdir(dirname(appHostPath), { recursive: true });
+        await writeFile(appHostPath, "// Synthetic AppHost");
+        const runningPath = target === "runtime-file" ? join(dirname(appHostPath), "Demo.AppHost.csproj") : appHostPath;
+        const h = await harness(t, {
+            workingDirectory: toNamespacedPath(workingDirectory),
+            cliOverride: async (args) => {
+                if (args[0] === "ls") return ok([{ path: appHostPath, status: "buildable" }]);
+                if (args[0] === "ps") return ok([runningPath, outside].map((path) => ({
+                    appHostPath: path, status: "running",
+                })));
+            },
+        });
+        const input = {
+            viewMode: "workspace",
+            ...(target !== "discovered" ? { appHostPath: join("Demo.AppHost", "AppHost.cs") } : {}),
+        };
+        const open = await h.open("long-path", input);
+        const assertRunning = (state) => {
+            assert.equal(state.roots.length, 1, "outside hosts and duplicate idle candidates stay hidden");
+            assert.equal(state.roots[0].kind, "apphost-running");
+            assert.ok(allNodes(state.roots).some((node) => node.resourceName === "api"));
+        };
+        assertRunning((await h.request(open, "/api/state")).state);
+        const { state } = await h.request(open, "/api/state");
+        assert.equal((await h.request(open, "/api/open-source", { appHostId: state.roots[0].appHostId })).ok, true);
+        assert.equal(h.canvasOpens[0].input.path, "Demo.AppHost/AppHost.cs");
+        await h.request(open, "/api/mode", { viewMode: "global" });
+        await h.request(open, "/api/mode", { viewMode: "workspace" });
+        assertRunning((await h.request(open, "/api/state")).state);
+        assert.equal(h.calls.some(({ args }) => args[0] === "start"), false);
+    });
+}
 
 test("switching view mode publishes an empty tree before the new mode loads", async (t) => {
     const workspaceRefresh = deferred();

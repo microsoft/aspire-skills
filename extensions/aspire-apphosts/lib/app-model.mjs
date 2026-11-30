@@ -168,8 +168,15 @@ export function buildTerminalAttachCommand({
     return tokens.join(" ");
 }
 
-function normalizePathKey(value) {
+function comparablePath(value) {
     const normalized = normalize(String(value ?? ""));
+    return process.platform === "win32"
+        ? normalized.replace(/^\\\\\?\\(?=[a-z]:\\)/i, "")
+        : normalized;
+}
+
+function normalizePathKey(value) {
+    const normalized = comparablePath(value);
     return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
@@ -183,10 +190,14 @@ export function stableId(value) {
 }
 
 export function isPathWithin(candidate, parent) {
-    const candidatePath = normalizePathKey(resolve(candidate));
-    const parentPath = normalizePathKey(resolve(parent));
+    const candidatePath = pathKey(candidate);
+    const parentPath = pathKey(parent);
     const pathRelative = relative(parentPath, candidatePath);
     return pathRelative !== ".." && !pathRelative.startsWith(`..${sep}`) && !isAbsolute(pathRelative);
+}
+
+export function relativePath(from, to) {
+    return relative(comparablePath(from), comparablePath(to));
 }
 
 function findJsonEnd(text, start) {
@@ -881,7 +892,7 @@ function homeRelativeLocation(directory) {
     if (!home || !isPathWithin(directory, home)) {
         return undefined;
     }
-    const rest = relative(home, directory).split(sep).filter(Boolean).join("/");
+    const rest = relativePath(home, directory).split(sep).filter(Boolean).join("/");
     return rest ? `~/${rest}` : "~";
 }
 

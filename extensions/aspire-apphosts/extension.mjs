@@ -7,7 +7,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import { openSystemBrowser } from "./lib/browser.mjs";
 import { createWorkspaceDiscoveryCache } from "./lib/workspace-discovery.mjs";
@@ -43,6 +43,7 @@ import {
     redactAbsolutePaths,
     redactKnownPaths,
     redactText,
+    relativePath,
     relativizeWorkspacePaths,
     resolveRequestedAppHostPath,
     runWithOptionalFlagFallback,
@@ -725,7 +726,7 @@ function relativeWorkspacePath(directory, appHostPath) {
     if (!isPathWithin(appHostPath, directory)) {
         return undefined;
     }
-    const value = relative(directory, appHostPath);
+    const value = relativePath(directory, appHostPath);
     return value.split(sep).join("/");
 }
 
@@ -1975,7 +1976,7 @@ async function openAppHostSource(entry, appHostId) {
             }
         }
     }
-    const sourceRelativePath = relative(entry.workingDirectory, sourcePath).split(sep).join("/");
+    const sourceRelativePath = relativePath(entry.workingDirectory, sourcePath).split(sep).join("/");
     if (typeof sessionRef?.rpc?.canvas?.open !== "function") {
         return { ok: false, error: "The editor canvas is unavailable." };
     }
