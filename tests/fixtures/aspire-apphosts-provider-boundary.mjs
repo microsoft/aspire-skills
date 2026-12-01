@@ -192,7 +192,7 @@ test("workspace discovery reuses cached ls until AppHost files change or the use
     await h.request(opened, "/api/state");
     assert.equal(lsCount(), 1);
 
-    // `/api/state` waits for the tick's refresh and runs discovery again, so both must hit the cache.
+    // `/api/state` either joins the tick's refresh or runs its own, so every refresh in the loop must hit the cache.
     for (let i = 0; i < 3; i++) {
         await h.tick();
         await h.request(opened, "/api/state");

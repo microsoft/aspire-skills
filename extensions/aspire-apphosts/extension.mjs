@@ -56,7 +56,8 @@ const CANVAS_ID = "aspire-apphosts";
 const DEFAULT_INSTANCE = "aspire-apphosts-main";
 const UI_DIR = new URL("./ui/", import.meta.url);
 const UI_ROOT = fileURLToPath(UI_DIR);
-// Discovery polls are cheap safety nets; running AppHosts push changes through describe streams.
+// Polls are a cheap safety net: they rerun `ps` and reuse the cached `ls` result. Running AppHosts
+// push changes through describe streams.
 const POLL_INTERVAL_MS = 30_000;
 const VIEWER_IDLE_GRACE_MS = 10_000;
 const STREAM_PUBLISH_DEBOUNCE_MS = 200;
