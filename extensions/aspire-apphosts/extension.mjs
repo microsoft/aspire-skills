@@ -839,10 +839,10 @@ async function loadWorkspaceCandidates(entry, directory = entry.workingDirectory
         paths: fallbackPaths,
         value: {
             candidates,
-            warning: result.ok
-                ? "The Aspire CLI returned invalid workspace discovery output."
-                : candidates.length > 0 || cacheable
-                    ? null
+            warning: candidates.length > 0 || cacheable
+                ? null
+                : result.ok
+                    ? "The Aspire CLI returned invalid workspace discovery output."
                     : privateError(entry, result.error || "Workspace AppHost discovery failed."),
         },
     };

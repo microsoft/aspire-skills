@@ -312,6 +312,46 @@ for (const [name, broken] of [
     });
 }
 
+for (const [name, broken, cached] of [
+    ["invalid ls output", { ok: true, code: 0, stdout: "not JSON", stderr: "" }, false],
+    ["an unsupported ls", fail("Unrecognized command or argument 'ls'."), true],
+]) {
+    test(`${name} falls back to root AppHosts without a warning`, async (t) => {
+        const workspace = await mkdtemp(join(tmpdir(), "aspire-fallback-"));
+        t.after(() => rm(workspace, { recursive: true, force: true }));
+        const target = join(workspace, "apphost.ts");
+        await writeFile(target, "// Synthetic AppHost fixture.\n");
+        const h = await harness(t, {
+            workingDirectory: workspace,
+            cliOverride: (args) => args[0] === "ps" ? ok([]) : args[0] === "ls" ? clone(broken) : undefined,
+        });
+        const lsCount = () => h.calls.filter(({ args }) => args[0] === "ls").length;
+        const opened = await h.open("fallback-workspace", { viewMode: "workspace" });
+        const { state } = await h.request(opened, "/api/state");
+        assert.equal(state.error, null);
+        assert.deepEqual(state.roots.map((node) => node.appHostId), [model.createStoppedAppHost(target).id]);
+
+        const calls = lsCount();
+        await h.tick();
+        await h.request(opened, "/api/state");
+        assert.equal(lsCount() > calls, !cached, cached ? "an unsupported ls is cached" : "invalid output is retried");
+    });
+}
+
+test("an unsupported ls in a workspace without AppHosts shows no warning", async (t) => {
+    const workspace = await mkdtemp(join(tmpdir(), "aspire-unsupported-"));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const h = await harness(t, {
+        workingDirectory: workspace,
+        cliOverride: (args) => args[0] === "ps" ? ok([])
+            : args[0] === "ls" ? fail("Unrecognized command or argument 'ls'.") : undefined,
+    });
+    const opened = await h.open("unsupported-workspace", { viewMode: "workspace" });
+    const { state } = await h.request(opened, "/api/state");
+    assert.equal(state.error, null);
+    assert.deepEqual(state.roots, []);
+});
+
 test("AppHosts rejects network targets before stat, readdir, or target-file reads", async () => {
     const url = new URL("../../extensions/aspire-apphosts/lib/app-model.mjs", import.meta.url);
     const context = createContext({ Buffer, process, URL, setTimeout, clearTimeout });
