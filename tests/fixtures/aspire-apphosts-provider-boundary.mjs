@@ -1514,9 +1514,18 @@ test("an idle workspace panel releases its workspace watcher until a view reconn
     });
     const opened = await h.open("idle-workspace", { viewMode: "workspace" });
     await waitUntil(() => h.controls.workspaceWatchers() > 0);
+    const roots = (await h.request(opened, "/api/state")).state.roots.map((node) => node.appHostId);
+    assert.ok(roots.length > 0);
     h.fireIdleTimers();
     assert.equal(h.controls.workspaceWatchers(), 0, "an idle panel must not keep watching AppHost files");
-    await h.request(opened, "/api/state");
+    // Without a watched workspace, discovery still runs ls in the panel's own directory.
+    const paused = await h.request(opened, "/api/state");
+    const refreshed = await h.request(opened, "/api/refresh", {});
+    for (const { status, state } of [paused, refreshed]) {
+        assert.equal(status, 200);
+        assert.equal(state.error, null);
+        assert.deepEqual(state.roots.map((node) => node.appHostId), roots);
+    }
     assert.equal(h.controls.workspaceWatchers(), 0, "requests while paused must not reacquire the watcher");
     const events = await sse(h, opened);
     t.after(() => events.close());
