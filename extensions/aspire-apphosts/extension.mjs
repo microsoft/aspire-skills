@@ -1535,7 +1535,8 @@ function publicCommandText(entry, record, value, max, sensitiveValues, workingDi
     );
 }
 
-// A command log item keeps the directory it ran in, which differs from the panel's after the panel moves.
+// Items that record the directory they ran in are redacted against it, because the panel may have
+// moved since; other items use the panel's current directory.
 function publicCommandLogText(entry, item, value, max) {
     return publicCommandText(entry, item.record, value, max, item.sensitiveValues, item.workingDirectory);
 }

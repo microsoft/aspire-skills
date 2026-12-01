@@ -10,8 +10,8 @@ import {
     isAppHostDiscoveryInput,
 } from "../extensions/aspire-apphosts/lib/workspace-discovery.mjs";
 
-// Real-watch tests change only workspace-root entries, so they also cover platforms where the
-// cache watches just the root.
+// Real-watch tests change only entries directly inside the workspace, or the workspace itself, so
+// they also cover platforms where the cache watches just the root.
 
 function fakeWatch() {
     const watchers = [];
