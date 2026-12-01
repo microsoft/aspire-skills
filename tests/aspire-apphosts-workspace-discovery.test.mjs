@@ -377,7 +377,7 @@ test("directory renames invalidate discovery without treating existing unrelated
     cache.release("a");
 });
 
-test("ancestor aspire.config.json changes invalidate discovery and ancestor watchers close on release", async () => {
+test("ancestor aspire.config.json changes invalidate discovery, and an ancestor watcher error closes every watcher and discards the cache", async () => {
     const { watch, watchers } = fakeWatch();
     const cache = createWorkspaceDiscoveryCache({ recursiveWatch: true, watch, debounceMs: 5 });
     const workspace = join(tmpdir(), "outer", "inner", "repo");
