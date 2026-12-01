@@ -283,6 +283,9 @@ function ownStream(endpoint, key, secret, kind, start) {
                         },
                         onExit: finish,
                     });
+                    // The subscription that created this broker has finished. Stopping destroys this socket
+                    // before `ready`, so the subscriber retries and owns a broker with its own `start`.
+                    if (!handle) return stop();
                     if (stopped) handle.kill();
                 }
                 send(socket, { ready: true, seq });
@@ -374,10 +377,11 @@ export function shareCliStream({
         const nonce = randomBytes(32).toString("hex");
         const current = createConnection(endpoint);
         socket = current;
+        const timedOut = () => finish({ code: null, error: "Timed out authenticating the shared Aspire stream." });
+        // Any byte resets an idle timeout, so an unauthenticated peer gets an absolute one.
+        const authenticationTimer = setTimeout(timedOut, CONNECT_TIMEOUT_MS);
+        authenticationTimer.unref?.();
         current.once("connect", () => send(current, { nonce }));
-        current.setTimeout(CONNECT_TIMEOUT_MS, () => {
-            finish({ code: null, error: "Timed out authenticating the shared Aspire stream." });
-        });
         receive(current, (frame) => {
             if (finished || killed) return;
             if (!authenticated) {
@@ -385,6 +389,9 @@ export function shareCliStream({
                     throw new Error("Shared Aspire stream server authentication failed.");
                 }
                 authenticated = true;
+                clearTimeout(authenticationTimer);
+                // A verified broker can replay a large cache before `ready`, so it only has to keep making progress.
+                current.setTimeout(CONNECT_TIMEOUT_MS, timedOut);
                 send(current, { proof: proof(secret, "client", key, nonce, frame.nonce) });
             } else if (typeof frame.line === "string") {
                 if (Number.isSafeInteger(frame.seq)) lastSeq = Math.max(lastSeq, frame.seq);
@@ -413,7 +420,7 @@ export function shareCliStream({
         });
         current.once("error", async (error) => {
             if (killed || finished) return;
-            // The broker can stop between authentication and `ready`; take over instead of failing.
+            // The broker can stop at any point before `ready`, including during the handshake; take over instead of failing.
             if (!ready && (error.code === "ECONNRESET" || error.code === "EPIPE")) return retry();
             if (error.code !== "ENOENT" && error.code !== "ECONNREFUSED") {
                 finish({ code: null, error: `Shared Aspire stream connection failed: ${error.code ?? error.message}.` });
@@ -426,7 +433,8 @@ export function shareCliStream({
                     const now = lstatSync(endpoint);
                     if (now.ino === socketInfo.ino && now.mtimeMs === socketInfo.mtimeMs) unlinkSync(endpoint);
                 }
-                await ownStream(endpoint, key, secret, kind, start);
+                // A broker outlives a subscription that gives up, so only a live subscription starts its command.
+                await ownStream(endpoint, key, secret, kind, (observers) => (finished ? null : start(observers)));
             } catch (listenError) {
                 if (!["EADDRINUSE", "ENOENT"].includes(listenError.code)) {
                     finish({ code: null, error: `Unable to start shared Aspire streams: ${listenError.message}` });
@@ -436,6 +444,7 @@ export function shareCliStream({
             retry();
         });
         current.once("close", (hadError) => {
+            clearTimeout(authenticationTimer);
             if (killed || finished || receivedExit || hadError) return;
             // Until `ready`, the broker has not admitted this subscriber and may have stopped.
             if (!ready) return retry();

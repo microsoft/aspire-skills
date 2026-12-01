@@ -6,7 +6,7 @@ import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { createSharedCliRunner, shareCliStream } from "../extensions/aspire-apphosts/lib/shared-stream.mjs";
 import { streamProcess } from "../extensions/aspire-apphosts/lib/app-model.mjs";
 
@@ -94,6 +94,44 @@ async function listenAt(t, endpoint, onConnection) {
         for (const socket of sockets) socket.destroy();
         await new Promise((done) => server.close(done));
     });
+}
+
+// Stands in for a broker that proves the shared secret; `onAdmit` decides what follows a valid client proof.
+async function fakeBroker(t, directory, identity, onAdmit) {
+    const secret = randomBytes(32).toString("hex");
+    await writeFile(join(directory, "secret"), secret, { mode: 0o600 });
+    const { key, endpoint } = streamEndpoint(directory, secret, identity);
+    const prove = (role, clientNonce, serverNonce) => createHmac("sha256", secret)
+        .update(`${role}\0${key}\0${clientNonce}\0${serverNonce}`).digest("hex");
+    const broker = { connections: 0, admitted: 0 };
+    await listenAt(t, endpoint, (socket) => {
+        const index = broker.connections++;
+        const serverNonce = randomBytes(32).toString("hex");
+        let pending = "";
+        let clientNonce;
+        let admitted = false;
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk) => {
+            pending += chunk;
+            let newline;
+            while (!admitted && (newline = pending.indexOf("\n")) >= 0) {
+                const frame = JSON.parse(pending.slice(0, newline));
+                pending = pending.slice(newline + 1);
+                if (!clientNonce) {
+                    clientNonce = frame.nonce;
+                    socket.write(`${JSON.stringify({ nonce: serverNonce, proof: prove("server", clientNonce, serverNonce) })}\n`);
+                } else if (frame.proof !== prove("client", clientNonce, serverNonce)) {
+                    socket.destroy();
+                    return;
+                } else {
+                    admitted = true;
+                    broker.admitted++;
+                    onAdmit(socket, index);
+                }
+            }
+        });
+    });
+    return broker;
 }
 
 test("separate processes share one stream, replay latest state, and release only the final subscriber", { timeout: 15_000 }, async (t) => {
@@ -894,37 +932,10 @@ test("a subscriber rejects a broker proof replayed from another connection", { t
 test("a subscriber that reconnects before ready starts at the new broker's sequence", { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "acs-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
-    const secret = randomBytes(32).toString("hex");
-    await writeFile(join(directory, "secret"), secret, { mode: 0o600 });
-    const { key, endpoint } = streamEndpoint(directory, secret, "reconnect");
-    const prove = (role, clientNonce, serverNonce) => createHmac("sha256", secret)
-        .update(`${role}\0${key}\0${clientNonce}\0${serverNonce}`).digest("hex");
-    let connections = 0;
-    await listenAt(t, endpoint, (socket) => {
-        const first = connections++ === 0;
-        const serverNonce = randomBytes(32).toString("hex");
-        let pending = "";
-        let clientNonce;
-        socket.setEncoding("utf8");
-        socket.on("data", (chunk) => {
-            pending += chunk;
-            let index;
-            while ((index = pending.indexOf("\n")) >= 0) {
-                const frame = JSON.parse(pending.slice(0, index));
-                pending = pending.slice(index + 1);
-                if (!clientNonce) {
-                    clientNonce = frame.nonce;
-                    socket.write(`${JSON.stringify({ nonce: serverNonce, proof: prove("server", clientNonce, serverNonce) })}\n`);
-                } else if (frame.proof !== prove("client", clientNonce, serverNonce)) {
-                    socket.destroy();
-                } else if (first) {
-                    // This broker replays a late position and then stops before admitting the subscriber.
-                    socket.end(`${JSON.stringify({ line: '{"name":"api"}', seq: 50 })}\n`);
-                } else {
-                    socket.write(`${JSON.stringify({ ready: true, seq: 2 })}\n`);
-                }
-            }
-        });
+    const broker = await fakeBroker(t, directory, "reconnect", (socket, index) => {
+        // The first broker replays a late position and then stops before admitting the subscriber.
+        if (index === 0) socket.end(`${JSON.stringify({ line: '{"name":"api"}', seq: 50 })}\n`);
+        else socket.write(`${JSON.stringify({ ready: true, seq: 2 })}\n`);
     });
     let ready = false;
     const handle = shareCliStream({
@@ -934,7 +945,7 @@ test("a subscriber that reconnects before ready starts at the new broker's seque
     });
     t.after(() => handle.kill());
     await waitUntil(() => ready);
-    assert.equal(connections, 2);
+    assert.equal(broker.connections, 2);
     assert.equal(handle.mark(), 2, "reconciliation starts from the admitting broker's position");
 });
 
@@ -955,4 +966,109 @@ test("a runner subscription killed before the CLI resolves never prepares a shar
     assert.equal(streams, 0);
     assert.equal(handle.mark(), null);
     assert.deepEqual(await readdir(directory), [], "no shared secret or endpoint is created");
+});
+
+test("a broker left by a finished subscription does not start its command for a later subscriber", { timeout: 20_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const starts = [];
+    const first = new Promise((done) => shareCliStream({
+        directory, identity: "abandoned", kind: "describe",
+        start() { starts.push("first"); return { kill() {} }; },
+        onExit: done,
+    }));
+    // Blocking past the connection deadline makes the first subscription create its broker and
+    // give up before it is admitted, so the broker outlives it.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5_100);
+    assert.match((await first).error, /Timed out connecting/);
+
+    let ready = false;
+    const second = shareCliStream({
+        directory, identity: "abandoned", kind: "describe",
+        start() { starts.push("second"); return { kill() {} }; },
+        onReady: () => { ready = true; },
+    });
+    t.after(() => second.kill());
+    await waitUntil(() => ready);
+    assert.deepEqual(starts, ["second"]);
+});
+
+// These scenarios each wait out a connection timeout, so they run concurrently.
+describe("shared stream timeouts", { concurrency: true }, () => {
+    test("a subscriber stops waiting for an authenticated broker that never admits it", { timeout: 20_000 }, async (t) => {
+        const directory = await mkdtemp(join(tmpdir(), "acs-"));
+        t.after(() => rm(directory, { recursive: true, force: true }));
+        const broker = await fakeBroker(t, directory, "silent", () => {});
+        let ready = false;
+        let started = false;
+        const exit = await new Promise((done) => shareCliStream({
+            directory, identity: "silent", kind: "describe",
+            start() { started = true; return { kill() {} }; },
+            onReady: () => { ready = true; },
+            onExit: done,
+        }));
+        assert.match(exit.error, /Timed out authenticating/);
+        assert.equal(ready, false);
+        assert.equal(started, false);
+        assert.equal(broker.connections, 1);
+        assert.equal(broker.admitted, 1);
+    });
+
+    test("a subscriber that keeps losing its broker before ready stops at its original deadline", { timeout: 20_000 }, async (t) => {
+        const directory = await mkdtemp(join(tmpdir(), "acs-"));
+        t.after(() => rm(directory, { recursive: true, force: true }));
+        const broker = await fakeBroker(t, directory, "closing", (socket) => socket.end());
+        let started = false;
+        const exit = await new Promise((done) => shareCliStream({
+            directory, identity: "closing", kind: "describe",
+            start() { started = true; return { kill() {} }; },
+            onExit: done,
+        }));
+        assert.match(exit.error, /Timed out connecting/);
+        assert.ok(broker.connections > 1, "the subscriber retried before giving up");
+        assert.equal(started, false);
+    });
+
+    test("a runner subscription stops waiting for a CLI that never resolves", { timeout: 20_000 }, async (t) => {
+        const directory = await mkdtemp(join(tmpdir(), "acs-"));
+        t.after(() => rm(directory, { recursive: true, force: true }));
+        let streams = 0;
+        const runner = createSharedCliRunner({ stream() { streams++; return { kill() {} }; } }, {
+            command: "aspire", directory, resolveExecutable: () => new Promise(() => {}),
+        });
+        let handle;
+        const exit = await new Promise((done) => {
+            handle = runner.stream(["ps", "--follow"], { onExit: done });
+        });
+        assert.match(exit.error, /Timed out resolving/);
+        assert.equal(streams, 0);
+        assert.equal(handle.mark(), null);
+        assert.deepEqual(await readdir(directory), [], "no shared secret or endpoint is created");
+    });
+
+    test("a subscriber stops waiting for an endpoint that trickles bytes without authenticating", { timeout: 20_000 }, async (t) => {
+        const directory = await mkdtemp(join(tmpdir(), "acs-"));
+        t.after(() => rm(directory, { recursive: true, force: true }));
+        const secret = randomBytes(32).toString("hex");
+        await writeFile(join(directory, "secret"), secret, { mode: 0o600 });
+        const timers = new Set();
+        t.after(() => { for (const timer of timers) clearInterval(timer); });
+        await listenAt(t, streamEndpoint(directory, secret, "trickle").endpoint, (socket) => {
+            socket.once("data", () => {
+                // Each byte would reset an idle timeout without ever completing the handshake.
+                const timer = setInterval(() => socket.write(" "), 200);
+                timers.add(timer);
+                socket.once("close", () => clearInterval(timer));
+            });
+        });
+        let ready = false;
+        const exit = await new Promise((done) => shareCliStream({
+            directory, identity: "trickle", kind: "describe",
+            start() { throw new Error("the subscriber must not own this stream"); },
+            onReady: () => { ready = true; },
+            onExit: done,
+        }));
+        assert.match(exit.error, /Timed out authenticating/);
+        assert.equal(ready, false);
+    });
 });

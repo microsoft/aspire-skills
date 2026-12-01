@@ -1874,6 +1874,33 @@ test("a released ps run keeps its log only when its process fails after release"
         "a broker stop after release is not kept as a failure");
 });
 
+test("a released describe run keeps its log only when its process fails after release", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const watchers = [];
+    const h = await harness(t, {
+        tmpDirectory: root,
+        stream: (args, options) => { watchers.push({ args, ...options }); return { kill() {} }; },
+    });
+    const logDirectory = backgroundLogDirectory(root);
+    const logOf = (watcher) => watcher.args[watcher.args.indexOf("--log-file") + 1];
+    await h.open();
+    await waitUntil(() => watchers.length === paths.length);
+    await h.close();
+
+    const failed = logOf(watchers[0]);
+    await writeFile(failed, "late failure");
+    watchers[0].onExit({ code: 1, error: "boom", afterRelease: true });
+    await waitUntil(async () => (await readdir(logDirectory)).includes(`failed-${basename(failed)}`));
+
+    const stopped = logOf(watchers[1]);
+    await writeFile(stopped, "broker stop");
+    watchers[1].onExit({ code: null, cancelled: true });
+    await waitUntil(async () => !(await readdir(logDirectory)).includes(basename(stopped)));
+    assert.ok(!(await readdir(logDirectory)).includes(`failed-${basename(stopped)}`),
+        "a broker stop after release is not kept as a failure");
+});
+
 test("an idle workspace panel releases its workspace watcher until a view reconnects", async (t) => {
     const h = await harness(t, {
         cliOverride: (args) => args[0] === "ls" ? ok([{ path: paths[0], status: "buildable" }]) : undefined,

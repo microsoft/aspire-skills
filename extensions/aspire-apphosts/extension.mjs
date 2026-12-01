@@ -59,8 +59,9 @@ const CANVAS_ID = "aspire-apphosts";
 const DEFAULT_INSTANCE = "aspire-apphosts-main";
 const UI_DIR = new URL("./ui/", import.meta.url);
 const UI_ROOT = fileURLToPath(UI_DIR);
-// Polls are a cheap safety net: they rerun `ps` and reuse the cached `ls` result. Running AppHosts
-// push changes through describe streams.
+// Polls are a cheap safety net: they reconcile running hosts with `ps` and reuse the cached `ls`
+// result. The shared `ps --follow` stream pushes AppHost starts and stops, and `describe --follow`
+// streams push resource changes.
 const POLL_INTERVAL_MS = 30_000;
 const VIEWER_IDLE_GRACE_MS = 10_000;
 const STREAM_PUBLISH_DEBOUNCE_MS = 200;
@@ -262,7 +263,7 @@ function addSseClient(entry, req, res) {
     });
 }
 
-// Background polling and describe streams only run while a canvas view is connected.
+// Background polling and the shared `ps` and describe streams only run while a canvas view is connected.
 function startPolling(entry) {
     if (entry.timer || entry.closed) return;
     entry.timer = setInterval(() => requestRefresh(entry), POLL_INTERVAL_MS);
@@ -975,8 +976,9 @@ function ensureStreamCleanup() {
     process.once("exit", () => {
         for (const handle of activeStreams) handle.kill();
     });
-    // Default signal handling skips `exit` listeners, and losing the parent channel leaves this
-    // process serving brokers and follow children, so exit explicitly to run the cleanup above.
+    // Default signal handling skips `exit` listeners, and losing the parent channel would leave this
+    // process serving brokers and follow children, so exit explicitly. Exiting ends the brokers, and
+    // the `exit` hook in app-model.mjs kills the follow children.
     process.once("SIGTERM", () => process.exit(0));
     process.once("SIGINT", () => process.exit(0));
     process.once("disconnect", () => process.exit(0));

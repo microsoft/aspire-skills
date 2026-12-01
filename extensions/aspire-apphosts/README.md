@@ -25,7 +25,8 @@ The extension uses the Aspire CLI's public surfaces:
 Panels and Copilot sessions run by the same user share one `ps --follow` stream
 and one `describe --follow` stream per AppHost through a local broker. Sharing
 requires the same Aspire CLI executable and the same `PATH`,
-`HOME`/`USERPROFILE`, `DOTNET_ROOT*`, and `ASPIRE_*` values; other variables
+`HOME`/`USERPROFILE`, `DOTNET_ROOT*`, and `ASPIRE_*` values, plus the same
+`TMPDIR` outside Windows because the broker sockets live there. Other variables
 come from the session that started the stream. `describe` streams also require
 the same hidden-resource setting. The canvas periodically reconciles running
 hosts with a one-shot `aspire ps`, and older CLIs without `--follow` fall back
