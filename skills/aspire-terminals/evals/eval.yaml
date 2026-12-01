@@ -244,10 +244,11 @@ stimuli:
       not answer from general knowledge. In an Aspire 13.6.5 app, my interactive
       worker uses WithTerminal and my Redis resource uses WithRepl. Where do I
       see and switch between the worker's terminal and its startup console logs?
-      Where do I open the Redis client? I also want a separate shell inside a
-      running container: can I assume the dashboard provides that action, or
-      does it need configuration? Explain how these experiences differ. Give
-      read-only guidance; do not run commands or edit.
+      Will switching views stop or restart the worker? Where do I open the Redis
+      client? I also want a separate shell inside a running container: can I
+      assume the dashboard provides that action, or does it need configuration?
+      Explain how these experiences differ. Give read-only guidance; do not run
+      commands or edit.
     tags: { priority: p0, area: discoverability }
     rubric:
       - Identifies the worker's own interactive process on the Console logs page and the Settings menu for switching between Terminal and Console logs, without treating console logs as an interactive terminal.

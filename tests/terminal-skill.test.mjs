@@ -76,7 +76,9 @@ test("terminal evals use real activation and actual-edit graders, with all routi
   }
 });
 
-test("dashboard discoverability tests unguided specialist activation", () => {
+test("dashboard discoverability asks about process lifetime and tests unguided specialist activation", () => {
+  const legacy = spec.stimuli.find(item => item.name === "terminal-dashboard-discoverability");
+  assert.match(legacy.prompt, /switching views stop or restart the worker/);
   const stimulus = spec.stimuli.find(item => item.name === "terminal-dashboard-17-natural-discovery");
   assert.ok(stimulus);
   assert.match(stimulus.prompt, /Aspire 17\.0/);
