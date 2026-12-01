@@ -74,6 +74,12 @@ const elements = {
     topologyLines: document.getElementById("topology-lines"),
     topologySurface: document.getElementById("topology-surface"),
     topologyState: document.getElementById("topology-state"),
+    topologyScroll: document.getElementById("topology-scroll"),
+    toggleInspector: document.getElementById("toggle-inspector"),
+    relationshipWorkspace: document.getElementById("relationship-workspace"),
+    connectionsOverviewList: document.getElementById("connections-overview-list"),
+    connectionsOverviewEmpty: document.getElementById("connections-overview-empty"),
+    connectionsOverviewDisconnected: document.getElementById("connections-overview-disconnected"),
     connectionsUnplaced: document.getElementById("connections-unplaced"),
     connectionsUnplacedSummary: document.getElementById("connections-unplaced-summary"),
     connectionsUnplacedList: document.getElementById("connections-unplaced-list"),
@@ -88,6 +94,10 @@ const elements = {
     undo: document.getElementById("undo"),
     redo: document.getElementById("redo"),
     confirmSummary: document.getElementById("confirm-summary"),
+    reviewAttention: document.getElementById("review-attention"),
+    attentionBlockers: document.getElementById("attention-blockers"),
+    attentionOmissions: document.getElementById("attention-omissions"),
+    attentionLink: document.getElementById("attention-link"),
     footerNote: document.getElementById("footer-note"),
     historyAnnouncement: document.getElementById("history-announcement"),
     confirm: document.getElementById("confirm"),
@@ -115,6 +125,7 @@ const elements = {
     addResourceConnectionRow: document.getElementById("add-resource-connection-row"),
     connectionDialog: document.getElementById("connection-dialog"),
     connectionDialogError: document.getElementById("connection-dialog-error"),
+    connectionValidation: document.getElementById("connection-validation"),
     connectionPlacementHelp: document.getElementById("connection-placement-help"),
     connectionForm: document.getElementById("connection-form"),
     connectionDialogTitle: document.getElementById("connection-dialog-title"),
@@ -148,6 +159,7 @@ let selectedResourceId = "";
 let topology;
 let topologyDrawState;
 let topologyResizeObserver;
+let inspectorCollapsed = false;
 let connectionRequiresExplicitEndpoints = false;
 const fieldDrafts = new Map();
 const fieldOperations = createFieldOperationCoordinator();
@@ -190,6 +202,18 @@ document.addEventListener("DOMContentLoaded", () => {
     elements.redo.addEventListener("click", () => void applyHistoryChange("redo", elements.redo));
     elements.compactAddResource.addEventListener("click", () => openAddResourceDialog("all"));
     elements.topologyNodes.addEventListener("keydown", handleTopologyKeydown);
+    elements.toggleInspector.addEventListener("click", () => {
+        inspectorCollapsed = !inspectorCollapsed;
+        syncInspectorVisibility();
+    });
+    for (const [id, direction] of [["pan-map-left", -1], ["pan-map-right", 1]]) {
+        document.getElementById(id).addEventListener("click", () => {
+            elements.topologyScroll.scrollBy({
+                left: direction * elements.topologyScroll.clientWidth * 0.75,
+                behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+            });
+        });
+    }
     elements.addResourceForm.addEventListener("submit", addResource);
     elements.addResourceType.addEventListener("change", () => {
         elements.addResourceType.setCustomValidity("");
@@ -214,6 +238,8 @@ document.addEventListener("DOMContentLoaded", () => {
     );
     elements.connectionForm.addEventListener("submit", saveConnection);
     elements.connectionFrom.addEventListener("change", () => syncConnectionTargets());
+    elements.connectionTo.addEventListener("change", () => validateConnectionChoice());
+    elements.connectionKind.addEventListener("change", () => validateConnectionChoice());
     elements.resetConnection.addEventListener("click", () => void resetConnection());
     elements.deleteConnection.addEventListener("click", requestDeleteConnection);
     elements.removeForm.addEventListener("submit", executeRemoval);
@@ -550,6 +576,7 @@ function render(nextSnapshot) {
             fieldDrafts.clear();
             fieldOperations.clear();
             selectedResourceId = "";
+            inspectorCollapsed = false;
             pendingRemoval = undefined;
             connectionRowSequence = 0;
             for (const dialog of [
@@ -627,7 +654,7 @@ function renderResourcePlan() {
     unobserveDetailTextareas();
     elements.planInspector.replaceChildren();
     elements.compactAddResource.hidden = snapshot.confirmed;
-    elements.planInspector.hidden = false;
+    syncInspectorVisibility();
     const orderedResources = resourcesInOverviewOrder(resources);
     if (!orderedResources.some((resource) => resource.id === selectedResourceId)) {
         selectedResourceId = orderedResources[0]?.id ?? "";
@@ -742,6 +769,32 @@ function renderTopology(resources, edges, resourceIssues) {
     }
     renderTopologyConnections(buttons);
     renderUnplacedConnections(topology.unplaced, topology.nodes);
+    renderConnectionsOverview();
+}
+
+function syncInspectorVisibility() {
+    elements.planInspector.hidden = inspectorCollapsed;
+    elements.relationshipWorkspace.classList.toggle("inspector-collapsed", inspectorCollapsed);
+    elements.toggleInspector.setAttribute("aria-expanded", String(!inspectorCollapsed));
+    elements.toggleInspector.textContent = inspectorCollapsed ? "Show inspector" : "Hide inspector";
+    requestAnimationFrame(drawTopologyConnections);
+}
+
+function renderConnectionsOverview() {
+    elements.connectionsOverviewList.replaceChildren();
+    for (const { edge, fromId, toId } of topology.connections) {
+        const from = topology.nodes.get(fromId).resource.name;
+        const to = topology.nodes.get(toId).resource.name;
+        elements.connectionsOverviewList.append(createElement("li", {
+            text: `${from} ${relationshipText({ edge, direction: "outgoing", peer: to })}.`,
+        }));
+    }
+    elements.connectionsOverviewEmpty.hidden = topology.connections.length > 0;
+    const disconnected = [...topology.nodes.values()]
+        .filter((node) => node.disconnected).map((node) => node.resource.name);
+    elements.connectionsOverviewDisconnected.hidden = disconnected.length === 0;
+    elements.connectionsOverviewDisconnected.textContent = disconnected.length
+        ? `No connections: ${disconnected.join(", ")}.` : "";
 }
 
 function renderTopologyConnections(buttons) {
@@ -876,6 +929,7 @@ function renderUnplacedConnections(unplaced, nodes) {
         }
         const item = createElement("li", {
             className: `connections-unplaced-item connection-${EDGE_LABELS[edge.kind]?.tone ?? "reference"}`,
+            attrs: { id: `unplaced-${domIdToken(edge.id)}`, tabindex: "-1" },
         });
         item.append(
             createElement("span", { text: relationship }),
@@ -915,6 +969,8 @@ function handleTopologyKeydown(event) {
         case "ArrowLeft": targetId = node.parentId; break;
         case "F2": {
             if (snapshot.confirmed) return;
+            inspectorCollapsed = false;
+            syncInspectorVisibility();
             const action = elements.planInspector.querySelector(".connection-chip") ??
                 elements.planInspector.querySelector(".connection-add");
             if (!action || action.disabled || action.hidden) return;
@@ -939,6 +995,7 @@ const NOT_PROPOSED_TREATMENT_LABELS = {
     deferred: "Deferred",
     "not-assessed": "Not assessed",
     excluded: "Excluded mappings",
+    "excluded-resource": "Excluded resource",
     removed: "Removed mappings",
     "excluded-removed": "Excluded or removed mappings",
 };
@@ -949,7 +1006,7 @@ function mappingStatus(mappings) {
     return removed && excluded ? "excluded-removed" : removed ? "removed" : "excluded";
 }
 
-function renderNotProposedItems() {
+function notProposedItems() {
     const services = Array.isArray(snapshot.notProposed) ? snapshot.notProposed : [];
     const externalDependencies = (snapshot.externalDependencies ?? [])
         .map((dependency) => ({
@@ -957,10 +1014,27 @@ function renderNotProposedItems() {
             resourceMappings: dependency.resourceMappings.filter((mapping) => !mapping.include),
         }))
         .filter((dependency) => dependency.treatment !== "mapped" || dependency.resourceMappings.length);
-    const items = [
+    return [
         ...services.map((entry) => ({ entry, external: false })),
         ...externalDependencies.map((entry) => ({ entry, external: true })),
-    ];
+        ...snapshot.proposal.resources
+            .filter((resource) => !resource.include && !resource.serviceId && !resource.externalDependencyId)
+            .map((resource) => ({
+                entry: { ...resource, treatment: "excluded-resource" },
+                resource: true,
+                external: false,
+            })),
+    ].map((item, index) => ({
+        ...item,
+        treatment: item.external && item.entry.treatment === "mapped"
+            ? mappingStatus(item.entry.resourceMappings)
+            : NOT_PROPOSED_TREATMENT_LABELS[item.entry.treatment] ? item.entry.treatment : "not-assessed",
+        targetId: `not-proposed-${item.external ? "external" : item.resource ? "resource" : "service"}-${domIdToken(item.entry.id ?? String(index))}`,
+    }));
+}
+
+function renderNotProposedItems() {
+    const items = notProposedItems();
     let section = document.getElementById("not-proposed-services");
     if (!section) {
         section = createElement("section", {
@@ -982,15 +1056,10 @@ function renderNotProposedItems() {
         : "Agent-supplied discovery, exclusion or deferral reasons, and excluded or removed resource mappings. These reasons do not establish that a decision occurred in chat.";
     const list = section.querySelector(".not-proposed-list");
     list.replaceChildren(
-        ...items.map(({ entry, external }) => {
-            const treatment = external && entry.treatment === "mapped"
-                ? mappingStatus(entry.resourceMappings)
-                : NOT_PROPOSED_TREATMENT_LABELS[entry.treatment]
-                  ? entry.treatment
-                  : "not-assessed";
+        ...items.map(({ entry, external, targetId, treatment }) => {
             const item = createElement("li", {
                 className: "not-proposed-item",
-                attrs: { "data-treatment": treatment },
+                attrs: { id: targetId, tabindex: "-1", "data-treatment": treatment },
             });
             const identity = createElement("div", { className: "not-proposed-identity" });
             identity.append(createElement("strong", { text: entry.name }));
@@ -1076,10 +1145,16 @@ function overviewNodeId(resourceId) {
     return `overview-node-${domIdToken(resourceId)}`;
 }
 
-function selectResource(resourceId, activation = "activate") {
+function selectResource(resourceId, activation = "activate", focusInspector = false) {
     selectedResourceId = resourceId;
+    if (activation === "activate") inspectorCollapsed = false;
     renderResourcePlan();
     requestAnimationFrame(() => {
+        if (focusInspector) {
+            elements.planInspector.scrollIntoView({ block: "start" });
+            elements.planInspector.querySelector("input")?.focus({ preventScroll: true });
+            return;
+        }
         const narrow = window.matchMedia("(max-width: 719px)").matches;
         const focusTarget = selectionFocusTarget({ narrow, activation });
         if (focusTarget === "inspector") {
@@ -2076,6 +2151,93 @@ function renderConfirmation() {
               }`
             : (issues[0] ?? "");
     renderHistoryControls();
+    renderReviewAttention();
+    if (elements.connectionDialog.open) validateConnectionChoice();
+}
+
+function renderReviewAttention() {
+    const validation = proposalValidation();
+    const blockers = [];
+    for (const resource of snapshot.proposal.resources.filter((resource) => resource.include)) {
+        const messages = validation.resourceIssues[resource.id] ?? [];
+        if (messages.length) {
+            blockers.push({
+                text: `${resource.name || resource.id}: ${messages.join(" ")}`,
+                resourceId: resource.id,
+            });
+        }
+    }
+    for (const issue of validation.issues.filter((issue) => !issue.startsWith('Resource "'))) {
+        blockers.push({ text: issue });
+    }
+    for (const draft of fieldDrafts.values()) {
+        blockers.push({
+            text: `${draft.resourceName}: save or reset the ${draft.field} edit.`,
+            resourceId: draft.resourceId,
+        });
+    }
+    if (mutationError) blockers.push({ text: mutationError });
+    const omissions = notProposedItems().map(({ entry, targetId, treatment }) => ({
+        text: `${entry.name}: ${NOT_PROPOSED_TREATMENT_LABELS[treatment]}.${
+            entry.reason ? ` Agent-supplied reason: ${entry.reason}` : ""
+        }${entry.unresolved ? ` Unresolved: ${entry.unresolved}` : ""}`,
+        targetId,
+    }));
+    for (const { edge, reason } of topology?.unplaced ?? []) {
+        omissions.push({
+            text: `${edge.from} ${relationshipText({ edge, direction: "outgoing", peer: edge.to })}: ${
+                reason === "missing" ? "endpoint missing or excluded; may be omitted on confirmation"
+                    : reason === "ambiguous" ? "ambiguous endpoint"
+                    : reason === "parent-cycle" ? "parent cycle; cannot nest"
+                    : "multiple parents; cannot nest"
+            }. Review placement.`,
+            targetId: `unplaced-${domIdToken(edge.id)}`,
+        });
+    }
+    const count = blockers.length + omissions.length;
+    elements.reviewAttention.hidden = snapshot.confirmed || count === 0;
+    elements.attentionLink.hidden = snapshot.confirmed || count === 0;
+    elements.attentionLink.textContent = `Needs your attention (${count})`;
+    for (const [container, items, heading, blocking] of [
+        [elements.attentionBlockers, blockers, "Blocks confirmation", true],
+        [elements.attentionOmissions, omissions, "Omissions and placement to review", false],
+    ]) {
+        container.replaceChildren();
+        container.hidden = items.length === 0;
+        if (!items.length) continue;
+        container.append(createElement("h3", {
+            className: blocking ? "attention-blocker" : "",
+            text: heading,
+        }));
+        if (!blocking) container.append(createElement("p", {
+            className: "muted",
+            text: "Informational unless also listed as a blocker above. These items may not be included in the confirmed graph.",
+        }));
+        const list = createElement("ul");
+        for (const item of items) {
+            const row = createElement("li");
+            row.append(createElement("span", { text: item.text }));
+            if (item.resourceId || item.targetId) {
+                const show = createElement("button", {
+                    className: "btn btn-outline btn-sm",
+                    text: "Show",
+                    attrs: { type: "button", "aria-label": `Show ${item.text}` },
+                });
+                show.addEventListener("click", () => {
+                    if (item.resourceId) {
+                        selectResource(item.resourceId, "activate", true);
+                    } else {
+                        const target = document.getElementById(item.targetId);
+                        target?.scrollIntoView({ block: "center" });
+                        target?.focus({ preventScroll: true });
+                    }
+                });
+                row.append(show);
+            }
+            list.append(row);
+        }
+        container.append(list);
+    }
 }
 
 function confirmationSummaryText() {
@@ -2406,12 +2568,12 @@ function openConnectionDialog(edgeId = "", initialFrom = "") {
     elements.connectionKind.value = edge?.kind ?? "reference";
     elements.resetConnection.hidden = !edge?.generated || !edge.edited;
     elements.deleteConnection.hidden = !edge;
-    elements.saveConnection.disabled = connectionRequiresExplicitEndpoints && choices.length < 2;
     elements.connectionPlacementHelp.hidden = !connectionRequiresExplicitEndpoints;
     elements.connectionPlacementHelp.textContent = connectionRequiresExplicitEndpoints
         ? "Choose both endpoints explicitly, or remove this connection. Include two resources with unique names before saving."
         : "";
     elements.connectionDialog.showModal();
+    validateConnectionChoice();
     elements.connectionFrom.focus();
 }
 
@@ -2430,16 +2592,7 @@ async function resetConnection() {
 
 async function saveConnection(event) {
     event.preventDefault();
-    if (!elements.connectionFrom.value || !elements.connectionTo.value) {
-        showInlineError(new Error("Choose both connection endpoints before saving."));
-        return;
-    }
-    if (elements.connectionFrom.value === elements.connectionTo.value) {
-        elements.connectionTo.setCustomValidity("Choose a different target resource.");
-        elements.connectionTo.reportValidity();
-        return;
-    }
-    elements.connectionTo.setCustomValidity("");
+    if (!validateConnectionChoice()) return;
     const id = elements.connectionId.value;
     const path = id ? "/api/proposal/edge" : "/api/proposal/edge/add";
     await runBusy(event.submitter, async () => {
@@ -2472,6 +2625,25 @@ function syncConnectionTargets(preferredTarget = elements.connectionTo.value) {
         ? preferredTarget
         : connectionRequiresExplicitEndpoints ? "" : (targets[0]?.name ?? "");
     elements.connectionTo.setCustomValidity("");
+    validateConnectionChoice();
+}
+
+function validateConnectionChoice() {
+    const from = elements.connectionFrom.value.trim().toLowerCase();
+    const to = elements.connectionTo.value.trim().toLowerCase();
+    const duplicate = snapshot.proposal.edges.some((edge) =>
+        edge.id !== elements.connectionId.value &&
+        edge.from.toLowerCase() === from && edge.to.toLowerCase() === to &&
+        edge.kind === elements.connectionKind.value,
+    );
+    const error = !from || !to ? "Choose both connection endpoints before saving."
+        : from === to ? "Choose a different target resource."
+        : duplicate ? "This connection already exists. Choose a different target or connection kind."
+        : "";
+    elements.connectionValidation.textContent = error;
+    elements.connectionValidation.hidden = !error;
+    elements.saveConnection.disabled = Boolean(error) || pendingMutations > 0 || snapshot.confirmed;
+    return !error;
 }
 
 function requestDeleteConnection() {

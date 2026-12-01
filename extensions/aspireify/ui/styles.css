@@ -1,5 +1,5 @@
 body {
-    --review-max-width: 1280px;
+    --review-max-width: 1600px;
     --resource-detail-max-width: 780px;
     --text-resource-title: var(--text-heading);
     --leading-resource-title: var(--leading-heading);
@@ -607,9 +607,83 @@ body.is-loading .progress > span {
 
 .relationship-workspace {
     display: grid;
-    grid-template-columns: minmax(0, 1.4fr) minmax(320px, 0.9fr);
+    grid-template-columns: minmax(0, 1fr) 320px;
     gap: 16px;
     align-items: start;
+}
+
+.relationship-workspace.inspector-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.topology-toolbar,
+.topology-pan {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.topology-toolbar {
+    justify-content: space-between;
+}
+
+.topology-toolbar h2 {
+    margin: 0;
+    font-size: var(--text-heading);
+}
+
+.topology-pan,
+.connections-overview {
+    font-size: var(--text-meta);
+}
+
+.topology-pan > span {
+    flex: 1 1 100px;
+}
+
+.review-guidance {
+    font-size: var(--text-meta);
+}
+
+.review-guidance > p {
+    margin-bottom: 0;
+}
+
+.connections-overview > summary,
+.review-guidance > summary {
+    cursor: pointer;
+    min-height: 28px;
+}
+
+.review-attention {
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface-inset);
+    scroll-margin-block: 12px;
+}
+
+.review-attention h2 {
+    margin: 0 0 8px;
+    font-size: var(--text-heading);
+}
+
+.review-attention h3 {
+    font-size: var(--text-detail);
+}
+
+.review-attention li {
+    margin-block: 6px;
+    overflow-wrap: anywhere;
+}
+
+.attention-blocker {
+    color: var(--danger);
+}
+
+.review-attention .btn {
+    margin-inline-start: 8px;
 }
 
 .connection-legend {
@@ -695,6 +769,11 @@ body.is-loading .progress > span {
     background-size: 16px 16px;
 }
 
+.topology-scroll:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+}
+
 .topology-surface {
     position: relative;
     width: max-content;
@@ -723,11 +802,7 @@ body.is-loading .progress > span {
 }
 
 .topology-edge.is-highlighted {
-    stroke-width: 3;
-}
-
-.topology-edge.is-muted {
-    opacity: 0.3;
+    stroke-width: 4;
 }
 
 .topology-nodes,
@@ -1847,6 +1922,21 @@ dialog form {
 }
 
 @media (max-width: 719px) {
+    body {
+        height: auto;
+        min-height: 100dvh;
+        overflow: auto;
+    }
+
+    .content {
+        flex: 0 0 auto;
+        overflow: visible;
+    }
+
+    .action-footer {
+        position: static;
+    }
+
     .relationship-workspace {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -1863,8 +1953,7 @@ dialog form {
 
     .connection-legend {
         align-items: flex-start;
-        flex-direction: column;
-        margin-bottom: 12px;
+        margin-bottom: 4px;
     }
 
     .btn,
@@ -1897,7 +1986,9 @@ dialog form {
 
     .connection-chip,
     .connection-unplaced-edit,
-    .proposal-diagnostics > summary {
+    .proposal-diagnostics > summary,
+    .connections-overview > summary,
+    .review-guidance > summary {
         min-height: 44px;
     }
 }
@@ -1916,13 +2007,17 @@ dialog form {
     }
 
     .resource-plan-heading {
-        flex-direction: column;
+        gap: 8px;
     }
 
-    .proposal-state,
     .action-footer {
         align-items: stretch;
         flex-direction: column;
+    }
+
+    .proposal-state {
+        flex-wrap: wrap;
+        gap: 4px 12px;
     }
 
     .proposal-identity {
@@ -1953,14 +2048,19 @@ dialog form {
         margin: 0;
     }
 
+    #attention-link {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+
     .history-actions {
         grid-column: 1;
-        grid-row: 2;
+        grid-row: 3;
     }
 
     .action-footer .btn-primary {
         grid-column: 3;
-        grid-row: 2;
+        grid-row: 3;
         width: auto;
         min-width: 104px;
     }

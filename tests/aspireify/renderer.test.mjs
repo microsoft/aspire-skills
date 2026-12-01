@@ -37,12 +37,16 @@ function review(appHostPath, revision, overrides = {}) {
     };
 }
 
-async function createRenderer(initialSnapshot, { renderPlan = false, narrow = false } = {}) {
+async function createRenderer(initialSnapshot, { renderPlan = false, narrow = false, deferAnimationFrames = false } = {}) {
     const dom = createCanvasTestDom(indexSource);
     const documentListeners = dom.listeners;
     const requests = [];
     let currentSnapshot = initialSnapshot;
     let events;
+    const animationFrames = [];
+    const flushAnimationFrames = () => {
+        while (animationFrames.length) animationFrames.shift()();
+    };
     const node = (id) => id === "body" ? dom.document.body : dom.document.getElementById(id);
     const context = createContext({
         ...interactionModel,
@@ -55,7 +59,7 @@ async function createRenderer(initialSnapshot, { renderPlan = false, narrow = fa
         HTMLElement: dom.HTMLElement,
         HTMLInputElement: dom.HTMLInputElement,
         HTMLTextAreaElement: dom.HTMLTextAreaElement,
-        requestAnimationFrame: (callback) => callback(),
+        requestAnimationFrame: (callback) => deferAnimationFrames ? animationFrames.push(callback) : callback(),
         document: dom.document,
         window: {
             location: { search: "?token=renderer-test" },
@@ -81,6 +85,7 @@ async function createRenderer(initialSnapshot, { renderPlan = false, narrow = fa
     documentListeners.get("DOMContentLoaded")();
     await new Promise((resolve) => setImmediate(resolve));
     events.onopen();
+    flushAnimationFrames();
     assert.equal(node("error").hidden, true);
     assert.equal(node("restart-review").hidden, !initialSnapshot.confirmed);
 
@@ -88,6 +93,7 @@ async function createRenderer(initialSnapshot, { renderPlan = false, narrow = fa
         node,
         requests,
         document: dom.document,
+        flushAnimationFrames,
         evaluate: (source) => runInContext(source, context),
         nodes() { return node("topology-nodes").querySelectorAll(".topology-node"); },
         paths() { return node("topology-lines").querySelectorAll(".topology-edge"); },
@@ -553,7 +559,7 @@ test("missing and excluded endpoints remain visible and require explicit repair"
         preventDefault() {}, submitter: renderer.node("save-connection"),
     });
     await submit();
-    assert.match(renderer.node("connection-dialog-error").textContent, /Choose both/);
+    assert.match(renderer.node("connection-validation").textContent, /Choose both/);
     assert.equal(renderer.requests.length, 0);
     renderer.node("connection-from").value = "api";
     renderer.node("connection-from").listeners.get("change")();
@@ -619,6 +625,137 @@ test("empty, disconnected, and excluded resources do not invent nodes or connect
     assert.match(disconnected.node("connections-unplaced-list").textContent, /not found or excluded/);
     assert.equal(disconnected.paths().length, 0);
     assert.equal(disconnected.requests.length, 0);
+});
+
+test("the connections overview exposes all placed kinds and disconnected resources without selection", async () => {
+    const renderer = await createRenderer(graphReview(["web", "api", "db", "server", "alone"], [
+        { id: "reference", from: "web", to: "api", kind: "reference" },
+        { id: "wait", from: "api", to: "db", kind: "waitFor" },
+        { id: "parent", from: "db", to: "server", kind: "parent" },
+    ]), { renderPlan: true });
+    const overview = renderer.node("connections-overview-list");
+    assert.deepEqual(overview.children.map((item) => item.textContent), [
+        "web references api.", "api waits for db.", "db child of server.",
+    ]);
+    assert.equal(renderer.node("connections-overview-empty").hidden, true);
+    assert.equal(renderer.node("connections-overview-disconnected").textContent, "No connections: alone.");
+    renderer.select("db");
+    assert.equal(overview.children.length, 3);
+    assert.equal(renderer.requests.length, 0);
+
+    const empty = await createRenderer(graphReview(["alone"], []), { renderPlan: true });
+    assert.equal(empty.node("connections-overview-empty").hidden, false);
+});
+
+test("collapsing the inspector survives navigation and snapshots but activation and F2 reveal it", async () => {
+    const initial = graphReview();
+    const renderer = await createRenderer(initial, { renderPlan: true });
+    const toggle = renderer.node("toggle-inspector");
+    toggle.listeners.get("click")();
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(renderer.node("plan-inspector").hidden, true);
+    assert.equal(renderer.node("relationship-workspace").matches(".inspector-collapsed"), true);
+    renderer.nodes()[0].focus();
+    renderer.press("ArrowDown");
+    renderer.pushSnapshot({ ...initial, revision: 5 });
+    assert.equal(renderer.node("plan-inspector").hidden, true);
+    renderer.press("F2");
+    assert.equal(renderer.node("plan-inspector").hidden, false);
+    assert.equal(renderer.document.activeElement.matches(".connection-chip"), true);
+    toggle.listeners.get("click")();
+    renderer.select("api");
+    assert.equal(renderer.node("plan-inspector").hidden, false);
+    toggle.listeners.get("click")();
+    renderer.pushSnapshot({ ...initial, appHostPath: targetB, revision: 1 });
+    assert.equal(renderer.node("plan-inspector").hidden, false);
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(renderer.requests.length, 0);
+});
+
+test("pan buttons scroll the named map viewport without changing selection", async () => {
+    const renderer = await createRenderer(graphReview(), { renderPlan: true });
+    const viewport = renderer.node("topology-scroll");
+    viewport.clientWidth = 400;
+    const pans = [];
+    viewport.scrollBy = (options) => pans.push(options.left);
+    renderer.node("pan-map-right").listeners.get("click")();
+    renderer.node("pan-map-left").listeners.get("click")();
+    assert.deepEqual(pans, [300, -300]);
+    assert.equal(renderer.nodes()[0].getAttribute("aria-pressed"), "true");
+    assert.equal(renderer.requests.length, 0);
+});
+
+test("attention separates authoritative blockers from linked omissions and unplaced connections", async () => {
+    const initial = graphReview(["api", "db"], [
+        { id: "missing", from: "api", to: "gone", kind: "reference" },
+    ], {
+        validation: {
+            issues: ['Resource "api": Choose a resource type.', "Connection references a missing resource."],
+            resourceIssues: { api: ["Choose a resource type."] },
+        },
+        notProposed: [{ id: "legacy", name: "legacy-admin", treatment: "deferred", reason: "IIS launch is unresolved." }],
+        externalDependencies: [{
+            id: "external", name: "Remote API", type: "API", treatment: "mapped",
+            resourceMappings: [{ id: "external-mapping", name: "remote", type: "External service", include: false }],
+        }],
+    });
+    initial.proposal.resources.push({ id: "excluded", name: "docs", include: false, type: "Container" });
+    const renderer = await createRenderer(initial, { renderPlan: true, deferAnimationFrames: true });
+    assert.equal(renderer.node("review-attention").hidden, false);
+    assert.match(renderer.node("attention-blockers").textContent, /Blocks confirmation.*api: Choose a resource type.*missing resource/);
+    const omissions = renderer.node("attention-omissions");
+    assert.match(omissions.textContent, /Informational unless also listed as a blocker/);
+    assert.match(omissions.textContent, /legacy-admin: Deferred.*IIS launch is unresolved/);
+    assert.match(omissions.textContent, /docs: Excluded/);
+    assert.match(omissions.textContent, /Remote API: Excluded mappings/);
+    assert.match(omissions.textContent, /api references gone: endpoint missing/);
+    omissions.querySelector("button").listeners.get("click")();
+    assert.match(renderer.document.activeElement.textContent, /legacy-admin/);
+    omissions.querySelectorAll("button").at(-1).listeners.get("click")();
+    assert.equal(renderer.document.activeElement, renderer.node("connections-unplaced-list").children[0]);
+    renderer.node("attention-blockers").querySelector("button").listeners.get("click")();
+    renderer.flushAnimationFrames();
+    assert.match(renderer.node("plan-inspector").textContent, /api/);
+    assert.equal(renderer.node("plan-inspector").contains(renderer.document.activeElement), true);
+    assert.equal(renderer.document.activeElement.tagName, "input");
+    assert.equal(renderer.node("confirm").disabled, true);
+
+    renderer.pushSnapshot({ ...initial, revision: 5, validation: { issues: [], resourceIssues: {} } });
+    assert.equal(renderer.node("attention-blockers").hidden, true);
+    assert.equal(renderer.node("confirm").disabled, false);
+    assert.equal(renderer.node("attention-link").hidden, false);
+    renderer.pushSnapshot({ ...initial, revision: 6, confirmed: true, confirmationDelivered: true });
+    assert.equal(renderer.node("review-attention").hidden, true);
+    assert.equal(renderer.node("attention-link").hidden, true);
+});
+
+test("duplicate connection defaults are disabled, rechecked on changes and submit, and exclude the edited edge", async () => {
+    const renderer = await createRenderer(graphReview(["web", "api", "cache"], [
+        { id: "existing", from: "web", to: "api", kind: "reference" },
+    ]), { renderPlan: true });
+    renderer.evaluate('openConnectionDialog("", "web")');
+    assert.equal(renderer.node("connection-to").value, "api");
+    assert.equal(renderer.node("save-connection").disabled, true);
+    assert.match(renderer.node("connection-validation").textContent, /already exists/);
+    const submit = () => renderer.node("connection-form").listeners.get("submit")({
+        preventDefault() {}, submitter: renderer.node("save-connection"),
+    });
+    await submit();
+    assert.equal(renderer.requests.length, 0);
+    renderer.node("connection-kind").value = "waitFor";
+    renderer.node("connection-kind").listeners.get("change")();
+    assert.equal(renderer.node("save-connection").disabled, false);
+    renderer.node("connection-kind").value = "reference";
+    renderer.node("connection-to").value = "cache";
+    renderer.node("connection-to").listeners.get("change")();
+    assert.equal(renderer.node("save-connection").disabled, false);
+    renderer.node("connection-to").value = "API";
+    await submit();
+    assert.equal(renderer.requests.length, 0);
+    assert.equal(renderer.node("save-connection").disabled, true);
+    renderer.evaluate('openConnectionDialog("existing")');
+    assert.equal(renderer.node("save-connection").disabled, false);
+    assert.equal(renderer.node("connection-validation").hidden, true);
 });
 
 test("connection paths preserve direction and separate parallel links", async () => {

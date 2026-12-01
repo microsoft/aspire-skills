@@ -8,7 +8,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 - Added a keyboard-accessible topology to Aspireify's Step 3 review, with
   nested child resources, distinct reference and wait lines, and an inspector
   for connection editing. Unplaceable connections remain visible for review and
-  can be repaired or removed before confirmation.
+  can be repaired or removed before confirmation. The map includes a collapsible
+  inspector, pan controls, a textual connections overview, and linked attention
+  items distinguishing confirmation blockers from omissions. Duplicate
+  connections are flagged before saving.
 
 ### Changed
 - Kept skill-supplied external APIs, streams, and SDK-owned dependencies visible

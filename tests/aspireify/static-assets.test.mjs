@@ -20,12 +20,21 @@ test("topology markup keeps the map and inspector together with accessible descr
     assert.equal(node("resources-view"), null);
     assert.equal(node("connections-unplaced").hidden, true);
     assert.equal(node("connections-unplaced-list").getAttribute("aria-labelledby"), "connections-unplaced-summary");
-    assert.equal(node("topology-help").parentElement, node("plan-overview"));
+    assert.equal(node("topology-help").closest("details").parentElement, node("plan-overview"));
     assert.equal(node("topology-nodes").parentElement, node("topology-surface"));
     assert.equal(node("topology-lines").parentElement, node("topology-surface"));
     assert.equal(node("plan-overview").parentElement, node("relationship-workspace"));
     assert.equal(node("plan-inspector").parentElement, node("relationship-workspace"));
     assert.equal(node("relationship-workspace").parentElement, node("resource-plan-panel"));
+    assert.equal(node("topology-scroll").getAttribute("role"), "region");
+    assert.equal(node("topology-scroll").getAttribute("tabindex"), "0");
+    assert.equal(node("toggle-inspector").getAttribute("aria-controls"), "plan-inspector");
+    assert.equal(node("connections-overview-list").closest("details"), node("connections-overview"));
+    assert.equal(node("connections-overview").parentElement, node("plan-overview"));
+    assert.equal(node("connections-overview-list").closest("[aria-hidden='true']"), null);
+    assert.equal(node("review-attention").getAttribute("aria-labelledby"), "review-attention-title");
+    assert.equal(node("review-attention").parentElement, node("plan-workspace"));
+    assert.equal(node("attention-link").getAttribute("href"), "#review-attention");
 });
 
 test("the provider serves and publishes every local module imported by the canvas entry point", async () => {

@@ -171,6 +171,7 @@ function renderOutsidePlan(snapshot) {
     const resourcePlanPanel = createElement("section");
     runInNewContext(`${outsidePlanSource}\nrenderNotProposedItems();`, {
         snapshot,
+        domIdToken: (id) => encodeURIComponent(id),
         elements: { resourcePlanPanel },
         document: { getElementById: () => null },
         createElement,
@@ -304,6 +305,7 @@ test("mixed included and excluded or removed external mappings stay visible befo
 
 test("the outside-plan renderer retains unmapped external decisions and runnable services", () => {
     const section = renderOutsidePlan({
+        proposal: { resources: [] },
         externalDependencies: expectedAccounting(),
         notProposed: [{ id: "worker", name: "Worker", treatment: "not-assessed" }],
     });

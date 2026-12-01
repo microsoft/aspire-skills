@@ -76,6 +76,19 @@ three columns group sources and dependencies, with cycles sharing a column.
 Selecting a node highlights its connections and opens its inspector, where
 incoming and outgoing connections can be edited.
 
+**Hide inspector** gives the map the full review width. Scroll horizontally or
+use **Pan left** / **Pan right** to trace wider graphs. On narrow screens the
+confirmation controls follow the map instead of covering it. The expandable
+**Connections overview** lists every placed connection in words, including
+parent relationships and disconnected resources, without selecting each node.
+Unplaced connections and their reasons remain directly below it.
+
+Before confirmation, **Needs your attention** links to resource validation
+errors, unsaved edits, omissions, and unplaced connections. **Blocks confirmation**
+uses the same validation as Confirm; informational omissions and placement
+warnings do not add new approval requirements. Deferred or excluded items remain
+agent-supplied review evidence, not proof of prior chat agreement.
+
 Endpoint IDs keep connections attached to the correct resource even while names
 collide. Ambiguous name-only endpoints, missing or excluded endpoints, and
 conflicting or cyclic parent relationships are listed below the map rather than
@@ -92,6 +105,9 @@ returns it to the selected node. Selection survives normal snapshot updates and
 resets when changing AppHosts. Selecting a node does not itself edit the plan,
 but leaving a changed field can trigger its usual change event, creating a
 revision and undo step. Pending saves still block confirmation.
+Hiding the inspector persists while navigating or refreshing the same target;
+activating a resource or pressing F2 reveals it. The connection editor flags an
+existing source/kind/target combination and disables Save until it is changed.
 
 The AppHost style is read-only in this surface. Loading only indicates that the
 generated proposal snapshot is being received. Scanning, clarification, proposal
