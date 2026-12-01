@@ -170,8 +170,9 @@ export function buildTerminalAttachCommand({
 
 function comparablePath(value) {
     const normalized = normalize(String(value ?? ""));
+    // Resolving `\\?\D:\` drops its root separator, so a prefixed drive root maps back to `D:\`.
     return process.platform === "win32"
-        ? normalized.replace(/^\\\\\?\\(?=[a-z]:\\)/i, "")
+        ? normalized.replace(/^\\\\\?\\([a-z]:)(?:\\|$)/i, "$1\\")
         : normalized;
 }
 
@@ -180,7 +181,10 @@ function normalizePathKey(value) {
     return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-/** Absolute, normalized path for identity comparisons; case-insensitive on Windows. */
+/**
+ * Absolute, normalized path for identity comparisons. On Windows it is case-insensitive and
+ * ignores the local `\\?\` long-path prefix.
+ */
 export function pathKey(value) {
     return normalizePathKey(resolve(value));
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, normalize, toNamespacedPath } from "node:path";
+import { join, normalize, parse, toNamespacedPath } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import {
@@ -79,6 +79,11 @@ test("Windows AppHost identity and containment ignore the local long-path prefix
         }
     }
     assert.equal(pathKey(prefixed.toUpperCase()), pathKey(appHost));
+    const root = parse(appHost).root;
+    assert.equal(pathKey(toNamespacedPath(root)), pathKey(root), "a prefixed drive root keeps its separator");
+    for (const candidate of [appHost, prefixed]) {
+        assert.equal(isPathWithin(candidate, toNamespacedPath(root)), true);
+    }
     const candidate = createStoppedAppHost(prefixed);
     const [running] = normalizePsPayload([{ appHostPath: appHost }]);
     const [discovered] = normalizeLsPayload([{ path: prefixed }]);
