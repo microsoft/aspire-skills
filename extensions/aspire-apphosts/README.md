@@ -28,7 +28,7 @@ AppHost; Run, Stop, Deploy, Publish, and pipeline-step operations are explicit
 and serialized per AppHost.
 
 Workspace `aspire ls` results are cached per workspace. They refresh when AppHost
-files change, when you select Refresh, and after at most 15 minutes. On platforms
+files change, when you select Refresh, and after about 15 minutes. On platforms
 other than Windows and macOS, where Node has no native recursive watching, the
 canvas watches only the workspace root and parent `aspire.config.json` files.
 AppHosts added or changed in subfolders there appear within about 5 minutes, or
