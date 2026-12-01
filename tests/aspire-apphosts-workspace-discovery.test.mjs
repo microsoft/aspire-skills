@@ -31,10 +31,11 @@ function fakeWatch() {
 
 const missing = async () => { throw Object.assign(new Error("not found"), { code: "ENOENT" }); };
 
-function counter(value = { candidates: [] }, cacheable = true) {
+// Without `paths`, a result depends on every path.
+function counter(value = { candidates: [] }, cacheable = true, paths) {
     const load = async () => {
         load.calls += 1;
-        return { value, cacheable };
+        return { value, cacheable, paths };
     };
     load.calls = 0;
     return load;
@@ -624,7 +625,7 @@ test("recursively watched results still expire after the maximum age", async () 
     let time = 0;
     const cache = createWorkspaceDiscoveryCache({ recursiveWatch: true, watch, fallbackTtlMs: 10, maxAgeMs: 100, now: () => time });
     cache.acquire("a", "/repo", () => {});
-    const load = counter();
+    const load = counter({ candidates: [] }, true, []);
     await cache.get("a", load);
     time = 50;
     await cache.get("a", load);
@@ -632,6 +633,36 @@ test("recursively watched results still expire after the maximum age", async () 
     time = 150;
     await cache.get("a", load);
     assert.equal(load.calls, 2);
+    cache.release("a");
+});
+
+test("results that depend on a path outside the workspace expire after the fallback ttl", async () => {
+    const { watch } = fakeWatch();
+    let time = 0;
+    const cache = createWorkspaceDiscoveryCache({ recursiveWatch: true, watch, fallbackTtlMs: 100, maxAgeMs: 1_000, now: () => time });
+    cache.acquire("a", "/repo", () => {});
+    const inside = join("/repo", "src", "AppHost.csproj");
+    const watched = counter({ candidates: [] }, true, [inside]);
+    await cache.get("a", watched);
+    time = 150;
+    await cache.get("a", watched);
+    assert.equal(watched.calls, 1, "results inside the workspace last for the maximum age");
+
+    // A parent aspire.config.json can name an AppHost outside the workspace, which is not watched.
+    const outside = counter({ candidates: [] }, true, [inside, join("/other", "AppHost", "AppHost.csproj")]);
+    await cache.get("a", outside, { force: true });
+    time = 200;
+    await cache.get("a", outside);
+    assert.equal(outside.calls, 1);
+    time = 300;
+    await cache.get("a", outside);
+    assert.equal(outside.calls, 2, "results outside the workspace expire after the fallback ttl");
+
+    const pathless = counter();
+    await cache.get("a", pathless, { force: true });
+    time = 450;
+    await cache.get("a", pathless);
+    assert.equal(pathless.calls, 2, "results without paths may depend on a path outside the workspace");
     cache.release("a");
 });
 
@@ -747,7 +778,8 @@ test("Windows long-path workspaces are fully watched, including the drive root",
     cache.acquire("a", toNamespacedPath(directory), () => {});
     t.after(async () => { cache.release("a"); await rm(directory, { recursive: true, force: true }); });
     assert.deepEqual(logs, []);
-    const load = counter();
+    // `aspire ls` reports paths without the prefix.
+    const load = counter({ candidates: [] }, true, [join(directory, "AppHost.cs")]);
     await cache.get("a", load);
     time = 150;
     await cache.get("a", load);

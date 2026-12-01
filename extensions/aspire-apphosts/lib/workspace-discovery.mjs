@@ -65,6 +65,10 @@ function dependsOnRemoved(paths, removedKey) {
     return !Array.isArray(paths) || paths.some((path) => isSameOrWithinKey(pathKey(path), removedKey));
 }
 
+function dependsOnOutside(paths, workspaceKey) {
+    return !Array.isArray(paths) || paths.some((path) => !isSameOrWithinKey(pathKey(path), workspaceKey));
+}
+
 // Node cannot watch a drive root written with the Windows `\\?\` long-path prefix.
 function watchableDirectory(directory) {
     return directory.replace(/^\\\\\?\\([a-z]:)\\?$/i, "$1\\");
@@ -90,10 +94,10 @@ const NATIVE_RECURSIVE_WATCH = process.platform === "win32" || process.platform 
 /**
  * Caches workspace AppHost discovery per directory, shared by every owner of that directory.
  * Cached results stay valid until a watched AppHost input changes, a path they depend on is
- * removed, a caller forces a reload, or `maxAgeMs` passes. When the workspace cannot be fully
- * watched, when it is deleted, or when it or a watched parent other than the topmost one is moved,
- * cached results expire after `fallbackTtlMs` instead. Changes inside `ignoredDirectories` are
- * never reported.
+ * removed from the workspace, a caller forces a reload, or `maxAgeMs` passes. When the workspace
+ * cannot be fully watched, when it is deleted, or when it or a watched parent other than the
+ * topmost one is moved, cached results expire after `fallbackTtlMs` instead, as do results that
+ * depend on a path outside the workspace. Changes inside `ignoredDirectories` are never reported.
  */
 export function createWorkspaceDiscoveryCache({
     watch = fsWatch,
@@ -295,10 +299,11 @@ export function createWorkspaceDiscoveryCache({
     }
 
     function isFresh(workspace) {
+        const { cached } = workspace;
         // A watcher can start and never report changes (for example, on network shares), so
         // watched results also expire.
-        return Boolean(workspace.cached)
-            && now() - workspace.cached.loadedAt < (workspace.watchComplete ? maxAgeMs : fallbackTtlMs);
+        return Boolean(cached)
+            && now() - cached.loadedAt < (workspace.watchComplete && cached.watched ? maxAgeMs : fallbackTtlMs);
     }
 
     /**
@@ -306,7 +311,9 @@ export function createWorkspaceDiscoveryCache({
      * workspace directory (or with no argument when the owner has no workspace). `load` resolves
      * to `{ value, cacheable, paths }`; only cacheable results are reused. `paths` lists the
      * files the value depends on: removing one of them, or a directory that contains one,
-     * invalidates the value. Without `paths`, any removal does.
+     * invalidates the value. AppHost files outside the workspace, such as one that a parent
+     * `aspire.config.json` points to, are not watched, so a value that lists one expires after
+     * `fallbackTtlMs`. Without `paths`, the value is treated as depending on every path.
      */
     async function get(owner, load, { force = false } = {}) {
         const workspace = owners.get(owner);
@@ -339,7 +346,12 @@ export function createWorkspaceDiscoveryCache({
                     notifyOwners(workspace);
                 }
             } else if (result.cacheable && stillCurrent) {
-                workspace.cached = { value: result.value, paths: result.paths, loadedAt: now() };
+                workspace.cached = {
+                    value: result.value,
+                    paths: result.paths,
+                    loadedAt: now(),
+                    watched: !dependsOnOutside(result.paths, workspace.key),
+                };
             }
             return result.value;
         })();
