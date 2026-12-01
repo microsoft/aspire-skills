@@ -24,10 +24,12 @@ The extension uses the Aspire CLI's public surfaces:
 
 Panels and Copilot sessions run by the same user share one `ps --follow` stream
 and one `describe --follow` stream per AppHost through a local broker. Sharing
-requires the same Aspire CLI and CLI environment, such as `PATH` and `ASPIRE_*`
-variables; `describe` streams also require the same hidden-resource setting. The
-canvas periodically reconciles running hosts with a one-shot `aspire ps`, and
-older CLIs without `--follow` fall back to polling. Opening the canvas never starts an
+requires the same Aspire CLI executable and the same `PATH`,
+`HOME`/`USERPROFILE`, `DOTNET_ROOT*`, and `ASPIRE_*` values; other variables
+come from the session that started the stream. `describe` streams also require
+the same hidden-resource setting. The canvas periodically reconciles running
+hosts with a one-shot `aspire ps`, and older CLIs without `--follow` fall back
+to polling. Opening the canvas never starts an
 AppHost; Run, Stop, Deploy, Publish, and pipeline-step operations are explicit
 and serialized per AppHost.
 

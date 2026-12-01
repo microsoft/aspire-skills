@@ -975,6 +975,8 @@ function ensureStreamCleanup() {
     process.once("exit", () => {
         for (const handle of activeStreams) handle.kill();
     });
+    // Default signal handling skips `exit` listeners, and losing the parent channel leaves this
+    // process serving brokers and follow children, so exit explicitly to run the cleanup above.
     process.once("SIGTERM", () => process.exit(0));
     process.once("SIGINT", () => process.exit(0));
     process.once("disconnect", () => process.exit(0));

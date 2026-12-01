@@ -9,6 +9,8 @@ const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 const MAX_REPLAY_BYTES = 16 * 1024 * 1024;
 const CONNECT_TIMEOUT_MS = 5_000;
 const owners = new Map();
+// Secrets and nonces are 32 random bytes in lowercase hex.
+const isRandomHex = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
 function privateDirectory(directory) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -45,14 +47,16 @@ function sharedSecret(directory) {
         throw new Error("The shared Aspire stream secret is not private.");
     }
     const secret = readFileSync(path, "utf8");
-    if (!/^[a-f0-9]{64}$/.test(secret)) {
+    if (!isRandomHex(secret)) {
         throw new Error("The shared Aspire stream secret is invalid.");
     }
     return secret;
 }
 
-function proof(secret, value) {
-    return createHmac("sha256", secret).update(value).digest("hex");
+// Proofs bind the stream key and fresh nonces from both peers, so an exchange observed
+// on one connection cannot authenticate another connection or stream.
+function proof(secret, role, key, clientNonce, serverNonce) {
+    return createHmac("sha256", secret).update(`${role}\0${key}\0${clientNonce}\0${serverNonce}`).digest("hex");
 }
 
 function matches(actual, expected) {
@@ -140,7 +144,7 @@ function cacheLine(cache, line, kind, bytes, seq) {
     return bytes;
 }
 
-function ownStream(endpoint, secret, kind, start) {
+function ownStream(endpoint, key, secret, kind, start) {
     if (owners.has(endpoint)) return Promise.resolve();
     return new Promise((resolveListen, rejectListen) => {
         const clients = new Set();
@@ -213,13 +217,13 @@ function ownStream(endpoint, secret, kind, start) {
         const server = createServer((socket) => {
             sockets.add(socket);
             socket.on("error", () => {});
-            const nonce = randomBytes(32).toString("hex");
+            let clientNonce;
+            let serverNonce;
             let authenticated = false;
             // An authoritative snapshot arrives as begin, chunks, end so it is never limited
             // by a single frame; buffering stays within the replay bound.
             let pending = null;
             socket.setTimeout(CONNECT_TIMEOUT_MS, () => socket.destroy());
-            send(socket, { nonce, proof: proof(secret, `server:${nonce}`) });
             receive(socket, (frame) => {
                 if (authenticated) {
                     if (kind !== "describe" || stopped || !clients.has(socket)) return;
@@ -251,7 +255,15 @@ function ownStream(endpoint, secret, kind, start) {
                     }
                     return;
                 }
-                if (!matches(frame.proof, proof(secret, `client:${nonce}`))) {
+                // The client speaks first so a peer that cannot write never sees a server proof.
+                if (!serverNonce) {
+                    if (!isRandomHex(frame.nonce)) throw new Error("Shared Aspire stream authentication failed.");
+                    clientNonce = frame.nonce;
+                    serverNonce = randomBytes(32).toString("hex");
+                    send(socket, { nonce: serverNonce, proof: proof(secret, "server", key, clientNonce, serverNonce) });
+                    return;
+                }
+                if (!matches(frame.proof, proof(secret, "client", key, clientNonce, serverNonce))) {
                     throw new Error("Shared Aspire stream authentication failed.");
                 }
                 authenticated = true;
@@ -335,12 +347,15 @@ export function shareCliStream({
     };
     const connect = () => {
         if (killed || finished) return;
+        // A retry can reach a new broker whose sequence restarts.
+        lastSeq = 0;
         let secret;
+        let key;
         let endpoint;
         let socketInfo;
         try {
             secret = sharedSecret(directory);
-            const key = createHash("sha256").update(`v1\0${secret}\0${identity}`).digest("hex").slice(0, 32);
+            key = createHash("sha256").update(`v1\0${secret}\0${identity}`).digest("hex").slice(0, 32);
             endpoint = process.platform === "win32"
                 ? `\\\\.\\pipe\\aspire-canvas-${key}`
                 : join(directory, `${key}.sock`);
@@ -356,19 +371,21 @@ export function shareCliStream({
         }
         let authenticated = false;
         let receivedExit = false;
+        const nonce = randomBytes(32).toString("hex");
         const current = createConnection(endpoint);
         socket = current;
+        current.once("connect", () => send(current, { nonce }));
         current.setTimeout(CONNECT_TIMEOUT_MS, () => {
             finish({ code: null, error: "Timed out authenticating the shared Aspire stream." });
         });
         receive(current, (frame) => {
             if (finished || killed) return;
             if (!authenticated) {
-                if (typeof frame.nonce !== "string" || !matches(frame.proof, proof(secret, `server:${frame.nonce}`))) {
+                if (!isRandomHex(frame.nonce) || !matches(frame.proof, proof(secret, "server", key, nonce, frame.nonce))) {
                     throw new Error("Shared Aspire stream server authentication failed.");
                 }
                 authenticated = true;
-                send(current, { proof: proof(secret, `client:${frame.nonce}`) });
+                send(current, { proof: proof(secret, "client", key, nonce, frame.nonce) });
             } else if (typeof frame.line === "string") {
                 if (Number.isSafeInteger(frame.seq)) lastSeq = Math.max(lastSeq, frame.seq);
                 if (resetResources) {
@@ -409,7 +426,7 @@ export function shareCliStream({
                     const now = lstatSync(endpoint);
                     if (now.ino === socketInfo.ino && now.mtimeMs === socketInfo.mtimeMs) unlinkSync(endpoint);
                 }
-                await ownStream(endpoint, secret, kind, start);
+                await ownStream(endpoint, key, secret, kind, start);
             } catch (listenError) {
                 if (!["EADDRINUSE", "ENOENT"].includes(listenError.code)) {
                     finish({ code: null, error: `Unable to start shared Aspire streams: ${listenError.message}` });
@@ -498,15 +515,18 @@ export function createSharedCliRunner(runner, {
             let subscription;
             let killed = false;
             let exited = false;
-            let ownsProcess = false;
-            let processExited = false;
+            // Owned processes write this subscription's diagnostic log until they exit.
+            let ownedRunning = 0;
+            let ownedFailure = null;
             const onExit = (result) => {
                 if (exited) return;
-                // The owner's diagnostic file belongs to the physical process, not
-                // its original subscription. Keep it until the final client leaves.
-                if (result.cancelled && ownsProcess && !processExited) return;
+                // The owner's diagnostic file belongs to the physical process, not its original
+                // subscription, so a cancel waits until every process this subscription started has exited.
+                if (result.cancelled && ownedRunning > 0) return;
                 exited = true;
-                options.onExit?.(result);
+                // A subscription that leaves after its process failed reports that failure so the
+                // diagnostic log is kept, including when the cancel races the broker's exit frame.
+                options.onExit?.(result.cancelled && ownedFailure ? { ...ownedFailure, afterRelease: true } : result);
             };
             const timer = setTimeout(() => {
                 killed = true;
@@ -535,20 +555,20 @@ export function createSharedCliRunner(runner, {
                     kind: args[0],
                     directory,
                     start: (observers) => {
-                        ownsProcess = true;
+                        ownedRunning += 1;
+                        ownedFailure = null;
                         let stopping = false;
                         const handle = runner.stream(args, {
                             ...options,
                             ...observers,
                             executable,
                             onExit(result) {
-                                processExited = true;
+                                ownedRunning -= 1;
+                                // A broker stop kills the process; only an unrequested failure needs its log kept.
+                                if (!stopping && (result.error || result.code !== 0)) ownedFailure = result;
                                 observers.onExit(result);
-                                if (!killed) return;
-                                // This subscription already left. Flag only a process failure so its
-                                // diagnostic log is kept; a broker stop or clean exit is a normal end.
-                                if (stopping) onExit({ code: null, cancelled: true });
-                                else onExit(result.error || result.code !== 0 ? { ...result, afterRelease: true } : result);
+                                // This subscription already left and was held back until its owned processes exit.
+                                if (killed && ownedRunning === 0) onExit({ code: null, cancelled: true });
                             },
                         });
                         return {

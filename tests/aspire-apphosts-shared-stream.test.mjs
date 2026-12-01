@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -57,6 +57,43 @@ async function worker(t, directory, identity = "same-stream") {
         assert.doesNotMatch(stderr, /Unhandled|SyntaxError/);
     });
     return { child, messages };
+}
+
+// Mirrors the broker's endpoint derivation so tests can reach or squat a stream's endpoint.
+function streamEndpoint(directory, secret, identity) {
+    const key = createHash("sha256").update(`v1\0${secret}\0${identity}`).digest("hex").slice(0, 32);
+    const endpoint = process.platform === "win32" ? `\\\\.\\pipe\\aspire-canvas-${key}` : join(directory, `${key}.sock`);
+    return { key, endpoint };
+}
+
+// Stands in for a broker at a stream endpoint, waiting for a stopping broker to release it.
+async function listenAt(t, endpoint, onConnection) {
+    const sockets = new Set();
+    const server = createServer((socket) => {
+        sockets.add(socket);
+        socket.on("error", () => {});
+        onConnection(socket);
+    });
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+        try {
+            await new Promise((done, fail) => {
+                server.once("error", fail);
+                server.listen(endpoint, () => {
+                    server.off("error", fail);
+                    done();
+                });
+            });
+            break;
+        } catch (error) {
+            if (error.code !== "EADDRINUSE" || Date.now() >= deadline) throw error;
+            await delay(25);
+        }
+    }
+    t.after(async () => {
+        for (const socket of sockets) socket.destroy();
+        await new Promise((done) => server.close(done));
+    });
 }
 
 test("separate processes share one stream, replay latest state, and release only the final subscriber", { timeout: 15_000 }, async (t) => {
@@ -169,6 +206,8 @@ test("the final subscriber terminates the real CLI child rather than just droppi
     assert.equal(starts, 1);
     assert.equal(lines[1].pid, pid);
     handles[0].kill();
+    await delay(80);
+    assert.equal(stopped, false);
     assert.doesNotThrow(() => process.kill(pid, 0), "the second subscriber still owns the child");
     handles[1].kill();
     await waitUntil(() => stopped);
@@ -218,13 +257,12 @@ test("IPC refuses unauthenticated consumers and does not expose cached resources
         await rm(directory, { recursive: true, force: true });
     });
     await waitUntil(() => messages.length === 1);
-    const secret = await readFile(join(directory, "secret"), "utf8");
-    const key = createHash("sha256").update(`v1\0${secret}\0auth`).digest("hex").slice(0, 32);
-    const endpoint = process.platform === "win32" ? `\\\\.\\pipe\\aspire-canvas-${key}` : join(directory, `${key}.sock`);
+    const { endpoint } = streamEndpoint(directory, await readFile(join(directory, "secret"), "utf8"), "auth");
     const attacker = createConnection(endpoint);
     attacker.setEncoding("utf8");
     let output = "";
     const closed = new Promise((done) => attacker.once("close", done));
+    attacker.once("connect", () => attacker.write(`${JSON.stringify({ nonce: randomBytes(32).toString("hex") })}\n`));
     attacker.on("data", (chunk) => {
         output += chunk;
         attacker.write('{"proof":"incorrect"}\n');
@@ -232,6 +270,7 @@ test("IPC refuses unauthenticated consumers and does not expose cached resources
     attacker.on("error", () => {});
     await closed;
     assert.equal(starts, 1);
+    assert.match(output, /"nonce"/, "the broker answers the consumer's nonce before rejecting its proof");
     assert.doesNotMatch(output, /private-resource|Running/);
 });
 
@@ -658,10 +697,11 @@ test("a released owner reports a broker stop as cancelled and only a later proce
     owner.handle.kill();
     await delay(50);
     assert.deepEqual(ownerExits, [], "the owner's log is kept until its process exits");
-    processExit({ code: 1, error: "boom" });
+    processExit({ code: 1, error: "boom", stderrTail: "tail" });
     await waitUntil(() => ownerExits.length === 1 && otherExits.length === 1);
-    assert.deepEqual(ownerExits, [{ code: 1, error: "boom", afterRelease: true }]);
+    assert.deepEqual(ownerExits, [{ code: 1, error: "boom", stderrTail: "tail", afterRelease: true }]);
     assert.equal(otherExits[0].error, "boom");
+    assert.equal(otherExits[0].stderrTail, "tail");
 
     const cleanExits = [];
     const cleanOtherExits = [];
@@ -673,7 +713,58 @@ test("a released owner reports a broker stop as cancelled and only a later proce
     await delay(50);
     processExit({ code: 0 });
     await waitUntil(() => cleanExits.length === 1 && cleanOtherExits.length === 1);
-    assert.deepEqual(cleanExits, [{ code: 0 }], "a clean exit after release is not a failure");
+    assert.deepEqual(cleanExits, [{ code: null, cancelled: true }], "a clean exit after release is not a failure");
+    assert.deepEqual(cleanOtherExits, [{ code: 0 }]);
+});
+
+test("a released owner keeps a process failure that races its cancel", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    let processExit;
+    const runner = createSharedCliRunner({
+        stream(_args, options) {
+            processExit = options.onExit;
+            return { kill() { options.onExit({ code: null, cancelled: true }); } };
+        },
+    }, { command: "aspire", directory, resolveExecutable: async () => join(directory, "aspire") });
+    const ownerExits = [];
+    const otherExits = [];
+    let ready = 0;
+    const owner = runner.stream(["ps", "--follow"], { onReady: () => { ready++; }, onExit: (result) => ownerExits.push(result) });
+    await waitUntil(() => ready === 1);
+    runner.stream(["ps", "--follow"], { onReady: () => { ready++; }, onExit: (result) => otherExits.push(result) });
+    await waitUntil(() => ready === 2);
+    // The cancel lands before the owner reads the broker's exit frame.
+    processExit({ code: 1, error: "boom" });
+    owner.kill();
+    await waitUntil(() => otherExits.length === 1);
+    assert.deepEqual(ownerExits, [{ code: 1, error: "boom", afterRelease: true }]);
+});
+
+test("the runner forwards authoritative describe snapshots to the shared broker", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    let stops = 0;
+    const runner = createSharedCliRunner({ stream() { return { kill() { stops++; } }; } }, {
+        command: "aspire", directory, resolveExecutable: async () => join(directory, "aspire"),
+    });
+    let ready = false;
+    const lines = [];
+    const handle = runner.stream(["describe", "--follow"], {
+        cwd: directory,
+        onReady: () => { ready = true; },
+        onLine: (line) => lines.push(JSON.parse(line)),
+    });
+    t.after(async () => {
+        handle.kill();
+        await waitUntil(() => stops === 1);
+        await rm(directory, { recursive: true, force: true });
+    });
+    await waitUntil(() => ready);
+    const mark = handle.mark();
+    assert.equal(typeof mark, "number");
+    assert.equal(handle.reconcile(mark, [{ name: "api", state: "Running" }]), true);
+    await waitUntil(() => lines.some((line) => Array.isArray(line.resources)));
+    assert.deepEqual(lines.find((line) => Array.isArray(line.resources)).resources, [{ name: "api", state: "Running" }]);
 });
 
 test("the runner shares a stream only between matching Aspire CLI environments", { timeout: 10_000 }, async (t) => {
@@ -712,29 +803,20 @@ test("the runner shares a stream only between matching Aspire CLI environments",
 
 test("a subscriber refuses a broker that cannot prove the shared secret", { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
     const secret = randomBytes(32).toString("hex");
     await writeFile(join(directory, "secret"), secret, { mode: 0o600 });
-    const key = createHash("sha256").update(`v1\0${secret}\0impostor`).digest("hex").slice(0, 32);
-    const endpoint = process.platform === "win32"
-        ? `\\\\.\\pipe\\aspire-canvas-${key}`
-        : join(directory, `${key}.sock`);
-    const sockets = new Set();
+    const { endpoint } = streamEndpoint(directory, secret, "impostor");
     let received = "";
-    const server = createServer((socket) => {
-        sockets.add(socket);
-        socket.on("error", () => {});
+    await listenAt(t, endpoint, (socket) => {
         socket.setEncoding("utf8");
-        socket.on("data", (chunk) => { received += chunk; });
-        socket.write(`${JSON.stringify({ nonce: "n".repeat(64), proof: "0".repeat(64) })}\n`);
-    });
-    await new Promise((done, fail) => {
-        server.once("error", fail);
-        server.listen(endpoint, done);
-    });
-    t.after(async () => {
-        for (const socket of sockets) socket.destroy();
-        await new Promise((done) => server.close(done));
-        await rm(directory, { recursive: true, force: true });
+        let answered = false;
+        socket.on("data", (chunk) => {
+            received += chunk;
+            if (answered) return;
+            answered = true;
+            socket.write(`${JSON.stringify({ nonce: "a".repeat(64), proof: "0".repeat(64) })}\n`);
+        });
     });
     let started = false;
     const lines = [];
@@ -748,7 +830,112 @@ test("a subscriber refuses a broker that cannot prove the shared secret", { time
     assert.equal(started, false);
     assert.deepEqual(lines, []);
     await delay(50);
-    assert.equal(received, "", "the subscriber never proves itself to an unauthenticated broker");
+    assert.match(received, /"nonce"/);
+    assert.doesNotMatch(received, /"proof"/, "the subscriber never proves itself to an unauthenticated broker");
+});
+
+test("a subscriber rejects a broker proof replayed from another connection", { timeout: 15_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    let stops = 0;
+    let ready = false;
+    const owner = shareCliStream({
+        directory, identity: "replay", kind: "describe",
+        start() { return { kill() { stops++; } }; },
+        onReady: () => { ready = true; },
+    });
+    await waitUntil(() => ready);
+    const { endpoint } = streamEndpoint(directory, await readFile(join(directory, "secret"), "utf8"), "replay");
+    // An observer that can talk to the broker records its proof for one nonce.
+    const observer = createConnection(endpoint);
+    observer.setEncoding("utf8");
+    observer.on("error", () => {});
+    const captured = await new Promise((done) => {
+        let output = "";
+        observer.once("connect", () => observer.write(`${JSON.stringify({ nonce: randomBytes(32).toString("hex") })}\n`));
+        observer.on("data", (chunk) => {
+            output += chunk;
+            if (output.includes("\n")) done(output.slice(0, output.indexOf("\n")));
+        });
+    });
+    observer.destroy();
+    assert.match(captured, /"proof"/);
+    owner.kill();
+    await waitUntil(() => stops === 1);
+
+    let received = "";
+    await listenAt(t, endpoint, (socket) => {
+        socket.setEncoding("utf8");
+        let answered = false;
+        socket.on("data", (chunk) => {
+            received += chunk;
+            if (answered) return;
+            answered = true;
+            // Ending the connection makes a wrongly accepted replay fail as a disconnect instead of hanging.
+            socket.end(`${captured}\n${JSON.stringify({ ready: true, seq: 1 })}\n${JSON.stringify({ line: '{"name":"spoofed"}', seq: 2 })}\n`);
+        });
+    });
+    let started = false;
+    const lines = [];
+    const exit = await new Promise((done) => shareCliStream({
+        directory, identity: "replay", kind: "describe",
+        start() { started = true; return { kill() {} }; },
+        onLine: (line) => lines.push(line),
+        onExit: done,
+    }));
+    assert.match(exit.error, /server authentication failed/);
+    assert.equal(started, false);
+    assert.deepEqual(lines, []);
+    await delay(50);
+    assert.match(received, /"nonce"/);
+    assert.doesNotMatch(received, /"proof"/, "a replayed proof does not authenticate the broker");
+});
+
+test("a subscriber that reconnects before ready starts at the new broker's sequence", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const secret = randomBytes(32).toString("hex");
+    await writeFile(join(directory, "secret"), secret, { mode: 0o600 });
+    const { key, endpoint } = streamEndpoint(directory, secret, "reconnect");
+    const prove = (role, clientNonce, serverNonce) => createHmac("sha256", secret)
+        .update(`${role}\0${key}\0${clientNonce}\0${serverNonce}`).digest("hex");
+    let connections = 0;
+    await listenAt(t, endpoint, (socket) => {
+        const first = connections++ === 0;
+        const serverNonce = randomBytes(32).toString("hex");
+        let pending = "";
+        let clientNonce;
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk) => {
+            pending += chunk;
+            let index;
+            while ((index = pending.indexOf("\n")) >= 0) {
+                const frame = JSON.parse(pending.slice(0, index));
+                pending = pending.slice(index + 1);
+                if (!clientNonce) {
+                    clientNonce = frame.nonce;
+                    socket.write(`${JSON.stringify({ nonce: serverNonce, proof: prove("server", clientNonce, serverNonce) })}\n`);
+                } else if (frame.proof !== prove("client", clientNonce, serverNonce)) {
+                    socket.destroy();
+                } else if (first) {
+                    // This broker replays a late position and then stops before admitting the subscriber.
+                    socket.end(`${JSON.stringify({ line: '{"name":"api"}', seq: 50 })}\n`);
+                } else {
+                    socket.write(`${JSON.stringify({ ready: true, seq: 2 })}\n`);
+                }
+            }
+        });
+    });
+    let ready = false;
+    const handle = shareCliStream({
+        directory, identity: "reconnect", kind: "describe",
+        start() { throw new Error("the subscriber must not own this stream"); },
+        onReady: () => { ready = true; },
+    });
+    t.after(() => handle.kill());
+    await waitUntil(() => ready);
+    assert.equal(connections, 2);
+    assert.equal(handle.mark(), 2, "reconciliation starts from the admitting broker's position");
 });
 
 test("a runner subscription killed before the CLI resolves never prepares a shared stream", { timeout: 10_000 }, async (t) => {

@@ -1596,7 +1596,7 @@ test("initial describe stream reconciliation removes resources missing from a fr
     assert.equal(allNodes(state.roots).filter((node) => node.resourceName === "db").length, paths.length - 1);
 });
 
-test("ps follow replaces polling snapshots, applies start/stop events, and is shared by panels", async (t) => {
+test("ps follow applies start/stop events, is shared by panels, and lets nearby polls reuse its snapshot", async (t) => {
     const watchers = [];
     let killed = 0;
     const h = await harness(t, {
@@ -1618,7 +1618,7 @@ test("ps follow replaces polling snapshots, applies start/stop events, and is sh
     const psCalls = () => h.calls.filter(({ args }) => args[0] === "ps").length;
     const beforePoll = psCalls();
     await h.tick();
-    assert.equal(psCalls(), beforePoll, "stable polls consume the live running-host snapshot");
+    assert.equal(psCalls(), beforePoll, "a poll within half an interval of the last ps reuses its snapshot");
 
     watchers[0].onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 30, status: "running" }));
     await delayForStream();
