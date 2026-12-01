@@ -96,25 +96,25 @@ async function listenAt(t, endpoint, onConnection) {
     });
 }
 
-// Stands in for a broker that proves the shared secret; `onAdmit` decides what follows a valid client proof.
-async function fakeBroker(t, directory, identity, onAdmit) {
+// Stands in for a broker that proves the shared secret; `onVerified` decides what follows a valid client proof.
+async function fakeBroker(t, directory, identity, onVerified) {
     const secret = randomBytes(32).toString("hex");
     await writeFile(join(directory, "secret"), secret, { mode: 0o600 });
     const { key, endpoint } = streamEndpoint(directory, secret, identity);
     const prove = (role, clientNonce, serverNonce) => createHmac("sha256", secret)
         .update(`${role}\0${key}\0${clientNonce}\0${serverNonce}`).digest("hex");
-    const broker = { connections: 0, admitted: 0 };
+    const broker = { connections: 0, verified: 0 };
     await listenAt(t, endpoint, (socket) => {
         const index = broker.connections++;
         const serverNonce = randomBytes(32).toString("hex");
         let pending = "";
         let clientNonce;
-        let admitted = false;
+        let verified = false;
         socket.setEncoding("utf8");
         socket.on("data", (chunk) => {
             pending += chunk;
             let newline;
-            while (!admitted && (newline = pending.indexOf("\n")) >= 0) {
+            while (!verified && (newline = pending.indexOf("\n")) >= 0) {
                 const frame = JSON.parse(pending.slice(0, newline));
                 pending = pending.slice(newline + 1);
                 if (!clientNonce) {
@@ -124,9 +124,9 @@ async function fakeBroker(t, directory, identity, onAdmit) {
                     socket.destroy();
                     return;
                 } else {
-                    admitted = true;
-                    broker.admitted++;
-                    onAdmit(socket, index);
+                    verified = true;
+                    broker.verified++;
+                    onVerified(socket, index);
                 }
             }
         });
@@ -1011,7 +1011,36 @@ describe("shared stream timeouts", { concurrency: true }, () => {
         assert.equal(ready, false);
         assert.equal(started, false);
         assert.equal(broker.connections, 1);
-        assert.equal(broker.admitted, 1);
+        assert.equal(broker.verified, 1);
+    });
+
+    test("a ready subscription survives a quiet period longer than the connection timeout", { timeout: 20_000 }, async (t) => {
+        const directory = await mkdtemp(join(tmpdir(), "acs-"));
+        t.after(() => rm(directory, { recursive: true, force: true }));
+        let observers;
+        let starts = 0;
+        let ready = false;
+        const lines = [];
+        const exits = [];
+        const handle = shareCliStream({
+            directory, identity: "quiet", kind: "describe",
+            start(options) {
+                starts++;
+                observers = options;
+                return { kill() {} };
+            },
+            onLine: (line) => lines.push(line),
+            onReady: () => { ready = true; },
+            onExit: (result) => exits.push(result),
+        });
+        t.after(() => handle.kill());
+        await waitUntil(() => ready);
+        // Outlasts every connection and handshake timeout on both ends of the socket.
+        await delay(6_000);
+        observers.onLine(JSON.stringify({ name: "api", state: "Running" }));
+        await waitUntil(() => lines.length === 1);
+        assert.deepEqual(exits, []);
+        assert.equal(starts, 1);
     });
 
     test("a subscriber that keeps losing its broker before ready stops at its original deadline", { timeout: 20_000 }, async (t) => {

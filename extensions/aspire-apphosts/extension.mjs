@@ -263,7 +263,7 @@ function addSseClient(entry, req, res) {
     });
 }
 
-// Background polling and the shared `ps` and describe streams only run while a canvas view is connected.
+// Background polling and this canvas instance's shared `ps` and describe subscriptions only run while a view is connected.
 function startPolling(entry) {
     if (entry.timer || entry.closed) return;
     entry.timer = setInterval(() => requestRefresh(entry), POLL_INTERVAL_MS);

@@ -27,11 +27,11 @@ function sharedSecret(directory) {
     const temporary = join(directory, `secret-${randomBytes(12).toString("hex")}.tmp`);
     const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
     try {
-        writeFileSync(fd, randomBytes(32).toString("hex"));
-    } finally {
-        closeSync(fd);
-    }
-    try {
+        try {
+            writeFileSync(fd, randomBytes(32).toString("hex"));
+        } finally {
+            closeSync(fd);
+        }
         // Publish a complete key without replacing a key won by another provider.
         try {
             linkSync(temporary, path);
