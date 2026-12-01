@@ -1381,6 +1381,8 @@ test("background polling pauses without a connected view and resumes when one re
     const h = await harness(t);
     const open = await h.open();
     assert.equal(h.intervals.size, 1);
+    // Settle the opening refresh; resuming joins a refresh that is still in flight.
+    await h.request(open, "/api/state");
     const stream = await sse(h, open);
     assert.equal(h.idleTimers.size, 0, "a connected view cancels the idle pause");
     stream.close();
@@ -1546,7 +1548,7 @@ test("an idle workspace panel releases its workspace watcher until a view reconn
     await waitUntil(() => h.controls.workspaceWatchers() > 0);
 });
 
-test("a workspace panel that resumes during a refresh reacquires its watcher when the refresh ends", async (t) => {
+test("a workspace panel that resumes during a refresh reacquires its watcher without a second discovery", async (t) => {
     const started = deferred();
     const gate = deferred();
     let gateNextLs = false;
@@ -1567,14 +1569,21 @@ test("a workspace panel that resumes during a refresh reacquires its watcher whe
     h.fireIdleTimers();
     assert.equal(h.controls.workspaceWatchers(), 0);
     // This refresh starts while the panel is paused, so it skips the watcher.
+    const callsBefore = h.calls.length;
     gateNextLs = true;
     const pending = h.request(opened, "/api/state");
     await started.promise;
     const events = await sse(h, opened);
     t.after(() => events.close());
+    assert.ok(h.controls.workspaceWatchers() > 0, "the resumed panel must watch its workspace again");
     gate.resolve();
     assert.equal((await pending).status, 200);
-    assert.ok(h.controls.workspaceWatchers() > 0, "the resumed panel must watch its workspace again");
+    const resumedCalls = h.calls.slice(callsBefore);
+    for (const command of ["ls", "ps"]) {
+        assert.equal(resumedCalls.filter(({ args }) => args[0] === command).length, 1,
+            `resuming must not queue a second ${command}`);
+    }
+    assert.ok(h.controls.workspaceWatchers() > 0, "the resumed panel must keep watching its workspace");
 });
 
 test("explicit refresh removes resources that a live describe stream never reports as gone", async (t) => {

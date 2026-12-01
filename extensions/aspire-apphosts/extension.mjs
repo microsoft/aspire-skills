@@ -289,8 +289,9 @@ function resumeBackgroundWork(entry) {
     if (!entry.paused || entry.closed) return;
     entry.paused = false;
     startPolling(entry);
-    // A refresh still in flight from the paused period skipped the discovery watcher, so queue another.
-    requestStreamRefresh(entry);
+    // A refresh still in flight from the paused period skipped the discovery watcher.
+    acquireWorkspaceWatcher(entry);
+    void requestRefresh(entry);
 }
 
 function broadcast(entry, payload) {
@@ -786,6 +787,11 @@ function projectWorkspaceCandidates(directory, payload) {
     };
 }
 
+function acquireWorkspaceWatcher(entry) {
+    if (entry.closed || entry.paused || entry.viewMode !== "workspace" || entry.requestedAppHostPath) return;
+    workspaceDiscovery.acquire(entry, entry.workingDirectory, () => requestStreamRefresh(entry));
+}
+
 async function discoverWorkspaceCandidates(entry, { force = false } = {}) {
     if (entry.requestedAppHostPath) {
         workspaceDiscovery.release(entry);
@@ -794,9 +800,7 @@ async function discoverWorkspaceCandidates(entry, { force = false } = {}) {
             warning: null,
         };
     }
-    if (!entry.closed && !entry.paused) {
-        workspaceDiscovery.acquire(entry, entry.workingDirectory, () => requestStreamRefresh(entry));
-    }
+    acquireWorkspaceWatcher(entry);
     // The cache passes its own directory so a shared result never reflects another owner's later move.
     const result = await workspaceDiscovery.get(entry, (directory) => loadWorkspaceCandidates(entry, directory), { force });
     return { ...result, candidates: result.candidates.map((candidate) => ({ ...candidate })) };
