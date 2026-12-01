@@ -89,8 +89,11 @@ Keep this accounting separate from the runnable resource graph:
 - For unmapped dependencies, pass `set_proposal.externalDependencyTreatments`:
   `not-modeled` with a `reason`, or `deferred` with a `reason` and `unresolved`.
   Keep only the rationale discussion in chat.
-- Do not invent resources merely for visibility or change configuration,
-  SDK/authentication, health-check, or startup ownership.
+- Do not invent dependencies or placeholder endpoints. A descriptive-only
+  `AddExternalService` entry for a real, evidenced dependency with an explicit,
+  safe endpoint can provide useful dashboard visibility without changing
+  configuration, SDK/authentication, health checks, or startup behavior. Preserve
+  existing behavior and ownership unless the user explicitly agrees to a change.
 - Carry `get_confirmation.externalDependencies`, including its `resourceMappings`
   and decisions, into implementation. Omitting inventory or treatments preserves
   them within the current run; explicit empty arrays clear them.
@@ -218,7 +221,8 @@ QUESTIONS BEFORE I EDIT
   2. Mark Api's /admin endpoint as ExcludeReferenceEndpoint? [Y/n]
   3. Bind everything to a default compute environment, or wait for deploy? [skip/aca/aks]
   4. Is catalog visibility useful without moving its config? May storage investigation
-     be deferred with SDK ownership unchanged, or should we resolve it before approval?
+     be deferred with SDK ownership unchanged, or should I resolve it before asking for
+     confirmation?
 ```
 
 Resolve these questions and complete the external dependency dispositions and

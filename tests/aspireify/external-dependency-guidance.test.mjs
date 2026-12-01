@@ -128,6 +128,30 @@ test("scan guidance is one inventory, disposition and canvas payload flow", () =
     }
 });
 
+test("canvas payload permits useful descriptive visibility without inventing dependencies or endpoints", () => {
+    const payload = scan.split("### Send the canvas payload\n")[1]?.split("\n## ")[0];
+    assert.ok(payload, "Missing canvas payload guidance");
+    const visibility = payload.split("\n- ").find(item => item.includes("`AddExternalService`"));
+    assert.ok(visibility, "Missing descriptive-only resource guidance");
+    assert.match(visibility, /Do not invent[\s\S]*dependencies[\s\S]*placeholder endpoints/i);
+    assert.match(visibility, /descriptive-only[\s\S]*`AddExternalService`[\s\S]*real[\s\S]*evidenced dependency/i);
+    assert.match(visibility, /explicit[\s\S]*safe endpoint[\s\S]*visibility/i);
+    assert.match(visibility, /without changing[\s\S]*configuration[\s\S]*SDK/i);
+    assert.match(visibility, /Preserve[\s\S]*behavior and ownership unless[\s\S]*user/i);
+    assert.doesNotMatch(payload, /Do not invent resources merely for visibility/i);
+});
+
+test("changelog distinguishes requesting confirmation from approving unassessed dependencies", () => {
+    const currentEntry = read("CHANGELOG.md").split(/^## /m)[1]?.split(/^## /m)[0];
+    assert.ok(currentEntry, "Missing current changelog entry");
+    const feature = currentEntry.split("\n- ")[1];
+    assert.match(feature, /before asking for\s+confirmation/i);
+    assert.match(feature, /`not-assessed`[\s\S]*unassessed[\s\S]*follow[\s-]*up[\s\S]*chat/i);
+    assert.match(feature, /instead of being treated as\s+approved/i);
+    assert.doesNotMatch(feature, /before approval/i);
+    assert.match(scan.split("## Proposal Template\n")[1], /before asking for\s+confirmation/i);
+});
+
 test("external modeling distinguishes configuration, descriptive resources and intentional wiring", () => {
     assert.ok(modeling, "Missing external modeling policy");
     assert.match(modeling, /Descriptive-only visibility/);
