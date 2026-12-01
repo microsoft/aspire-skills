@@ -778,8 +778,9 @@ test("Windows long-path workspaces are fully watched, including the drive root",
     cache.acquire("a", toNamespacedPath(directory), () => {});
     t.after(async () => { cache.release("a"); await rm(directory, { recursive: true, force: true }); });
     assert.deepEqual(logs, []);
-    // `aspire ls` reports paths without the prefix.
-    const load = counter({ candidates: [] }, true, [join(directory, "AppHost.cs")]);
+    // `aspire ls` keeps the prefix of its working directory, and either spelling is inside the workspace.
+    const appHost = join(directory, "AppHost.cs");
+    const load = counter({ candidates: [] }, true, [toNamespacedPath(appHost), appHost]);
     await cache.get("a", load);
     time = 150;
     await cache.get("a", load);
