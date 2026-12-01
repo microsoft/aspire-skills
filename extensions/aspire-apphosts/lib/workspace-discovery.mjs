@@ -61,6 +61,11 @@ function dependsOnRemoved(paths, removedKey) {
     return !Array.isArray(paths) || paths.some((path) => isSameOrWithinKey(pathKey(path), removedKey));
 }
 
+// Node cannot watch a drive root written with the Windows `\\?\` long-path prefix.
+function watchableDirectory(directory) {
+    return directory.replace(/^\\\\\?\\([a-z]:)\\?$/i, "$1\\");
+}
+
 function ancestorDirectories(directory) {
     const ancestors = [];
     let current = resolve(directory);
@@ -70,7 +75,7 @@ function ancestorDirectories(directory) {
         ancestors.push(parent);
         current = parent;
     }
-    return ancestors;
+    return ancestors.map(watchableDirectory);
 }
 
 // Node watches recursively with native APIs only on Windows and macOS. Elsewhere it walks the
@@ -166,7 +171,7 @@ export function createWorkspaceDiscoveryCache({
             changed();
         };
         try {
-            const watcher = watch(workspace.directory, { recursive: recursiveWatch, persistent: false }, (event, filename) => {
+            const watcher = watch(watchableDirectory(workspace.directory), { recursive: recursiveWatch, persistent: false }, (event, filename) => {
                 if (isDeletionEvent(workspace.directory, filename)) {
                     deleted();
                     return;

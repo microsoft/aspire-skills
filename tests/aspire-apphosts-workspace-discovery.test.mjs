@@ -577,3 +577,23 @@ test("Windows file watching stops when the watched workspace is deleted", {
     }
     assert.ok(logs.some((message) => /a watched directory was deleted/.test(message)), logs.join("\n"));
 });
+
+test("Windows long-path workspaces are fully watched, including the drive root", { skip: process.platform !== "win32" }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "apphost-discovery-long-path-"));
+    const logs = [];
+    let time = 0;
+    const cache = createWorkspaceDiscoveryCache({
+        fallbackTtlMs: 100,
+        maxAgeMs: 1_000,
+        now: () => time,
+        log: (message) => logs.push(message),
+    });
+    cache.acquire("a", toNamespacedPath(directory), () => {});
+    t.after(async () => { cache.release("a"); await rm(directory, { recursive: true, force: true }); });
+    assert.deepEqual(logs, []);
+    const load = counter();
+    await cache.get("a", load);
+    time = 150;
+    await cache.get("a", load);
+    assert.equal(load.calls, 1, "fully watched results last for the maximum age");
+});
