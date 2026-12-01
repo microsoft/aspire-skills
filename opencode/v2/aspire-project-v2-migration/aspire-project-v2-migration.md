@@ -109,6 +109,8 @@ Read and follow the
 before requesting restore approval.
 
 1. Request bounded preparation approval for restoring the **unchanged exact AppHost once**.
+   Include npm integration-host program execution and its runtime effects, or
+   require verified isolation, before restore or probe.
    Keep the assessment read-only while waiting.
 2. After approval, run that exact restore once. If it fails, stop and include
    the exact command, working directory, exit code, and actual diagnostic in
@@ -122,7 +124,7 @@ before requesting restore approval.
    Once verified, return to **Classify and propose** (workflow step 2) for the exact
    per-resource/per-file plan and request migration-edit approval.
 
-Preparation approval is not migration-edit, runtime, or publish approval. Run only
+Preparation approval is not migration-edit, application-runtime, or publish approval. Run only
 the approved preparation; never hand-edit generated modules or upgrade implicitly.
 If the user limits the task to the restore alone, leave capability inspection pending.
 

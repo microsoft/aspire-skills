@@ -204,7 +204,7 @@ test("preparation guidance requires informed side-effect approval and real copy 
   assert.match(restore, /legacy\s+`\.aspire\/settings\.json` but no `aspire\.config\.json`/);
   assert.match(restore, /even if restore later fails/);
   assert.match(restore, /Name that exact configuration path and obtain explicit approval for its\s+creation/);
-  assert.match(restore, /including changes left by failure/);
+  assert.match(restore, /including changes\s+left by failure/);
   assert.match(restore, /run only the selected unchanged AppHost's restore once/);
   assert.match(restore, /aspire restore --apphost apphost\.mts --non-interactive/);
   assert.match(restore, /local integration builds and their MSBuild targets/);
@@ -216,4 +216,28 @@ test("preparation guidance requires informed side-effect approval and real copy 
   assert.match(reference, /`npm install` in each host/);
   assert.match(reference, /Copy those hosts and their required inputs\/configuration/);
   assert.match(reference, /separate approval naming\s+its exact paths and install, lockfile and lifecycle-script effects/);
+});
+
+test("restore and probe gate integration-host execution beyond install and copy effects", () => {
+  const skill = readFileSync(new URL("../skills/aspire-project-v2-migration/SKILL.md", import.meta.url), "utf8");
+  assert.match(skill, /npm integration-host program execution and its runtime effects, or\s+require verified isolation, before restore or probe/);
+  assert.match(skill, /Preparation approval is not migration-edit, application-runtime, or publish approval/);
+  const reference = readFileSync(new URL("../skills/aspire-project-v2-migration/references/compatibility-and-validation.md", import.meta.url), "utf8");
+  const start = reference.indexOf("### Bounded unchanged-AppHost restore");
+  const probeStart = reference.indexOf("### Bounded polyglot capability probe");
+  const restore = reference.slice(start, probeStart);
+  const probe = reference.slice(probeStart, reference.indexOf("## Unsupported and decision-required patterns"));
+  assert.match(restore, /starts an AppHost server to gather integration capabilities\s+and executes each declared npm integration-host program entrypoint/);
+  assert.match(restore, /separately\s+from `npm install` and lifecycle scripts/);
+  assert.match(restore, /Before restore or probe, identify each\s+program's entrypoint and working directory/);
+  assert.match(restore, /network access, subprocesses and writes outside the workspace or copy/);
+  assert.match(restore, /obtain explicit approval for those runtime effects, or verify suitable\s+process\/filesystem\/network isolation that enforces the approved boundaries/);
+  assert.match(restore, /A disposable copy and path checks alone do not provide isolation/);
+  assert.match(restore, /If runtime\s+effects cannot be bounded and approved or isolated, stop before executing/);
+  assert.match(restore, /report actual[\s\S]*integration-host runtime effects[\s\S]*including changes\s+left by failure/);
+  assert.match(probe, /execution of each npm integration-host\s+program/);
+  assert.match(probe, /same runtime-effect approval or verified-isolation gate\s+before the probe/);
+  assert.match(probe, /copying inputs alone does not contain network access,\s+subprocesses or writes outside the copy/);
+  assert.match(probe, /In either case, host program execution still requires the\s+runtime-effect approval or verified isolation above/);
+  assert.match(probe, /preparation-time integration-host execution never\s+authorizes starting application resources or publishing/);
 });

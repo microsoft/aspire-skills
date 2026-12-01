@@ -197,7 +197,7 @@ test("fresh polyglot bootstrap orders preparation, capability proof, and exact e
     assert.ok(match, `Missing or misordered bootstrap gate: ${step}`);
     offset += match.index + match[0].length;
   }
-  assert.match(bootstrap, /Preparation approval is not migration-edit, runtime, or publish approval/);
+  assert.match(bootstrap, /Preparation approval is not migration-edit, application-runtime, or publish approval/);
   assert.match(bootstrap, /never hand-edit generated modules or upgrade implicitly/);
   assert.doesNotMatch(bootstrap, /IntegrationRestore\.csproj|SourceRoot\.RevisionId|\.aspire\/settings\.json/);
 });

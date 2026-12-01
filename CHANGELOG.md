@@ -11,8 +11,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   linked reference, preserving pinned toolchains, reporting exact upstream restore
   failures, and explaining the conditional read-only capability handoff within user scope.
   Preparation approval includes guest package installs, lockfile/lifecycle-script
-  effects and legacy configuration migration; disposable probes must isolate
-  effective configuration and local integration builds.
+  effects and legacy configuration migration; npm integration-host program runtime
+  effects require explicit approval or verified isolation, not just copied inputs.
+  Disposable probes must isolate effective configuration and local integration builds.
   Assessments identify metadata overrides and their source paths; approved edits
   retain existing resource bindings and fluent statements.
 - Kept skill-supplied external APIs, streams, and SDK-owned dependencies visible

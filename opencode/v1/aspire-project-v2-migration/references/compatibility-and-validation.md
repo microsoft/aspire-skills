@@ -38,6 +38,16 @@ disclose these effects and local integration builds and their MSBuild targets,
 and obtain explicit approval before restoring. If any required effect lies
 outside approval, stop and request the missing permission.
 
+Guest restore also starts an AppHost server to gather integration capabilities
+and executes each declared npm integration-host program entrypoint, separately
+from `npm install` and lifecycle scripts. Before restore or probe, identify each
+program's entrypoint and working directory, disclose its runtime effects
+(including network access, subprocesses and writes outside the workspace or copy),
+and obtain explicit approval for those runtime effects, or verify suitable
+process/filesystem/network isolation that enforces the approved boundaries.
+A disposable copy and path checks alone do not provide isolation. If runtime
+effects cannot be bounded and approved or isolated, stop before executing.
+
 Resolve the effective config root, including ancestor settings. If it has legacy
 `.aspire/settings.json` but no `aspire.config.json`, restore can create
 `aspire.config.json` there before SDK generation, even if restore later fails.
@@ -52,9 +62,9 @@ integration additions or migration edits are included. For a selected
 aspire restore --apphost apphost.mts --non-interactive
 ```
 
-After either outcome, inspect and report actual config, lockfile, script and
-build effects within the approved scope, including changes left by failure. Do
-not silently undo them or claim the workspace is unchanged.
+After either outcome, inspect and report actual config, lockfile, script, build
+and integration-host runtime effects within the approved scope, including changes
+left by failure. Do not silently undo them or claim the workspace is unchanged.
 
 For an offline restore plan, describe both conditional outcomes without executing
 either or claiming they happened: report failure and stop, or on success inspect
@@ -75,8 +85,11 @@ cleanup scope. The approval request must explicitly preserve the exact AppHost,
 SDK/integration pins, channel and package feeds; merely saying configuration will
 be copied is insufficient. Disclose package-manager installs, possible lockfile updates and
 lifecycle-script effects, legacy configuration creation and local
-integration/MSBuild execution. Obtain approval for those effects, not only cache
-and generated SDK writes.
+integration/MSBuild execution, plus execution of each npm integration-host
+program. Apply the same runtime-effect approval or verified-isolation gate
+before the probe; copying inputs alone does not contain network access,
+subprocesses or writes outside the copy. Obtain approval for those effects,
+not only cache and generated SDK writes.
 
 - Preserve the pinned SDK, integrations, channel and feeds, including effective
   `global.json`, NuGet and package-manager configuration and relevant ancestor
@@ -107,7 +120,9 @@ and generated SDK writes.
   approved copy, rebase references and verify real paths before execution.
   If any npm host remains outside the copy, stop for separate approval naming
   its exact paths and install, lockfile and lifecycle-script effects, or expand
-  the approved copy. Probe approval does not authorize effects in original hosts.
+  the approved copy. In either case, host program execution still requires the
+  runtime-effect approval or verified isolation above. Probe approval does not
+  authorize effects in original hosts.
 - Confirm targeting/version/source flags with the selected CLI's `aspire add --help`
   and `aspire restore --help`. Use its supported add/restore flow **only in the
   approved copy**: for example, where supported,
@@ -120,16 +135,18 @@ and generated SDK writes.
   not capability proof. Record the resolved versions and declaration evidence.
 - Do not copy probe changes back. Clean up only the task-owned copy as approved,
   then present the exact application resource/file/package plan for migration-edit
-  approval. Preparation never authorizes starting resources or publishing.
+  approval. Approval for preparation-time integration-host execution never
+  authorizes starting application resources or publishing.
 
 At either restore failure, report the command, exit code and actual diagnostic,
 including the working directory and exact failed command in the final answer.
 Quote the actual diagnostic rather than only telling the user to report it;
 distinguish a user-supplied offline result from a command you executed.
 Preserve application source and integration pins. Report any approved
-configuration migration, lockfile updates, script or build effects that already
-occurred, including on failure; do not claim source/configuration stayed unchanged
-merely because restore failed, and do not silently revert those effects.
+configuration migration, lockfile updates, script, build or integration-host
+runtime effects that already occurred, including on failure; do not claim
+source/configuration stayed unchanged merely because restore failed, and do not
+silently revert those effects.
 In particular,
 `IntegrationRestore.csproj` can fail with a SourceLink `SourceRoot.RevisionId`
 invalid-commit-hash error for a valid 64-character SHA-256 Git revision. This is
@@ -138,8 +155,8 @@ not proof that application source or the generated SDK is missing. Preserve that
 diagnostic and stop; do not retry unchanged commands or edit generated targets.
 Never add blanket SourceLink suppression or silently change toolchains to bypass it.
 Explicitly state that toolchains remain unchanged and capability verification is
-blocked; restore approval does not authorize package/migration edits or runtime
-and publish actions.
+blocked; restore approval does not authorize package/migration edits or
+application-runtime and publish actions.
 
 ## Unsupported and decision-required patterns
 
