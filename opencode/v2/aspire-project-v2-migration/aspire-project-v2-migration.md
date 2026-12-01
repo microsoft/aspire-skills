@@ -118,7 +118,9 @@ before requesting restore approval.
 3. On success, inspect the resolved integration graph and generated API read-only
    within the user's permitted scope. A successful restore is not capability proof.
    If `Aspire.Hosting.Dotnet` is absent, request a
-   separately approved capability probe in a disposable copy.
+   separately approved capability probe in a disposable copy; in any handback or
+   offline plan, state explicitly that this probe requires separate approval and
+   never add the integration in place.
 4. Require the resolved `addDotnetProject(name, path, options?)` with flat `DotnetProjectOptions`
    and every other needed capability. Missing/older APIs remain a capability stop.
    Once verified, return to **Classify and propose** (workflow step 2) for the exact
