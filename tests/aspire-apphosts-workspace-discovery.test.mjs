@@ -518,6 +518,41 @@ test("moving the workspace or a watched parent away stops watching", async () =>
     cache.release("a");
 });
 
+test("ENOTDIR counts as a missing path, not a failed inspection", async () => {
+    const { watch, watchers } = fakeWatch();
+    const logs = [];
+    let changes = 0;
+    const cache = createWorkspaceDiscoveryCache({
+        recursiveWatch: true,
+        watch,
+        debounceMs: 0,
+        log: (message) => logs.push(message),
+        // stat reports ENOTDIR when a directory on the path has been replaced by a file.
+        stat: async () => { throw Object.assign(new Error("not a directory"), { code: "ENOTDIR" }); },
+    });
+    const workspace = join(tmpdir(), "outer", "repo");
+    cache.acquire("a", workspace, () => { changes++; });
+    let calls = 0;
+    const load = async () => {
+        calls += 1;
+        return { value: calls, cacheable: true, paths: [join(workspace, "src", "AppHost.cs")] };
+    };
+    await cache.get("a", load);
+
+    watchers[0].listener("rename", join("docs", "notes"));
+    await delay(5);
+    await cache.get("a", load);
+    assert.equal(calls, 1, "removing a path the result does not depend on keeps it cached");
+
+    const [parent] = watchers.filter((watcher) => !watcher.options.recursive);
+    parent.listener("rename", "repo");
+    await delay(5);
+    assert.ok(watchers.every((watcher) => watcher.closed), "a missing workspace counts as moved");
+    assert.equal(changes, 1);
+    assert.ok(!logs.some((message) => /Unable to inspect/.test(message)), logs.join("\n"));
+    cache.release("a");
+});
+
 test("the last owner stops watching, and watch failures fall back to a ttl", async () => {
     const { watch, watchers } = fakeWatch();
     const cache = createWorkspaceDiscoveryCache({ recursiveWatch: true, watch });
