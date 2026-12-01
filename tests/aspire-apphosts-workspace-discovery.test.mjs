@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { watch } from "node:fs";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,15 +11,7 @@ import {
 } from "../extensions/aspire-apphosts/lib/workspace-discovery.mjs";
 
 // Real-watch tests change only workspace-root entries, so they also cover platforms where the
-// cache watches just the root. They skip on runtimes without recursive fs.watch.
-const recursiveWatchSkip = (() => {
-    try {
-        watch(tmpdir(), { recursive: true, persistent: false }).close();
-        return false;
-    } catch {
-        return "recursive fs.watch is unavailable";
-    }
-})();
+// cache watches just the root.
 
 function fakeWatch() {
     const watchers = [];
@@ -457,7 +448,7 @@ test("recursively watched results still expire after the maximum age", async () 
     cache.release("a");
 });
 
-test("real file watching invalidates when an AppHost is added", { skip: recursiveWatchSkip }, async (t) => {
+test("real file watching invalidates when an AppHost is added", async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "apphost-discovery-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const cache = createWorkspaceDiscoveryCache({ debounceMs: 10 });
@@ -477,7 +468,7 @@ test("real file watching invalidates when an AppHost is added", { skip: recursiv
     assert.equal(load.calls, 2);
 });
 
-test("real file watching invalidates when a directory containing an AppHost is moved", { skip: recursiveWatchSkip }, async (t) => {
+test("real file watching invalidates when a directory containing an AppHost is moved", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "apphost-discovery-move-"));
     const workspace = join(root, "workspace");
     const incoming = join(root, "incoming");
