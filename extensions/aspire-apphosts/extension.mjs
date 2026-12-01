@@ -437,31 +437,25 @@ function receiveCommandOutput(entry, item, text, source) {
         buffer.held = combined;
     }
     if (ready) {
-        appendCommandLogText(entry, item, publicCommandText(
-            entry, item.record, ready, Infinity, item.sensitiveValues, item.workingDirectory,
-        ));
+        appendCommandLogText(entry, item, publicCommandLogText(entry, item, ready, Infinity));
     }
 }
 
 function finishCommandLog(entry, item, result) {
     for (const buffer of item.lineBuffers.values()) {
         if (!buffer.discarding && buffer.held) {
-            appendCommandLogText(entry, item, publicCommandText(
-                entry, item.record, buffer.held, Infinity, item.sensitiveValues, item.workingDirectory,
-            ));
+            appendCommandLogText(entry, item, publicCommandLogText(entry, item, buffer.held, Infinity));
         }
     }
     item.lineBuffers.clear();
     flushCommandLogOutput(entry, item);
     item.status = result?.ok ? "succeeded" : "failed";
     item.exitCode = Number.isInteger(result?.code) ? result.code : null;
-    item.error = result?.ok ? null : publicCommandText(
+    item.error = result?.ok ? null : publicCommandLogText(
         entry,
-        item.record,
+        item,
         String(result?.error ?? "The Aspire CLI command failed.").split(/\r?\n/).find((line) => line.trim()) ?? "",
         400,
-        item.sensitiveValues,
-        item.workingDirectory,
     );
     item.endedAt = new Date().toISOString();
     item.record = undefined;
@@ -1535,6 +1529,11 @@ function publicCommandText(entry, record, value, max, sensitiveValues, workingDi
         redactAbsolutePaths(redactKnownPaths(text, [workingDirectory, entry.workingDirectory, record?.appHostPath])),
         max,
     );
+}
+
+// A command log item keeps the directory it ran in, which differs from the panel's after the panel moves.
+function publicCommandLogText(entry, item, value, max) {
+    return publicCommandText(entry, item.record, value, max, item.sensitiveValues, item.workingDirectory);
 }
 
 function nodeContext(entry, node) {
