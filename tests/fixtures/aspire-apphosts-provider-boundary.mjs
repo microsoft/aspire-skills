@@ -212,44 +212,52 @@ test("workspace discovery reuses cached ls until AppHost files change or the use
     assert.equal(lsCount(), 3, "explicit refresh reruns ls");
 });
 
-test("a queued ls keeps its workspace when the panel that queued it moves", async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "aspire-queued-"));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const [one, two] = [join(root, "one"), join(root, "two")];
-    for (const directory of [one, two]) {
-        await mkdir(directory);
-        await writeFile(join(directory, "apphost.ts"), "// Synthetic AppHost fixture.\n");
-    }
-    const started = deferred();
-    const gate = deferred();
-    let gated = true;
-    const h = await harness(t, {
-        workingDirectory: one,
-        cliOverride: async (args, options) => {
-            if (args[0] === "ps") return ok([]);
-            if (args[0] !== "ls") return undefined;
-            if (gated) {
-                gated = false;
-                started.resolve();
-                await gate.promise;
-            }
-            return ok([{ path: join(options.cwd, "apphost.ts"), status: "buildable" }]);
-        },
+for (const [name, respond] of [
+    ["a queued ls", (cwd) => ok([{ path: join(cwd, "apphost.ts"), status: "buildable" }])],
+    ["a queued fallback scan", () => fail("Unrecognized command or argument 'ls'.")],
+]) {
+    test(`${name} keeps its workspace when the panel that queued it moves`, async (t) => {
+        const root = await mkdtemp(join(tmpdir(), "aspire-queued-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const [one, two] = [join(root, "one"), join(root, "two")];
+        for (const directory of [one, two]) {
+            await mkdir(directory);
+            await writeFile(join(directory, "apphost.ts"), "// Synthetic AppHost fixture.\n");
+        }
+        const started = deferred();
+        const gate = deferred();
+        let gated = true;
+        const h = await harness(t, {
+            workingDirectory: one,
+            cliOverride: async (args, options) => {
+                if (args[0] === "ps") return ok([]);
+                if (args[0] !== "ls") return undefined;
+                if (gated) {
+                    gated = false;
+                    started.resolve();
+                    await gate.promise;
+                }
+                return respond(options.cwd);
+            },
+        });
+        const lsDirectories = () => h.calls.filter(({ args }) => args[0] === "ls").map(({ options }) => options.cwd);
+        const b = await h.open("b", { viewMode: "workspace" });
+        await started.promise;
+        // The running ls is now stale, so the next panel queues a replacement behind it.
+        h.controls.changeWorkspaceFiles("apphost.ts");
+        const a = await h.open("a", { viewMode: "workspace" });
+        const moved = h.open("a", { viewMode: "workspace" }, two);
+        gate.resolve();
+        await moved;
+        assert.deepEqual(lsDirectories().slice(0, 2), [one, one], "the queued ls must run in the workspace that queued it");
+        const appHostId = (directory) => model.createStoppedAppHost(join(directory, "apphost.ts")).id;
+        const shared = (await h.request(b, "/api/state")).state.roots;
+        assert.deepEqual(shared.map((node) => node.appHostId), [appHostId(one)]);
+        assert.equal(shared[0].workspaceLocation, "apphost.ts", "locations are relative to the scanned workspace");
+        assert.ok(shared[0].actions.includes("source"));
+        assert.deepEqual((await h.request(a, "/api/state")).state.roots.map((node) => node.appHostId), [appHostId(two)]);
     });
-    const lsDirectories = () => h.calls.filter(({ args }) => args[0] === "ls").map(({ options }) => options.cwd);
-    const b = await h.open("b", { viewMode: "workspace" });
-    await started.promise;
-    // The running ls is now stale, so the next panel queues a replacement behind it.
-    h.controls.changeWorkspaceFiles("apphost.ts");
-    const a = await h.open("a", { viewMode: "workspace" });
-    const moved = h.open("a", { viewMode: "workspace" }, two);
-    gate.resolve();
-    await moved;
-    assert.deepEqual(lsDirectories().slice(0, 2), [one, one], "the queued ls must run in the workspace that queued it");
-    const appHostId = (directory) => model.createStoppedAppHost(join(directory, "apphost.ts")).id;
-    assert.deepEqual((await h.request(b, "/api/state")).state.roots.map((node) => node.appHostId), [appHostId(one)]);
-    assert.deepEqual((await h.request(a, "/api/state")).state.roots.map((node) => node.appHostId), [appHostId(two)]);
-});
+}
 
 test("a queued ls that fails after its panel moves keeps the scanned workspace private", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "aspire-redact-"));
