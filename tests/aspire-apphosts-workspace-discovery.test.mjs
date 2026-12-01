@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, toNamespacedPath } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import {
@@ -383,6 +383,58 @@ test("ancestor aspire.config.json changes invalidate discovery and ancestor watc
     assert.equal(cache.size, 0);
 });
 
+test("deleting the watched workspace stops watching and refreshes once", async () => {
+    const { watch, watchers } = fakeWatch();
+    const logs = [];
+    let time = 0;
+    let changes = 0;
+    const cache = createWorkspaceDiscoveryCache({
+        recursiveWatch: true,
+        watch,
+        debounceMs: 0,
+        fallbackTtlMs: 100,
+        maxAgeMs: 1_000,
+        now: () => time,
+        log: (message) => logs.push(message),
+    });
+    // The `bin` parent shows deletions are recognized before ignored directories are skipped.
+    const directory = join(tmpdir(), "bin", "repo");
+    cache.acquire("a", directory, () => { changes++; });
+    const load = counter();
+    await cache.get("a", load);
+    for (let i = 0; i < 3; i++) watchers[0].listener("rename", toNamespacedPath(directory));
+    assert.ok(watchers.every((watcher) => watcher.closed));
+    await delay(5);
+    assert.equal(changes, 1);
+    assert.equal(logs.length, 1);
+    await cache.get("a", load);
+    assert.equal(load.calls, 2);
+    time = 150;
+    await cache.get("a", load);
+    assert.equal(load.calls, 3, "results expire on the fallback ttl");
+    cache.release("a");
+});
+
+test("deleting a watched parent directory stops watching", async () => {
+    const { watch, watchers } = fakeWatch();
+    let changes = 0;
+    const cache = createWorkspaceDiscoveryCache({ recursiveWatch: true, watch, debounceMs: 0 });
+    cache.acquire("a", join(tmpdir(), "outer", "repo"), () => { changes++; });
+    const [ancestor] = watchers.filter((watcher) => !watcher.options.recursive);
+    const load = counter();
+    await cache.get("a", load);
+    // A watched `/` on macOS names its entries by absolute path.
+    ancestor.listener("change", join(ancestor.directory, "README.md"));
+    assert.ok(watchers.every((watcher) => !watcher.closed));
+    ancestor.listener("rename", toNamespacedPath(ancestor.directory));
+    assert.ok(watchers.every((watcher) => watcher.closed));
+    await delay(5);
+    assert.equal(changes, 1);
+    await cache.get("a", load);
+    assert.equal(load.calls, 2);
+    cache.release("a");
+});
+
 test("the last owner stops watching, and watch failures fall back to a ttl", async () => {
     const { watch, watchers } = fakeWatch();
     const cache = createWorkspaceDiscoveryCache({ recursiveWatch: true, watch });
@@ -500,4 +552,28 @@ test("real file watching invalidates when a directory containing an AppHost is m
     }
     await cache.get("a", load);
     assert.equal(loads, 3);
+});
+
+// Before libuv 1.49 (Node 22.12), Windows reports this deletion as an EPERM watcher error instead.
+const [uvMajor, uvMinor] = process.versions.uv.split(".").map(Number);
+test("Windows file watching stops when the watched workspace is deleted", {
+    skip: process.platform !== "win32" || (uvMajor === 1 && uvMinor < 49),
+}, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "apphost-discovery-delete-"));
+    const workspace = join(root, "workspace");
+    await mkdir(workspace);
+    const logs = [];
+    const cache = createWorkspaceDiscoveryCache({ debounceMs: 10, log: (message) => logs.push(message) });
+    let changes = 0;
+    cache.acquire("a", workspace, () => { changes++; });
+    t.after(async () => { cache.release("a"); await rm(root, { recursive: true, force: true }); });
+    await cache.get("a", counter());
+    await delay(100);
+    await rm(workspace, { recursive: true, force: true });
+    const deadline = Date.now() + 5_000;
+    while (!changes) {
+        assert.ok(Date.now() < deadline, "timed out waiting for the deletion");
+        await delay(20);
+    }
+    assert.ok(logs.some((message) => /a watched directory was deleted/.test(message)), logs.join("\n"));
 });

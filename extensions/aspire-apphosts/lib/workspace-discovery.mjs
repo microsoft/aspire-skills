@@ -1,6 +1,6 @@
 import { watch as fsWatch } from "node:fs";
 import { stat as fsStat } from "node:fs/promises";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { pathKey } from "./app-model.mjs";
 
 const ANCESTOR_CONFIG_DEPTH = 9;
@@ -45,6 +45,17 @@ function isSameOrWithinKey(childKey, parentKey) {
     return childKey === parentKey || childKey.startsWith(parentKey.endsWith(sep) ? parentKey : parentKey + sep);
 }
 
+// Since libuv 1.49, Windows reports a watched directory that is being deleted by its own absolute
+// path, over and over until the watcher closes; earlier versions report an EPERM watcher error.
+// Other events name entries relative to the watched directory, except on macOS, where a watched
+// `/` names them by absolute path.
+function isDeletionEvent(directory, filename) {
+    if (!filename || !isAbsolute(String(filename))) return false;
+    const key = pathKey(String(filename));
+    const directoryKey = pathKey(directory);
+    return key === directoryKey || !isSameOrWithinKey(key, directoryKey);
+}
+
 // Results that do not report their paths are treated as depending on every path.
 function dependsOnRemoved(paths, removedKey) {
     return !Array.isArray(paths) || paths.some((path) => isSameOrWithinKey(pathKey(path), removedKey));
@@ -70,8 +81,8 @@ const NATIVE_RECURSIVE_WATCH = process.platform === "win32" || process.platform 
  * Caches workspace AppHost discovery per directory, shared by every owner of that directory.
  * Cached results stay valid until a watched AppHost input changes, a path they depend on is
  * removed, a caller forces a reload, or `maxAgeMs` passes. When the workspace cannot be fully
- * watched, cached results expire after `fallbackTtlMs` instead. Changes inside
- * `ignoredDirectories` are never reported.
+ * watched, or a watched directory is deleted, cached results expire after `fallbackTtlMs`
+ * instead. Changes inside `ignoredDirectories` are never reported.
  */
 export function createWorkspaceDiscoveryCache({
     watch = fsWatch,
@@ -149,8 +160,17 @@ export function createWorkspaceDiscoveryCache({
             // Changes may have been missed before the error, so the cached result is no longer trusted.
             invalidate(workspace);
         };
+        const deleted = () => {
+            if (!active() || !workspace.watcher) return;
+            stopWatcher(workspace, new Error("a watched directory was deleted"));
+            changed();
+        };
         try {
             const watcher = watch(workspace.directory, { recursive: recursiveWatch, persistent: false }, (event, filename) => {
+                if (isDeletionEvent(workspace.directory, filename)) {
+                    deleted();
+                    return;
+                }
                 if (!active() || (filename && ignoredPath(filename))) return;
                 const path = filename ? join(workspace.directory, String(filename)) : null;
                 if (path && isIgnoredDirectoryPath(path)) return;
@@ -185,7 +205,8 @@ export function createWorkspaceDiscoveryCache({
         for (const directory of ancestorDirectories(workspace.directory)) {
             try {
                 const ancestor = watch(directory, { persistent: false }, (_event, filename) => {
-                    if (!filename || basename(String(filename)).toLowerCase() === "aspire.config.json") changed();
+                    if (isDeletionEvent(directory, filename)) deleted();
+                    else if (!filename || basename(String(filename)).toLowerCase() === "aspire.config.json") changed();
                 });
                 ancestor.on?.("error", onError);
                 workspace.ancestorWatchers.push(ancestor);
