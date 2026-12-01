@@ -1,3 +1,6 @@
 {
-  "maintenance": false
+  "maintenance": false,
+  "action_pins": {
+    "actions/create-github-app-token@v3.2.0": "actions/create-github-app-token@v3.4.0"
+  }
 }
