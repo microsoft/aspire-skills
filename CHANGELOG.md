@@ -5,8 +5,14 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
 ### Changed
-- Clarified where to find resource terminal output and console logs, and how
-  resource terminals differ from container shells and integration REPLs.
+- Clarified where to find resource terminal output and console logs in the
+  Aspire 13.6.5 and 17.0 dashboards, and how resource terminals differ from
+  container shells and integration REPLs.
+- Updated `aspire-terminals` for Aspire 17.0 API changes: `WithTerminal` and
+  `TerminalOptions` no longer need the `ASPIRETERMINAL001` suppression,
+  `ShowTerminalHost` is removed in favor of the dashboard's **Show hidden
+  resources**, and TypeScript `withTerminal()` accepts an optional configuration
+  callback.
 - Kept skill-supplied external APIs, streams, and SDK-owned dependencies visible
   in the Aspireify canvas without treating them as runnable services. Resource
   mappings, not-modeled or deferred reasons, and unassessed items now survive

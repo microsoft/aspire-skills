@@ -29,7 +29,7 @@ Shared human/agent input is not isolated; do not auto-retry actions that may hav
 already changed state. Never log screens indiscriminately if they may hold secrets.
 
 `TerminalService.TryGetTerminal(id, out terminal)` supports known terminal IDs.
-There is no public resource-name/replica lookup API in the inspected baseline.
+Aspire 13.6 has no public resource-name/replica lookup API.
 Do **not** synthesize internal `resource:{name}:{replica}` IDs. Resource automation
 connects lazily as a secondary peer and does not resize, start or stop the workload.
 
@@ -90,7 +90,7 @@ resource; use resource lifecycle commands for stop/restart.
 aspire terminal tape play <resource> --tape-file <path/to/probe.tape> --replica <index> --apphost <apphost-path> --timeout 60 --non-interactive
 ```
 
-Requires a build with tape support (13.6 development baseline). The CLI attaches
+Requires a build with tape support (Aspire 13.6 or later). The CLI attaches
 as a secondary peer to an existing resource terminal. It neither launches a
 shell nor resizes/stops the producer. The overall timeout defaults to 120 seconds
 and bounds producer waiting, connection and playback. Per-command wait budgets

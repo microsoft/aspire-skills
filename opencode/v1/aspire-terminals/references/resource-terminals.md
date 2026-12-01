@@ -16,8 +16,7 @@ worker.WithTerminal(options =>
 #pragma warning restore ASPIRETERMINAL001
 ```
 
-The suppression is needed for `WithTerminal` in the inspected 13.6 baseline,
-but not in Aspire 17.0.
+Aspire 13.6 needs the suppression for `WithTerminal`; Aspire 17.0 does not.
 
 This applies to executable, project and container execution paths. The generic
 constraint accepts `IResource`, but that does not give arbitrary non-compute
@@ -27,7 +26,7 @@ In 13.6, `TerminalOptions` has `Columns`, `Rows` and `ShowTerminalHost`; 17.0
 removes `ShowTerminalHost`. Dimensions must be positive. There is no `Shell`.
 To select a shell, configure the resource's executable/entry point using its
 ordinary API, after resolving the OS and path. Defaults are 120x30 in `v13.5.0`,
-132x50 in the inspected 13.6 code. Set dimensions explicitly for stable fixtures
+132x50 in 13.6. Set dimensions explicitly for stable fixtures
 rather than depending on defaults.
 
 TypeScript is deliberately smaller:
@@ -36,8 +35,8 @@ TypeScript is deliberately smaller:
 await worker.withTerminal();
 ```
 
-In the 13.6 baseline, no dimensions DTO is exported for `withTerminal()`; do not
-add `{ columns, rows }` or a shell option. Aspire 17.0 also supports an optional
+In Aspire 13.6, `withTerminal()` takes no arguments: do not add
+`{ columns, rows }` or a shell option. Aspire 17.0 adds an optional
 configuration callback. Read the installed generated declarations for its syntax;
 never edit them or add C#-style warning suppressions to TS.
 
@@ -77,11 +76,11 @@ Dashboard navigation depends on the version and selected experience:
   the chosen view, and later state changes do not switch it automatically.
 
 Read-only or historical dashboard connections do not offer interactive resource
-terminals, even when the resource is configured for one. Compare with an
-authorized live, writable dashboard before concluding that terminal support is
-missing. Historical console logs are available only if captured for that run.
-This access restriction is distinct from a single viewer's read-only mode.
-Switching between terminal and log views does not stop the resource.
+terminals, even when the resource is configured for one. Check in a live
+dashboard with write access before deciding terminals aren't supported.
+Historical console logs are available only if they were captured for that run.
+This is separate from the per-viewer read-only setting described below, which
+does not hide the terminal. Switching between terminal and log views does not stop the resource.
 `aspire logs <resource>` reads console logs; it is not an interactive terminal
 or a substitute for the terminal screen.
 
@@ -109,7 +108,7 @@ rendering. These display capabilities do not imply screenshot/video tape outputs
 
 ## Prefer built-in client commands
 
-The Aspire 13.6.5 source exposes opt-in `WithRepl()` / `withRepl()` for:
+Aspire 13.6.5 exposes opt-in `WithRepl()` / `withRepl()` for:
 
 | Integration | Client | Package |
 |-------------|--------|---------|
@@ -158,4 +157,5 @@ terminating the local container-exec process need not stop the remote client.
 - [REPL feature and integration changes](https://github.com/microsoft/aspire/pull/20231)
 - [13.6 REPL backport](https://github.com/microsoft/aspire/pull/20419)
 
-These links describe the researched source, not every installed package.
+These links describe the versions named above. Installed packages, especially
+previews, can differ.

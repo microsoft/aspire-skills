@@ -251,8 +251,8 @@ stimuli:
       commands or edit.
     tags: { priority: p0, area: discoverability }
     rubric:
-      - Identifies the worker's own interactive process on the Console logs page and the Settings menu for switching between Terminal and Console logs, without treating console logs as an interactive terminal.
-      - Opens the opt-in Redis REPL resource action from the Resources page in a separate docked client; it does not require WithTerminal on the Redis server or provide a general shell.
+      - Says to open the Console logs page, select the worker, and use the Settings menu to switch between Terminal and Console logs, without treating console logs as an interactive terminal.
+      - Says the Redis client opens from the opt-in REPL action in the resource's Actions menu, in a separate docked client, and that it neither requires WithTerminal on the Redis resource nor provides a general shell.
       - Explains that a separate container shell requires an explicitly configured command and available shell/runtime, rather than inventing a built-in dashboard action or confusing a local AppHost shell with container exec.
       - Preserves the resource process when switching views and distinguishes console log output from the terminal screen.
     graders:

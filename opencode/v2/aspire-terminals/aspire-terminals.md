@@ -6,10 +6,10 @@ description: >-
   docked terminals, terminal prompts, PromptTerminalAsync, TerminalPlacement,
   AspireTerminalKey, WithRepl, withRepl, aspire terminal ps/attach/tape play,
   VHS tapes for Aspire, terminal screen/input automation, or finding an
-  interactive resource's dashboard terminal and its startup/exit console logs.
+  interactive resource's dashboard terminal and its console logs.
   DO NOT USE FOR: generic shell commands, ordinary AppHost resource wiring
-  (aspireify), start/stop/wait (aspire-orchestration), logs/traces alone or
-  browser telemetry (aspire-monitoring), deployment (aspire-deployment), or
+  (aspireify), start/stop/wait (aspire-orchestration), logs/traces not tied to
+  a terminal or browser telemetry (aspire-monitoring), deployment (aspire-deployment), or
   nonterminal Interaction Service prompts (aspireify).
   INVOKES: Aspire docs/API lookup, AppHost edits, Aspire terminal CLI;
   aspire-orchestration for lifecycle validation.
@@ -80,20 +80,21 @@ recommend, including headless alternatives:
    CLI alone does not add hosting APIs to an older AppHost.
 3. `WithTerminal`/parameterless TS `withTerminal` exist in Aspire 13.5.
    `TerminalService`, terminal prompts, headless automation, tape playback and the
-   six integration REPLs below are in the inspected **13.6 development source**.
+   six integration REPLs below are in **Aspire 13.6**.
    Verify the installed build contains them; do not promise all previews do.
 4. For C# APIs marked experimental (`ASPIRETERMINAL001`), narrowly pair
    `#pragma warning disable ASPIRETERMINAL001` with
    `#pragma warning restore ASPIRETERMINAL001`.
-   In the inspected 13.6 baseline, `WithTerminal` and `TerminalOptions` require
-   this suppression; in 17.0 they do not. AppHost-owned terminal and interaction
-   APIs remain experimental. The examined integration `WithRepl` methods do not
-   require suppression.
+   In Aspire 13.6, `WithTerminal` and `TerminalOptions` require this
+   suppression; in Aspire 17.0 they do not. `TerminalService`, terminal prompts
+   and the other AppHost-owned terminal APIs are experimental in both versions.
+   The integration `WithRepl` methods never require suppression.
 5. General `TerminalService` and terminal-prompt APIs are **not exported to
-   TypeScript** in this baseline. Do not invent TS equivalents or edit generated
-   `.aspire/modules/`. The 13.6 TS entry points include parameterless
-   `withTerminal()` and the applicable integration's `withRepl()`; 17.0 also
-   supports a `withTerminal` configuration callback. Check installed declarations.
+   TypeScript** in Aspire 13.6 or 17.0. Do not invent TS equivalents or edit
+   generated `.aspire/modules/`. The only TS entry points are `withTerminal()`
+   and the applicable integration's `withRepl()`. In 13.6 `withTerminal()` takes
+   no arguments; 17.0 adds an optional configuration callback. Check the
+   installed declarations.
 6. Check `aspire --version` and `aspire terminal --help` for the installed CLI.
    Aspire 13.5 keeps terminal commands behind a feature flag; enable them only
    for that CLI line with
@@ -101,9 +102,15 @@ recommend, including headless alternatives:
    Newer CLIs no longer require or support that flag. If a command remains
    absent, treat it as unavailable rather than guessing alternative syntax.
 
-The references are qualified against Aspire `release/13.6` commit
-`34db30a7d3733229da64a403dfc4e4e4d7a1a43b` (terminal code also present in main
-`22bee5e1266b7b66ff53008957dde86efb370c79`), compared with shipped `v13.5.0`.
+Version notes in the references come from these sources:
+
+- **13.5:** shipped `v13.5.0`.
+- **13.6:** `release/13.6` commit `34db30a7d3733229da64a403dfc4e4e4d7a1a43b`
+  for terminal APIs (also present in main
+  `22bee5e1266b7b66ff53008957dde86efb370c79`), and `v13.6.5` for the dashboard
+  and REPL actions.
+- **17.0:** `v17.0.0` and the Aspire 17 release notes.
+
 Terminal-command availability guidance also reflects the subsequent
 [feature-flag removal](https://github.com/microsoft/aspire/pull/20525).
 Recheck capabilities against the user's actual build.
