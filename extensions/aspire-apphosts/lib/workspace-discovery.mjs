@@ -91,8 +91,9 @@ const NATIVE_RECURSIVE_WATCH = process.platform === "win32" || process.platform 
  * Caches workspace AppHost discovery per directory, shared by every owner of that directory.
  * Cached results stay valid until a watched AppHost input changes, a path they depend on is
  * removed, a caller forces a reload, or `maxAgeMs` passes. When the workspace cannot be fully
- * watched, or the workspace or a watched parent is moved or deleted, cached results expire after
- * `fallbackTtlMs` instead. Changes inside `ignoredDirectories` are never reported.
+ * watched, when it is deleted, or when it or a watched parent other than the topmost one is moved,
+ * cached results expire after `fallbackTtlMs` instead. Changes inside `ignoredDirectories` are
+ * never reported.
  */
 export function createWorkspaceDiscoveryCache({
     watch = fsWatch,
@@ -224,9 +225,9 @@ export function createWorkspaceDiscoveryCache({
         let ancestorError = null;
         // A watcher keeps following its directory after a move (Windows, Linux), and reports a
         // move of the directory itself either not at all or by its base name, like a child entry.
-        // So moving the workspace or a watched parent away is detected as a rename in the
-        // directory above it. Only renames count, because Windows also reports a change for a
-        // child directory whose entries change.
+        // So moving the workspace or a watched parent other than the topmost one away is detected
+        // as a rename in the directory above it. Only renames count, because Windows also reports
+        // a change for a child directory whose entries change.
         let child = workspace.directory;
         for (const directory of ancestorDirectories(workspace.directory)) {
             const childKey = pathKey(child);
