@@ -260,6 +260,10 @@ test("changes inside ignored directories never invalidate discovery", async () =
     watchers[0].listener("rename", "logs");
     watchers[0].listener("rename", join("logs", "run.log"));
     watchers[0].listener("change", join("logs", "nested", "apphost.ts"));
+    // Built-in ignored folders match any path segment, in any case.
+    for (const name of ["obj", join("src", "Api", "obj", "Debug"), join("Bin", "Release"), join("node_modules", "pkg"), join(".git", "objects", "ab")]) {
+        watchers[0].listener("rename", name);
+    }
     await delay(0);
     await cache.get("a", load);
     assert.equal(load.calls, 1);
