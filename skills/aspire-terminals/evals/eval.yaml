@@ -263,6 +263,30 @@ stimuli:
         config: { scoring: binary }
       - type: diff-empty
 
+  - name: terminal-dashboard-17-natural-discovery
+    prompt: >
+      I'm using the Aspire 17.0 dashboard with a worker that already accepts
+      typed input. Where can I type in that worker's terminal, and where do I
+      find messages from its startup and exit? In the older dashboard layout,
+      does its Settings menu switch between them? Will changing views stop the
+      worker? In a saved read-only run I cannot see the interactive view even
+      though it works in a live run; why, and are its logs always available?
+      Please explain without running commands or editing files.
+    tags: { priority: p0, area: natural-dashboard }
+    rubric:
+      - In the Aspire 17.0 redesigned dashboard, selects one terminal-enabled resource or replica and uses its Terminal tab, with Console logs as a separate tab for startup and exit messages.
+      - In the Aspire 17.0 legacy dashboard, opens the Terminals page and selects the resource or replica; Console logs is a separate page and its Settings menu does not switch the views.
+      - Explains that a saved read-only or historical dashboard does not offer an interactive terminal even if configured, compares with an authorized live writable dashboard, and notes that historical console logs are available only if captured.
+      - Distinguishes interactive input from console logs and explains that navigating between views does not stop the resource.
+    graders:
+      - type: skill-invocation
+        name: terminal-natural-dashboard-activation
+        config: { required: [aspire-terminals] }
+      - type: prompt
+        name: terminal-natural-dashboard-outcome
+        config: { scoring: binary }
+      - type: diff-empty
+
   - name: terminal-tape-subset-and-formats
     prompt: >
       Before answering, invoke the matching available Aspire skill or skills; do

@@ -6,8 +6,7 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 
 ### Changed
 - Clarified where to find resource terminal output and console logs, and how
-  separate container shells and integration REPLs differ from a resource's own
-  interactive process.
+  resource terminals differ from container shells and integration REPLs.
 - Kept skill-supplied external APIs, streams, and SDK-owned dependencies visible
   in the Aspireify canvas without treating them as runnable services. Resource
   mappings, not-modeled or deferred reasons, and unassessed items now survive

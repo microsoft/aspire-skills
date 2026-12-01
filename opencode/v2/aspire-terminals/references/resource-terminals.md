@@ -16,15 +16,19 @@ worker.WithTerminal(options =>
 #pragma warning restore ASPIRETERMINAL001
 ```
 
+The suppression is needed for `WithTerminal` in the inspected 13.6 baseline,
+but not in Aspire 17.0.
+
 This applies to executable, project and container execution paths. The generic
 constraint accepts `IResource`, but that does not give arbitrary non-compute
 resources a process. Don't add a second `WithTerminal` call: duplicates fail.
 
-`TerminalOptions` has only `Columns`, `Rows`, `ShowTerminalHost`; dimensions must
-be positive. There is no `Shell`. To select a shell, configure the resource's
-executable/entry point using its ordinary API, after resolving the OS and path.
-Defaults are 120x30 in `v13.5.0`, 132x50 in the inspected 13.6 code. Set dimensions
-explicitly for stable fixtures rather than depending on defaults.
+In 13.6, `TerminalOptions` has `Columns`, `Rows` and `ShowTerminalHost`; 17.0
+removes `ShowTerminalHost`. Dimensions must be positive. There is no `Shell`.
+To select a shell, configure the resource's executable/entry point using its
+ordinary API, after resolving the OS and path. Defaults are 120x30 in `v13.5.0`,
+132x50 in the inspected 13.6 code. Set dimensions explicitly for stable fixtures
+rather than depending on defaults.
 
 TypeScript is deliberately smaller:
 
@@ -32,9 +36,10 @@ TypeScript is deliberately smaller:
 await worker.withTerminal();
 ```
 
-No dimensions DTO is exported for `withTerminal()` in this baseline. Do not add
-`{ columns, rows }`, a shell option, or C#-style warning suppressions to TS.
-Read generated declarations if verifying an installed integration; never edit them.
+In the 13.6 baseline, no dimensions DTO is exported for `withTerminal()`; do not
+add `{ columns, rows }` or a shell option. Aspire 17.0 also supports an optional
+configuration callback. Read the installed generated declarations for its syntax;
+never edit them or add C#-style warning suppressions to TS.
 
 ## Replicas and lifecycle
 
@@ -51,21 +56,34 @@ IDE-launched debugger execution path. Explain this tradeoff instead of promising
 simultaneous debugger launch and terminal hosting.
 
 Hidden terminal helpers are run-mode infrastructure and excluded from publishing.
-`ShowTerminalHost = true` makes helpers visible and, in the inspected 13.6 code,
-opts them into diagnostic telemetry. Use it for investigation, not by default.
+In 13.6, `ShowTerminalHost = true` makes helpers visible and opts them into
+diagnostic telemetry. Use it for investigation, not by default. In 17.0 the
+option was removed; use **Show hidden resources** in the dashboard to see them.
 
 ## Dashboard behavior
 
-The dashboard's **Console logs** page contains two different views for a
-terminal-enabled resource. Select the resource, then use the page toolbar's
-**Settings** menu to choose **Terminal** for the interactive process or
-**Console logs** for its log stream, including startup and exit messages.
-`aspire logs <resource>` also reads console logs; it is not an interactive
-terminal or a substitute for the terminal screen.
+Dashboard navigation depends on the version and selected experience:
 
-For a selected running terminal resource, the dashboard defaults to Terminal;
-non-running resources default to Console. Ordinary refresh preserves the user's
-chosen view. Switching views does not stop the resource.
+- **Aspire 17.0, redesigned dashboard:** Select one terminal-enabled resource
+  or replica and open its **Terminal** tab for the interactive process. Use
+  the separate **Console logs** tab for startup and exit messages.
+- **Aspire 17.0, legacy dashboard:** Open **Terminals** and select the resource
+  or replica. **Console logs** is a separate page; its Settings menu does not
+  switch between the two.
+- **Aspire 13.6.5 dashboard:** Open **Console logs**, select the resource, and
+  use the toolbar's **Settings** menu to choose **Terminal** or **Console
+  logs**. On selection, a running terminal resource defaults to Terminal; a
+  non-running one defaults to Console logs. Filter or clear refreshes preserve
+  the chosen view, and later state changes do not switch it automatically.
+
+Read-only or historical dashboard connections do not offer interactive resource
+terminals, even when the resource is configured for one. Compare with an
+authorized live, writable dashboard before concluding that terminal support is
+missing. Historical console logs are available only if captured for that run.
+This access restriction is distinct from a single viewer's read-only mode.
+Switching between terminal and log views does not stop the resource.
+`aspire logs <resource>` reads console logs; it is not an interactive terminal
+or a substitute for the terminal screen.
 
 The Terminal view connects to the resource's own process; it does not open a
 new shell in an existing container. A separate resource shell needs an
@@ -77,11 +95,10 @@ cleanup requirements. A local shell launched by `TerminalService` instead runs
 on the AppHost machine unless explicitly configured for container exec.
 
 For a supported database or cache integration, `WithRepl()` adds a **REPL**
-resource action instead: on the **Resources** page, open the resource's
-**Actions** menu and choose **REPL**. It starts a separate authenticated client
-in the terminal dock, not a general shell or the resource's Terminal view.
-The action is opt-in and available only when that integration and running
-resource support it.
+resource action instead: open the resource's **Actions** menu and choose
+**REPL**. It starts a separate authenticated client in the terminal dock, not a
+general shell or the resource's Terminal view. The action is opt-in and
+available only when that integration and running resource support it.
 
 Resource and dock terminals support separate browser windows without creating
 another workload, shared viewers, reconnect/state replay, scrollback/reflow,
@@ -132,7 +149,11 @@ terminating the local container-exec process need not stop the remote client.
 ## Source evidence
 
 - [Resource extensions and TS export](https://github.com/microsoft/aspire/blob/34db30a7d3733229da64a403dfc4e4e4d7a1a43b/src/Aspire.Hosting/TerminalResourceBuilderExtensions.cs)
-- [13.6.5 dashboard Console logs view](https://github.com/microsoft/aspire/blob/v13.6.5/src/Aspire.Dashboard/Components/Pages/ConsoleLogs.razor)
+- [13.6.5 dashboard Console logs view and access gating](https://github.com/microsoft/aspire/blob/v13.6.5/src/Aspire.Dashboard/Components/Pages/ConsoleLogs.razor.cs)
+- [17.0 dashboard terminal design](https://github.com/microsoft/aspire/blob/v17.0.0/docs/specs/with-terminal.md#terminals-page)
+- [17.0 redesigned dashboard navigation and access gating](https://github.com/microsoft/aspire/blob/v17.0.0/src/Aspire.Dashboard/Components/Layout/ResourcesLayout.razor.cs)
+- [17.0 legacy dashboard terminal page](https://github.com/microsoft/aspire/blob/v17.0.0/src/Aspire.Dashboard/Components/Legacy/Pages/Terminals.razor.cs)
+- [17.0 terminal API changes](https://aspire.dev/whats-new/aspire-17/)
 - [13.6.5 REPL resource command](https://github.com/microsoft/aspire/blob/v13.6.5/src/Shared/ContainerReplCommand.cs)
 - [REPL feature and integration changes](https://github.com/microsoft/aspire/pull/20231)
 - [13.6 REPL backport](https://github.com/microsoft/aspire/pull/20419)

@@ -5,11 +5,12 @@ description: >-
   USE FOR: WithTerminal, withTerminal, TerminalService, TerminalLaunchOptions,
   docked terminals, terminal prompts, PromptTerminalAsync, TerminalPlacement,
   AspireTerminalKey, WithRepl, withRepl, aspire terminal ps/attach/tape play,
-  VHS tapes for Aspire, or terminal screen/input automation.
+  VHS tapes for Aspire, terminal screen/input automation, or finding an
+  interactive resource's dashboard terminal and its startup/exit console logs.
   DO NOT USE FOR: generic shell commands, ordinary AppHost resource wiring
-  (aspireify), start/stop/wait (aspire-orchestration), logs/traces or browser
-  telemetry (aspire-monitoring), deployment (aspire-deployment), or nonterminal
-  Interaction Service prompts (aspireify).
+  (aspireify), start/stop/wait (aspire-orchestration), logs/traces alone or
+  browser telemetry (aspire-monitoring), deployment (aspire-deployment), or
+  nonterminal Interaction Service prompts (aspireify).
   INVOKES: Aspire docs/API lookup, AppHost edits, Aspire terminal CLI;
   aspire-orchestration for lifecycle validation.
   FOR SINGLE OPERATIONS: Choose the terminal owner and lifetime first, then read
@@ -80,14 +81,18 @@ recommend, including headless alternatives:
    `TerminalService`, terminal prompts, headless automation, tape playback and the
    six integration REPLs below are in the inspected **13.6 development source**.
    Verify the installed build contains them; do not promise all previews do.
-4. Direct C# terminal APIs are experimental (`ASPIRETERMINAL001`): narrowly pair
-   `#pragma warning disable ASPIRETERMINAL001` with `#pragma warning restore
-   ASPIRETERMINAL001`. The examined integration `WithRepl` methods themselves
-   do not require this suppression.
+4. For C# APIs marked experimental (`ASPIRETERMINAL001`), narrowly pair
+   `#pragma warning disable ASPIRETERMINAL001` with
+   `#pragma warning restore ASPIRETERMINAL001`.
+   In the inspected 13.6 baseline, `WithTerminal` and `TerminalOptions` require
+   this suppression; in 17.0 they do not. AppHost-owned terminal and interaction
+   APIs remain experimental. The examined integration `WithRepl` methods do not
+   require suppression.
 5. General `TerminalService` and terminal-prompt APIs are **not exported to
    TypeScript** in this baseline. Do not invent TS equivalents or edit generated
-   `.aspire/modules/`. Supported TS entry points are `withTerminal()` and the
-   applicable integration's `withRepl()`.
+   `.aspire/modules/`. The 13.6 TS entry points include parameterless
+   `withTerminal()` and the applicable integration's `withRepl()`; 17.0 also
+   supports a `withTerminal` configuration callback. Check installed declarations.
 6. Check `aspire --version` and `aspire terminal --help` for the installed CLI.
    Aspire 13.5 keeps terminal commands behind a feature flag; enable them only
    for that CLI line with

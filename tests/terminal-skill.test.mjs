@@ -76,6 +76,21 @@ test("terminal evals use real activation and actual-edit graders, with all routi
   }
 });
 
+test("dashboard discoverability tests unguided specialist activation", () => {
+  const stimulus = spec.stimuli.find(item => item.name === "terminal-dashboard-17-natural-discovery");
+  assert.ok(stimulus);
+  assert.match(stimulus.prompt, /Aspire 17\.0/);
+  assert.match(stimulus.prompt, /read-only/);
+  assert.doesNotMatch(stimulus.prompt, /WithTerminal|withTerminal|WithRepl|withRepl|invoke.*skill/i);
+  assert.match(stimulus.prompt, /Settings menu switch/);
+  assert.match(stimulus.prompt, /changing views stop the\s+worker/);
+  assert.match(stimulus.prompt, /logs always available/);
+  const activation = stimulus.graders.find(grader => grader.type === "skill-invocation");
+  assert.deepEqual(activation.config.required, ["aspire-terminals"]);
+  assert.ok(stimulus.graders.some(grader => grader.type === "prompt"));
+  assert.ok(stimulus.graders.some(grader => grader.type === "diff-empty"));
+});
+
 test("lifecycle guidance and cancellation prompt retain explicit completion and cleanup requirements", () => {
   const skill = read("skills/aspire-terminals/SKILL.md");
   assert.match(skill, /\*\*Dialog and None:\*\* the caller disposes both/);
