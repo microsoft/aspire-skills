@@ -6,8 +6,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 
 ### Added
 - AppHosts canvas actions can list visible resource commands and run supported
-  commands through the workbench, with argument validation and confirmation
-  tokens for commands other than start.
+  commands through the workbench, with argument validation and a confirmation
+  token for every command that shows the effective arguments, including
+  defaults.
 
 ### Changed
 - AppHosts **Add to chat** still attaches context to the Copilot composer and

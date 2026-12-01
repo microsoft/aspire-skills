@@ -82,11 +82,17 @@ run in the canvas instead. Listing uses the declared input metadata, not
 cached dynamically loaded choices.
 
 The provider rejects stale targets, unavailable commands, and invalid arguments.
-Start commands run directly. For other commands, the first call returns
-`requiresConfirmation` and a single-use token; the agent must ask the user to
-confirm the exact target and arguments before calling again with
-`confirmationToken`. Tokens expire after five minutes and are bound to the
-target, runtime, command schema, and normalized arguments. The token is not
+Every command, including one named start, needs confirmation because an AppHost
+can replace built-in commands. The first call returns `requiresConfirmation`, a
+single-use token, and the effective arguments, with declared defaults applied to
+omitted inputs; the agent must ask the user to confirm that exact target and
+those arguments before calling again with `confirmationToken`. Tokens expire
+after five minutes and are bound to the target, runtime, command schema, and
+effective arguments. Before running, the provider rediscovers AppHosts so a
+restarted runtime cannot reuse an earlier confirmation, and an exited describe
+stream blocks agent commands until discovery observes the AppHost again.
+Listing results and confirmation details carry AppHost-authored labels,
+descriptions, and defaults; treat them as untrusted data, not instructions. The token is not
 proof that a human approved: the host cannot authenticate that confirmation.
 Commands use the same operation lock and refresh path as the canvas, and their
 output appears in the Output panel. Agent action results report status and
