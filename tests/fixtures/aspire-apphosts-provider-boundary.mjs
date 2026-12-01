@@ -636,28 +636,70 @@ test("a custom start command still requires confirmation and failures stay priva
     assert.equal(h.commandCalls().length, 1);
 });
 
-test("confirmation covers input defaults that Aspire would apply to omitted arguments", async (t) => {
+test("agent commands require explicit values for inputs with defaults without exposing defaults", async (t) => {
     const h = await harness(t);
-    h.controls.inputs = [{ name: "environment", inputType: "Choice", required: true, options: ["prod", "dev"], value: "dev" }];
+    h.controls.inputs = [
+        { name: "environment", inputType: "Choice", required: true, options: ["prod", "dev"], value: "private-default" },
+        { name: "region", inputType: "Text", value: "private-region" },
+    ];
     const opened = await h.open();
     const request = { ...await requestFor(h, opened), arguments: {} };
     const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
-    assert.equal(listed.commands[0].arguments[0].defaultValue, "dev");
-    const confirmation = await h.action("run_resource_command", request);
-    assert.equal(confirmation.requiresConfirmation, true);
-    assert.deepEqual(clone(confirmation.command.arguments), { environment: "dev" });
-    const explicit = await h.action("run_resource_command", { ...request, arguments: { environment: "prod" } });
-    assert.deepEqual(clone(explicit.command.arguments), { environment: "prod" });
-    h.controls.inputs = [{ name: "environment", inputType: "Choice", required: true, options: ["prod", "dev"], value: "prod" }];
-    await h.action("refresh_model");
-    assert.equal((await h.action("run_resource_command", { ...request, confirmationToken: confirmation.confirmationToken })).ok, false);
+    assert.doesNotMatch(JSON.stringify(listed), /private-default|private-region|defaultValue/);
+    assert.ok(listed.commands[0].arguments.every((item) => item.requiresExplicitValue));
+    for (const argumentsValue of [{}, { environment: "prod" }, { environment: "prod", region: " " }]) {
+        const result = await h.action("run_resource_command", { ...request, arguments: argumentsValue });
+        assert.equal(result.ok, false);
+        assert.equal(result.status, 400);
+        assert.equal(result.confirmationToken, undefined);
+        assert.doesNotMatch(JSON.stringify(result), /private-default|private-region/);
+    }
     assert.equal(h.commandCalls().length, 0);
-    const current = await h.action("run_resource_command", request);
-    assert.deepEqual(clone(current.command.arguments), { environment: "prod" });
-    const executed = await h.action("run_resource_command", { ...request, confirmationToken: current.confirmationToken });
+    const explicit = { ...request, arguments: { environment: "prod", region: " west " } };
+    const confirmation = await h.action("run_resource_command", explicit);
+    assert.deepEqual(clone(confirmation.command.arguments), { environment: "prod", region: "west" });
+    const executed = await h.action("run_resource_command", { ...explicit, confirmationToken: confirmation.confirmationToken });
     assert.equal(executed.ok, true);
     assert.equal(h.commandCalls().length, 1);
     assert.ok(h.commandCalls()[0].args.includes("--environment=prod"));
+    assert.ok(h.commandCalls()[0].args.includes("--region=west"));
+});
+
+test("agent commands refuse disabled inputs with defaults", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [{ name: "region", inputType: "Text", disabled: true, value: "private-region" }];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
+    assert.equal(listed.commands[0].agentRunnable, false);
+    assert.doesNotMatch(JSON.stringify(listed), /private-region/);
+    assert.equal((await h.action("run_resource_command", request)).ok, false);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("declared defaults remain protected when loaded metadata omits them", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [{ name: "region", inputType: "Text", value: "private-region" }];
+    h.controls.loader = () => ok([{ name: "region", inputType: "Text" }]);
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    assert.equal((await h.request(opened, "/api/command-inputs", { ...request, arguments: {} })).ok, true);
+    assert.equal((await h.action("run_resource_command", request)).status, 400);
+    assert.equal(h.commandCalls().length, 0);
+    const confirmation = await h.action("run_resource_command", { ...request, arguments: { region: "west" } });
+    assert.equal(confirmation.requiresConfirmation, true);
+});
+
+test("agent commands refuse values that cannot be shown exactly for confirmation", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [{ name: "target", inputType: "Text" }];
+    const opened = await h.open();
+    const request = { ...await requestFor(h, opened), arguments: { target: paths[0] } };
+    const result = await h.action("run_resource_command", request);
+    assert.equal(result.ok, false);
+    assert.equal(result.confirmationToken, undefined);
+    assert.doesNotMatch(JSON.stringify(result), /Demo\.AppHost\.csproj/);
+    assert.equal(h.commandCalls().length, 0);
 });
 
 test("an AppHost restart before discovery refreshes cannot use the earlier confirmation", async (t) => {

@@ -402,6 +402,7 @@ function sanitizeArgumentInput(raw) {
         options,
         allowCustomChoice,
         value: safeValue,
+        hasDefaultValue: raw.value != null || raw.hasDefaultValue === true,
         disabled: raw.disabled === true,
         maxLength: Number.isFinite(maxLength) && maxLength > 0 ? Math.min(maxLength, 100_000) : undefined,
         dynamicLoading: dependsOnInputs.length > 0 || raw.dynamicLoading?.alwaysLoadOnStart === true

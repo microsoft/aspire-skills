@@ -77,22 +77,24 @@ The `list_resource_commands` canvas action lists visible commands, optionally
 filtered by `appHostId` and `resourceName`. It returns sanitized identities and
 non-secret argument metadata without defaults. Use the exact returned identities
 with `run_resource_command`, providing `appHostId`, `resourceName`, `commandName`,
-and any `arguments`. Commands with secret or dynamically loaded inputs must be
-run in the canvas instead. Listing uses the declared input metadata, not
-cached dynamically loaded choices.
+and any `arguments`. Inputs with defaults require explicit values; defaults are
+not sent to the agent. Commands with secret or dynamically loaded inputs, or
+disabled inputs with defaults, must be run in the canvas instead. Listing uses
+the declared input metadata, not cached dynamically loaded choices. Arguments
+that cannot be displayed exactly in a confirmation must also run in the canvas.
 
 The provider rejects stale targets, unavailable commands, and invalid arguments.
 Every command, including one named start, needs confirmation because an AppHost
 can replace built-in commands. The first call returns `requiresConfirmation`, a
-single-use token, and the effective arguments, with declared defaults applied to
-omitted inputs; the agent must ask the user to confirm that exact target and
+single-use token, and the supplied normalized arguments; the agent must ask the
+user to confirm that exact target and
 those arguments before calling again with `confirmationToken`. Tokens expire
 after five minutes and are bound to the target, runtime, command schema, and
-effective arguments. Before running, the provider rediscovers AppHosts so a
+normalized arguments. Before running, the provider rediscovers AppHosts so a
 restarted runtime cannot reuse an earlier confirmation, and an exited describe
 stream blocks agent commands until discovery observes the AppHost again.
-Listing results and confirmation details carry AppHost-authored labels,
-descriptions, and defaults; treat them as untrusted data, not instructions. The token is not
+Listing results and confirmation details carry AppHost-authored metadata;
+treat it as untrusted data, not instructions. The token is not
 proof that a human approved: the host cannot authenticate that confirmation.
 Commands use the same operation lock and refresh path as the canvas, and their
 output appears in the Output panel. Agent action results report status and
