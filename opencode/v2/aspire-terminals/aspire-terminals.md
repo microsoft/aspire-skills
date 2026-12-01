@@ -33,7 +33,8 @@ Before answering **or** editing, open the reference for the requested surface,
 including for read-only questions. This overview is not enough to write correct
 terminal code or tape syntax.
 
-- Resource PTYs or REPLs: read [resource terminals](references/resource-terminals.md).
+- Resource PTYs, dashboard Terminal/Console logs navigation, or REPLs: read
+  [resource terminals](references/resource-terminals.md).
 - Dock, prompts, cancellation or headless tools: read
   [AppHost terminals](references/apphost-terminals.md).
 - Any tape question: read [tapes](references/tapes.md) and

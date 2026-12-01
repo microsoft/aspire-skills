@@ -82,6 +82,7 @@ test("dashboard discoverability tests unguided specialist activation", () => {
   assert.match(stimulus.prompt, /Aspire 17\.0/);
   assert.match(stimulus.prompt, /read-only/);
   assert.doesNotMatch(stimulus.prompt, /WithTerminal|withTerminal|WithRepl|withRepl|invoke.*skill/i);
+  assert.match(stimulus.prompt, /older dashboard layout,\s+where can I find that worker/);
   assert.match(stimulus.prompt, /Settings menu switch/);
   assert.match(stimulus.prompt, /changing views stop the\s+worker/);
   assert.match(stimulus.prompt, /logs always available/);

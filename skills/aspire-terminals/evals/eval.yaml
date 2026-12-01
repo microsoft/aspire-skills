@@ -268,10 +268,11 @@ stimuli:
       I'm using the Aspire 17.0 dashboard with a worker that already accepts
       typed input. Where can I type in that worker's terminal, and where do I
       find messages from its startup and exit? In the older dashboard layout,
-      does its Settings menu switch between them? Will changing views stop the
-      worker? In a saved read-only run I cannot see the interactive view even
-      though it works in a live run; why, and are its logs always available?
-      Please explain without running commands or editing files.
+      where can I find that worker, and does its Settings menu switch between
+      them? Will changing views stop the worker? In a saved read-only run I
+      cannot see the interactive view even though it works in a live run; why,
+      and are its logs always available? Please explain without running commands
+      or editing files.
     tags: { priority: p0, area: natural-dashboard }
     rubric:
       - In the Aspire 17.0 redesigned dashboard, selects one terminal-enabled resource or replica and uses its Terminal tab, with Console logs as a separate tab for startup and exit messages.
