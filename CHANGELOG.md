@@ -8,6 +8,14 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 - Aspireify identifies external dependencies and explains how each is handled.
   It preserves existing client behavior, supports confirmation in chat when the
   canvas is unavailable, and reports unresolved dependencies at hand-off.
+- Clarified where to find resource terminal output and console logs in the
+  Aspire 13.6.5 and 17.0 dashboards, and how resource terminals differ from
+  container shells and integration REPLs.
+- Updated `aspire-terminals` for Aspire 17.0 API changes: `WithTerminal` and
+  `TerminalOptions` no longer need the `ASPIRETERMINAL001` suppression,
+  `ShowTerminalHost` is removed in favor of the dashboard's **Show hidden
+  resources**, and TypeScript `withTerminal()` accepts an options object with an
+  optional `configure` callback.
 - Project v2 migration now explains fresh polyglot generated-state absence and
   guides separately approved restore/capability preparation before exact migration
   edits, with a portable restore example and detailed approval safeguards in the
@@ -19,6 +27,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   Disposable probes must isolate effective configuration and local integration builds.
   Assessments identify metadata overrides and their source paths; approved edits
   retain existing resource bindings and fluent statements.
+- The AppHosts canvas recognizes running workspace AppHosts on Windows when the
+  session folder uses the `\\?\` long-path prefix.
+- Reduced repeated `aspire ls` calls from the AppHosts canvas. On Linux, AppHosts
+  added in workspace subfolders appear after Refresh or within about 5 minutes.
 - Kept skill-supplied external APIs, streams, and SDK-owned dependencies visible
   in the Aspireify canvas without treating them as runnable services. Resource
   mappings, not-modeled or deferred reasons, and unassessed items now survive

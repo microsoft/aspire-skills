@@ -36,7 +36,7 @@
     },
     {
       "name": "aspire-monitoring",
-      "version": "sha512-0a485c972b599f97397b0ebd6452419c901a1ff101da28243453a0a2028e2f59ddae546da2cfaf36cb3b8b00c96a91dc37df9dadf8b0e8bf27a1977c30af72e7",
+      "version": "sha512-fcbc2aac4fef6bc55deda92ddddec89ff32a315077579f6165b46c8f45da59a305c29857aeed0ab0e6284e4b6ac3eb67ad9bbdc806f4828924a525e67460f665",
       "files": [
         "aspire-monitoring.md",
         "references/diagnostics-bridge.md",
@@ -67,7 +67,7 @@
     },
     {
       "name": "aspire-terminals",
-      "version": "sha512-df1c2099eaf0149f0b25e46343e91e67100279027e396b1c5cbb2f76dd586099e266fef59b786cadaf2bd117929aa7f53fc7446c9fbc1033a4ea011988fc4d32",
+      "version": "sha512-4e755a818390bf4c74df7541a6c06b870ac709007ec1887c89859b064b4ae09bff21cd1c023d70d380eafa5439ddd31811cd358ce844db4f1cb700c403ae96ee",
       "files": [
         "aspire-terminals.md",
         "references/apphost-terminals.md",
