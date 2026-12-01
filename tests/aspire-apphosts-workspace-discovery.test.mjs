@@ -407,6 +407,23 @@ test("ancestor aspire.config.json changes invalidate discovery, and an ancestor 
     assert.equal(cache.size, 0);
 });
 
+test("a workspace watcher error closes every watcher and discards the cache", async () => {
+    const { watch, watchers } = fakeWatch();
+    const logs = [];
+    const cache = createWorkspaceDiscoveryCache({ recursiveWatch: true, watch, log: (message) => logs.push(message) });
+    cache.acquire("a", "/repo", () => {});
+    const load = counter();
+    await cache.get("a", load);
+
+    // Before libuv 1.49, Windows reports deleting the watched workspace as an EPERM watcher error.
+    watchers[0].emit("error", Object.assign(new Error("operation not permitted"), { code: "EPERM" }));
+    assert.ok(watchers.every((watcher) => watcher.closed));
+    assert.equal(logs.length, 1, logs.join("\n"));
+    await cache.get("a", load);
+    assert.equal(load.calls, 2, "a watcher error discards the cached result");
+    cache.release("a");
+});
+
 test("deleting the watched workspace stops watching and refreshes once", async () => {
     const { watch, watchers } = fakeWatch();
     const logs = [];
