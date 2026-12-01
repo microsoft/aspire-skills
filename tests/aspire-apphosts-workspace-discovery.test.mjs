@@ -338,7 +338,7 @@ test("an unwatchable parent directory keeps the workspace watcher but expires re
     cache.acquire("a", join(tmpdir(), "outer", "repo"), () => {});
     assert.equal(watchers.length, 1);
     assert.equal(logs.filter((message) => /Parent aspire\.config\.json/.test(message)).length, 1);
-    const load = counter();
+    const load = counter({ candidates: [] }, true, []);
     await cache.get("a", load);
     watchers[0].listener("change", "apphost.ts");
     await cache.get("a", load);
@@ -442,7 +442,7 @@ test("deleting the watched workspace stops watching and refreshes once", async (
     // The `bin` parent shows deletions are recognized before ignored directories are skipped.
     const directory = join(tmpdir(), "bin", "repo");
     cache.acquire("a", directory, () => { changes++; });
-    const load = counter();
+    const load = counter({ candidates: [] }, true, []);
     await cache.get("a", load);
     for (let i = 0; i < 3; i++) watchers[0].listener("rename", toNamespacedPath(directory));
     assert.ok(watchers.every((watcher) => watcher.closed));
@@ -589,7 +589,7 @@ test("the last owner stops watching, and watch failures fall back to a ttl", asy
         now: () => time,
     });
     failing.acquire("a", "/repo", () => {});
-    const load = counter();
+    const load = counter({ candidates: [] }, true, []);
     await failing.get("a", load);
     time = 50;
     await failing.get("a", load);
@@ -606,7 +606,7 @@ test("without native recursive watching, only the workspace root is watched and 
     cache.acquire("a", "/repo", () => {});
     assert.ok(watchers.every((watcher) => !watcher.options.recursive));
     assert.equal(watchers[0].directory, "/repo");
-    const load = counter();
+    const load = counter({ candidates: [] }, true, []);
     await cache.get("a", load);
     watchers[0].listener("rename", "apphost.ts");
     await cache.get("a", load);
