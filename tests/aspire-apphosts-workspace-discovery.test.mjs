@@ -541,6 +541,7 @@ test("real file watching invalidates when a directory containing an AppHost is m
         return { value: loads, cacheable: true, paths: [join(workspace, "incoming", "AppHost.cs")] };
     };
     await cache.get("a", load);
+    await delay(100);
     await rename(incoming, join(workspace, "incoming"));
     const deadline = Date.now() + 5_000;
     while (!changes) {
