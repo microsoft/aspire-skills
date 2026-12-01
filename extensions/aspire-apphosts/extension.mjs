@@ -348,7 +348,7 @@ function trimCommandLog(entry, kind) {
 }
 
 function beginCommandLog(entry, args, meta, sensitiveValues = []) {
-    const record = meta.record;
+    const { record, workingDirectory } = meta;
     const item = {
         id: `cmd-${++entry.commandSequence}`,
         source: meta.source ?? "user",
@@ -356,7 +356,7 @@ function beginCommandLog(entry, args, meta, sensitiveValues = []) {
         label: meta.label,
         appHostId: record?.id ?? null,
         appHostName: record?.displayName ?? null,
-        commandLine: publicCommandText(entry, record, `aspire ${args.join(" ")}`, 2000, sensitiveValues),
+        commandLine: publicCommandText(entry, record, `aspire ${args.join(" ")}`, 2000, sensitiveValues, workingDirectory),
         status: "running",
         exitCode: null,
         error: null,
@@ -367,6 +367,7 @@ function beginCommandLog(entry, args, meta, sensitiveValues = []) {
         output: "",
         record,
         sensitiveValues,
+        workingDirectory,
         lineBuffers: new Map(),
         unsent: "",
         flushTimer: null,
@@ -436,14 +437,18 @@ function receiveCommandOutput(entry, item, text, source) {
         buffer.held = combined;
     }
     if (ready) {
-        appendCommandLogText(entry, item, publicCommandText(entry, item.record, ready, Infinity, item.sensitiveValues));
+        appendCommandLogText(entry, item, publicCommandText(
+            entry, item.record, ready, Infinity, item.sensitiveValues, item.workingDirectory,
+        ));
     }
 }
 
 function finishCommandLog(entry, item, result) {
     for (const buffer of item.lineBuffers.values()) {
         if (!buffer.discarding && buffer.held) {
-            appendCommandLogText(entry, item, publicCommandText(entry, item.record, buffer.held, Infinity, item.sensitiveValues));
+            appendCommandLogText(entry, item, publicCommandText(
+                entry, item.record, buffer.held, Infinity, item.sensitiveValues, item.workingDirectory,
+            ));
         }
     }
     item.lineBuffers.clear();
@@ -456,10 +461,12 @@ function finishCommandLog(entry, item, result) {
         String(result?.error ?? "The Aspire CLI command failed.").split(/\r?\n/).find((line) => line.trim()) ?? "",
         400,
         item.sensitiveValues,
+        item.workingDirectory,
     );
     item.endedAt = new Date().toISOString();
     item.record = undefined;
     item.sensitiveValues = undefined;
+    item.workingDirectory = undefined;
     broadcast(entry, { type: "command-log", command: publicCommandLogItem(item, false) });
     trimCommandLog(entry, commandLogKind(item));
 }
@@ -707,13 +714,14 @@ async function runJsonWithCompatibility(args, options = {}) {
     };
 }
 
-function privateError(entry, value, records = []) {
+function privateError(entry, value, records = [], paths = []) {
     let message = redactText(value, 4000);
     const privatePaths = [
         entry.workingDirectory,
         entry.requestedAppHostPath,
         ...[...entry.hostRecords.values()].map((record) => record.appHostPath),
         ...records.map((record) => record.appHostPath),
+        ...paths,
     ].filter(Boolean);
     message = redactAbsolutePaths(redactKnownPaths(message, privatePaths))
         .split(/\r?\n/)
@@ -806,6 +814,8 @@ async function loadWorkspaceCandidates(entry, directory = entry.workingDirectory
                 entry,
                 source: "background",
                 label: "Find AppHosts",
+                // A shared load can finish after this panel moves, so its log keeps the directory it scanned.
+                workingDirectory: directory,
                 projectStdout: sanitizedJsonOutput((payload) => projectWorkspaceCandidates(directory, payload)),
             },
         },
@@ -844,7 +854,7 @@ async function loadWorkspaceCandidates(entry, directory = entry.workingDirectory
                 ? null
                 : result.ok
                     ? "The Aspire CLI returned invalid workspace discovery output."
-                    : privateError(entry, result.error || "Workspace AppHost discovery failed."),
+                    : privateError(entry, result.error || "Workspace AppHost discovery failed.", [], [directory]),
         },
     };
 }
@@ -1519,9 +1529,12 @@ function submittedSecretValues(command, values) {
         .filter((value) => value !== undefined && value !== null && String(value) !== ""))];
 }
 
-function publicCommandText(entry, record, value, max, sensitiveValues) {
-    const text = relativizeWorkspacePaths(redactText(value, Infinity, sensitiveValues), entry.workingDirectory);
-    return redactText(redactAbsolutePaths(redactKnownPaths(text, [entry.workingDirectory, record?.appHostPath])), max);
+function publicCommandText(entry, record, value, max, sensitiveValues, workingDirectory = entry.workingDirectory) {
+    const text = relativizeWorkspacePaths(redactText(value, Infinity, sensitiveValues), workingDirectory);
+    return redactText(
+        redactAbsolutePaths(redactKnownPaths(text, [workingDirectory, entry.workingDirectory, record?.appHostPath])),
+        max,
+    );
 }
 
 function nodeContext(entry, node) {

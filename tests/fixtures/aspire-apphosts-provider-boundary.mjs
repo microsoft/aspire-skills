@@ -251,6 +251,51 @@ test("a queued ls keeps its workspace when the panel that queued it moves", asyn
     assert.deepEqual((await h.request(a, "/api/state")).state.roots.map((node) => node.appHostId), [appHostId(two)]);
 });
 
+test("a queued ls that fails after its panel moves keeps the scanned workspace private", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-redact-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    // Generic path redaction stops at a space in the last segment, so only known-path redaction hides this one.
+    const [one, two] = [join(root, "Contoso Payroll"), join(root, "two")];
+    for (const directory of [one, two]) await mkdir(directory);
+    const started = deferred();
+    const gate = deferred();
+    let lsCalls = 0;
+    const h = await harness(t, {
+        workingDirectory: one,
+        cliOverride: async (args, options) => {
+            if (args[0] === "ps") return ok([]);
+            if (args[0] !== "ls") return undefined;
+            const call = ++lsCalls;
+            if (call === 1) {
+                started.resolve();
+                await gate.promise;
+            }
+            // Only the queued ls fails, so any scan error must come from it.
+            return call === 2 ? fail(`Failed to scan ${options.cwd}`) : ok([]);
+        },
+    });
+    await h.open("b", { viewMode: "workspace" });
+    await started.promise;
+    h.controls.changeWorkspaceFiles("apphost.ts");
+    const a = await h.open("a", { viewMode: "workspace" });
+    // Panel c opens after panel a queued the replacement ls, so c shares its result.
+    const c = await h.open("c", { viewMode: "workspace" });
+    const events = await sse(h, c);
+    t.after(() => events.close());
+    const moved = h.open("a", { viewMode: "workspace" }, two);
+    gate.resolve();
+    await moved;
+    const { state } = await events.waitFor((event) => event.type === "state" && event.state.error);
+    assert.match(state.error, /Failed to scan/);
+    assert.doesNotMatch(state.error, /Payroll/);
+    const log = await sse(h, a);
+    t.after(() => log.close());
+    const { commands } = await log.waitFor((event) => event.type === "command-log-snapshot");
+    const failed = commands.filter((command) => command.label === "Find AppHosts" && command.status === "failed");
+    assert.equal(failed.length, 1);
+    assert.doesNotMatch(JSON.stringify(failed), /Payroll/);
+});
+
 test("switching a workspace panel to an explicit AppHost releases its workspace watcher", async (t) => {
     const workspace = await mkdtemp(join(tmpdir(), "aspire-explicit-"));
     t.after(() => rm(workspace, { recursive: true, force: true }));
