@@ -69,6 +69,10 @@ Aspireify deactivates when **all** of these hold:
 2. `aspire wait` returns success for **every** declared, non-hidden local runnable resource, plus any explicitly agreed external readiness checks
 3. `aspire describe --format Json` shows the proposed graph (resources, references, endpoints)
 4. `aspire stop` cleans up without errors
+5. The hand-off lists every remaining `not-assessed` and `deferred` dependency,
+   with its unresolved question and next action, or explicitly says "none".
+   Confirmation does not approve unassessed dependencies. If any remain, describe
+   the approved graph as validated, not the full dependency assessment as complete.
 
 When done, announce:
 
@@ -77,10 +81,12 @@ When done, announce:
    - Resources: pg, cache, api, worker, web
    - References: api → pg + cache; worker → pg; web → api
    - All local runnable resources reached healthy state.
-   - External resources remain descriptive-only unless checks were explicitly agreed.
+   - External resources: report visibility, wiring and any agreed checks separately.
+     Do not claim health from dashboard presence.
+   - Outstanding dependencies: none, or list not-assessed/deferred items and next actions.
 
 Handing off to aspire-orchestration for day-to-day start/stop/wait.
-Aspireify is done.
+The approved graph is complete. Dependency assessment is complete only if none remain.
 ```
 
 ## Optional: Pre-Deploy Smoke Check

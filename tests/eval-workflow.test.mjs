@@ -312,6 +312,23 @@ test("an ordinary skill-only change selects only that skill", t => {
     "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
 });
 
+for (const path of ["evals/grade-external-handoff.mjs", "evals/external-dependencies-python/worker.py",
+  "evals/external-dependencies-python/settings.json", "evals/external-dependencies-python/requirements.txt"]) {
+  test(`external dependency fixture changes select aspireify: ${path}`, t => {
+    const paths = parse(readWorkflow("skill-eval.yml")).on.pull_request.paths;
+    assert.ok(paths.includes(path) || paths.includes(`${dirname(path).replaceAll("\\", "/")}/**`));
+    assert.equal(runChangedSpecSelection(t, [path], ["aspireify/evals/external-safety/eval.yaml"]),
+      "run_full=false\nhas_specs=true\nmatched=aspireify\nexpected_runs=aspireify\n");
+  });
+}
+
+test("external helper changes de-duplicate an explicitly changed aspireify spec", t => {
+  assert.equal(runChangedSpecSelection(t,
+    ["evals/grade-external-handoff.mjs", "skills/aspireify/SKILL.md"],
+    ["aspireify/evals/external-safety/eval.yaml"]),
+  "run_full=false\nhas_specs=true\nmatched=aspireify\nexpected_runs=aspireify\n");
+});
+
 test("a nested-only eval selects its owning skill", t => {
   assert.equal(runChangedSpecSelection(t, ["skills/aspireify/evals/safety/eval.yaml"],
     ["aspireify/evals/safety/eval.yaml"]),

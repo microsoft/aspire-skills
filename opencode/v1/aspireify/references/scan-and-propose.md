@@ -29,20 +29,27 @@ in the existing `services`/resource graph, using `serviceId` mappings and
 payload flow below applies only to separately operated or provider-managed
 dependencies, not AppHost-launched local services.
 
-For each significant dependency, record:
+For each significant external dependency, use only these
+`load_discovery.externalDependencies` fields:
 
-- **Purpose and consumers** — the feature it supports and the code that uses it.
-- **Configuration key/source** — key names and file/line or setup-document evidence,
-  including environment, user secrets, or credential-provider sources. Never copy
-  secret values, connection strings, tokens, or authenticated URLs into the inventory,
-  proposal, chat, or canvas.
-- **Lifecycle ownership** — AppHost-launched, separately operated, or provider-managed;
-  separately note client/SDK ownership of authentication, transport and recovery.
-- **Endpoint selection** — explicit configured address versus dynamic SDK selection
-  (for example region, account, environment or discovery). Record the selection
-  inputs; do not invent a stable URL for an SDK-selected endpoint.
-- **Evidence and uncertainty** — source locations for the above, and unknowns that
-  affect scope, wiring, or behavior. Do not infer a health endpoint from an API URL.
+| Field | Inventory evidence |
+|-------|--------------------|
+| `id` | Stable, unique dependency identifier |
+| `name` | Human-readable dependency name |
+| `type` | Discovered dependency kind, such as HTTPS API, WebSocket stream, or SDK-selected storage |
+| `purpose` | Feature and consumers |
+| `configurationKeys` | Array of configuration key names, including environment or credential-provider keys, never values |
+| `source` | File/line or setup-document locations supporting the inventory |
+| `lifecycleOwner` | Separately operated or provider-managed, with client/SDK ownership of authentication, transport and recovery |
+| `endpointSelection` | Explicit configured address versus dynamic SDK selection, with selection inputs such as region or account |
+
+`id`, `name`, and `type` are required strings. The remaining fields are optional
+strings except `configurationKeys`. Keep evidence in `source`, not an invented
+`evidence` field. Discuss uncertainty in chat. Agreed deferred questions belong in
+the treatment's `unresolved` field, not the discovery payload.
+Never copy secret values, connection strings, tokens, or authenticated URLs into
+the inventory, proposal, chat, or canvas. Do not invent a stable URL for an
+SDK-selected endpoint or infer a health endpoint from an API URL.
 
 A local-process-only AppHost can be correct. It is not permission to silently omit
 remote dependencies: explain the inventory and exclusions, and clarify material
@@ -95,8 +102,14 @@ Keep this accounting separate from the runnable resource graph:
   configuration, SDK/authentication, health checks, or startup behavior. Preserve
   existing behavior and ownership unless the user explicitly agrees to a change.
 - Carry `get_confirmation.externalDependencies`, including its `resourceMappings`
-  and decisions, into implementation. Omitting inventory or treatments preserves
-  them within the current run; explicit empty arrays clear them.
+  and decisions, into implementation. A `mapped` treatment alone does not approve
+  wiring: implement only resource mappings with `include: true` and no
+  `removed: true`. Excluded or removed mappings remain `mapped` for accounting.
+  Do not recreate or wire them. Honor `not-modeled` and `deferred` decisions, and
+  do not wire `not-assessed` dependencies. Report outstanding items at
+  [hand-off](validation.md#hand-off-criteria).
+  Omitting inventory or treatments preserves them within the current run.
+  Explicit empty arrays clear them.
 
 ## Heuristics
 
@@ -190,7 +203,7 @@ When presenting the proposed graph to the user, structure it as:
 
 ```
 SCAN RESULTS
-  Projects: Api (csproj), Worker (csproj)
+  Projects: Api (csproj), worker (Python)
   Frontends: web (Next.js)
   Local infrastructure: Postgres (compose), Redis (compose)
   External dependencies: catalog HTTPS API, event WebSocket, regional storage SDK
@@ -201,28 +214,29 @@ PROPOSED RESOURCE GRAPH
     - appdb (database)
   - cache (Redis)
   - api (Project) → references pg, cache; waits for both; external HTTP
-  - worker (Project) → references pg
+  - worker (Python) → references pg
   - web (Next.js) → references api; waits for api; WithBrowserLogs
+  - catalog (ExternalService) → descriptive-only, with no references, checks or waits
 
 DEPENDENCY DISPOSITIONS (evidence locations, never secret values)
-  - catalog: product lookup for api; Catalog:BaseUrl in Api/appsettings.json,
-    consumed in Api/CatalogClient.cs; explicit HTTPS, provider-operated.
-    Proposed catalog ExternalService for descriptive-only visibility; existing
-    configuration and authenticated client remain unchanged; no checks or waits.
-  - events: updates for worker; EVENTS_URL in setup docs, consumed in Worker/stream.py;
-    explicit WSS, provider-operated. Retain configuration and SDK auth/reconnect;
-    no HTTP health check and no startup gate.
-  - storage: archival for worker; STORAGE_REGION in setup docs, used by SDK factory
-    in Worker/storage.py; provider-managed, SDK-selected endpoint. Defer modeling
-    pending account/region evidence only if user agrees; retain SDK behavior meanwhile.
+  - catalog: product lookup for api. Catalog:BaseUrl in Api/appsettings.json is
+    consumed in Api/CatalogClient.cs. Explicit HTTPS, provider-operated.
+    Proposed resource: externalDependencyId=catalog maps to catalog ExternalService
+    for descriptive-only visibility. Existing configuration and the authenticated
+    client remain unchanged, with no checks or waits.
+  - events: updates for worker. EVENTS_URL in setup docs is consumed in worker/stream.py.
+    Explicit WSS, provider-operated. not-modeled: retain configuration and SDK
+    auth/reconnect, with no HTTP health check or startup gate.
+  - storage: archival for worker. STORAGE_REGION in setup docs is used by the SDK
+    factory in worker/storage.py. Provider-managed, SDK-selected endpoint.
+    not-modeled: retain SDK endpoint selection, authentication, TLS and retries.
 
 QUESTIONS BEFORE I EDIT
   1. Replace appsettings Postgres connection string with Aspire service discovery? [Y/n]
   2. Mark Api's /admin endpoint as ExcludeReferenceEndpoint? [Y/n]
   3. Bind everything to a default compute environment, or wait for deploy? [skip/aca/aks]
-  4. Is catalog visibility useful without moving its config? May storage investigation
-     be deferred with SDK ownership unchanged, or should I resolve it before asking for
-     confirmation?
+  4. Is catalog visibility useful without moving the application's config? If it needs
+     a separate AppHost URL parameter, do you agree to maintain that second setting?
 ```
 
 Resolve these questions and complete the external dependency dispositions and

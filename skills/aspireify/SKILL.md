@@ -79,7 +79,7 @@ Use `aspire docs api search <query> --language csharp|typescript|go` (`go` needs
 find integrations before `aspire add`. Do not invent packages, methods, overloads,
 or command shapes; C#, TypeScript, and Go AppHost APIs differ.
 
-### Keep configuration visible in the AppHost
+### Account for configuration without forcing migration
 
 Scan configuration sources and setup scripts; report key names and source locations,
 never secret values or authenticated URLs. Propose resources, parameters, or retained
@@ -221,23 +221,11 @@ For the detailed, upstream-parity workflow, load these references before editing
 
 ### 1. Scan
 
-Walk the repo and inventory:
-
-| What | How |
-|------|-----|
-| .NET projects | `find . -name '*.csproj' -not -path '*/bin/*' -not -path '*/obj/*'` |
-| Node services | `find . -name 'package.json' -not -path '*/node_modules/*'` |
-| Python services | `find . -name 'pyproject.toml' -o -name 'requirements.txt'` |
-| Go services | `find . -name 'go.mod' -not -path '*/.aspire/*'` (skip the AppHost's own `go.mod`) |
-| Container deps in compose | `docker-compose.yml`, `compose.yaml` (Postgres? Redis? Rabbit?) |
-| Connection strings | locate key names and source files in `appsettings*.json`, `.env*`, `config/*`; do not print values |
-| Integration packages | `dotnet list package` per project; package.json `dependencies` |
-| Existing endpoints | hardcoded ports in `launchSettings.json`, `next.config.js`, `vite.config.ts` |
-| Significant external dependencies | HTTPS APIs, WebSocket streams, SDK-selected endpoints; trace config keys/sources and consumers, not just localhost URLs |
-
-Record purpose, configuration key/source (no secret values), lifecycle ownership,
-and explicit versus dynamic endpoint selection. Full heuristics and disposition
-rules are in [references/scan-and-propose.md](references/scan-and-propose.md).
+Use the [scan checklist](references/scan-and-propose.md#scan-checklist) to find
+runnable projects, compose infrastructure, configuration consumers and endpoints.
+Include significant HTTPS APIs, WebSocket streams and SDK-selected dependencies.
+Record purpose, configuration key/source (no secret values), lifecycle ownership
+and explicit versus dynamic endpoint selection using the reference's inventory fields.
 
 ### 2. Propose
 
@@ -247,17 +235,12 @@ Present a resource graph **before editing**. Ask clarifying questions:
 - "Your React app hardcodes `http://localhost:5000` — replace with Aspire service discovery (`endpoint.url`)?"
 - "Your API has an `/admin` endpoint — exclude it from `WithReference()` so consumers don't see it?"
 
-Before asking for confirmation, account for every significant discovered external dependency with a
-canvas treatment backed by an evidence-based disposition: an `externalDependencyId`
-mapping for a **proposed resource**; `not-modeled` for **retained configuration/SDK
-ownership** or a dependency **outside the agreed scope**; or `deferred` (with
-`unresolved`) for an **agreed deferred investigation**. The canvas allows confirmation
-with items still `not-assessed`; carry any such items forward as unassessed rather than
-approved, and follow up in chat. Resolve material scope and behavior questions in chat first,
-including exclusions from a local-process-only graph. Keep external dependencies
-distinct from runnable services: send them through `load_discovery.externalDependencies`
-and `set_proposal.externalDependencyTreatments`, keeping only the rationale in chat. See the
-[external modeling policy](references/apphost-wiring.md#external-dependency-modeling).
+Before confirmation, account for every significant external dependency using the
+[inventory, dispositions and canvas payload](references/scan-and-propose.md#significant-dependency-inventory).
+Resolve material scope and behavior questions in chat first. Confirmation can retain
+`not-assessed` items: leave them unwired, follow up in chat, and list them with deferred
+items at hand-off. Implement only included, non-removed mappings, not every `mapped`
+dependency. Keep external dependencies distinct from runnable services.
 
 If the canvas host is unavailable, present the same proposal, external inventory,
 resource mappings, treatments, reasons, and unresolved questions in chat. Obtain
@@ -285,32 +268,21 @@ Full validation flow + recovery in [references/validation.md](references/validat
 
 ### 5. Self-Deactivate
 
-After a clean `aspire start`, announce:
+After meeting the [hand-off criteria](references/validation.md#hand-off-criteria),
+announce the approved graph's result and list outstanding dependencies:
 
 ```
 ✅ AppHost wired and validated. Handing off to aspire-orchestration for
-   day-to-day start/stop/wait. Aspireify is done.
+   day-to-day start/stop/wait.
+   Outstanding dependencies: none, or list not-assessed/deferred items and next actions.
 ```
 
 ## Integration Discovery Catalog
 
-Map detected services → Aspire integrations. See
-[references/scan-and-propose.md](references/scan-and-propose.md) for the full
-catalog.
-
-| Detected | C# | TS |
-|----------|----|----|
-| Postgres in compose / `Npgsql` package | `AddPostgres("pg").AddDatabase("db")` | `addPostgres('pg').addDatabase('db')` |
-| Redis in compose / `StackExchange.Redis` | `AddRedis("cache")` | `addRedis('cache')` |
-| RabbitMQ | `AddRabbitMQ("mq")` (v7 client w/ pub-sub tracing) | `addRabbitMQ('mq')` |
-| MongoDB | `AddMongoDB("mongo")` | `addMongoDB('mongo')` |
-| Cosmos DB | `AddAzureCosmosDB("cosmos")` | `addAzureCosmosDB('cosmos')` |
-| Azure Service Bus | `AddAzureServiceBus("sb")` | `addAzureServiceBus('sb')` |
-| Azure Cache for Redis (Entra) | `AddAzureRedis("cache")` (now GA) | `addAzureRedis('cache')` |
-| Next.js frontend | `AddNextJsApp("web", "./web")` | `addNextJsApp('web', '../web')` |
-| Vite SPA | `AddViteApp("web", "./web")` | `addViteApp('web', '../web')` |
-| Plain Node app | `AddNodeApp("api", "./api", "server.js")` | `addNodeApp('api', './api', 'server.js')` |
-| Go service (`go.mod`), preview from 13.4 / stable from 17.0 | `AddGoApp("api", "./api")` via `aspire add go` (13.x needs approval and an explicit compatible preview version) | `addGoApp('api', '../api')` |
+Map detected services with the [heuristics](references/scan-and-propose.md#heuristics)
+and [integration catalog](references/scan-and-propose.md#integration-catalog).
+Verify the installed language's APIs before authoring. Package presence alone does
+not prove a dependency is active.
 
 ## Current Authoring Rules
 

@@ -186,8 +186,9 @@ is an evidence-backed benefit:
 Retain configuration/SDK ownership when the SDK discovers endpoints dynamically,
 or a single resource URL would misrepresent account/region selection, failover,
 authentication or transport behavior. Do not invent a representative endpoint.
-An explicit WebSocket URL can be descriptive-only if useful and safe; it is not
-an HTTP probe target. Importance alone is not a reason to add or reject a resource.
+An explicit WebSocket URL is a candidate for descriptive-only visibility only
+after API lookup confirms that the installed version accepts its URI scheme.
+It is not an HTTP probe target. Importance alone is not a reason to add or reject a resource.
 
 ### Endpoint parameters are not service resources
 
@@ -219,11 +220,18 @@ var catalog = builder.AddExternalService("catalog", catalogUrl);
 api.WithEnvironment("Catalog__BaseUrl", catalog);
 ```
 
-Use the existing approved configuration source to supply the parameter, without
-printing its value. Only use credential-free URLs for external resources: dashboard
+`AddParameter("catalog-url")` reads AppHost configuration, not the
+application's existing `Catalog:BaseUrl`. In the descriptive-only example the
+application keeps its setting, so supplying the parameter creates a second URL
+setting that can drift. Explain this duplication and obtain agreement to maintain
+it, or use an existing shared configuration source that both hosts can consume.
+Do not claim the parameter automatically reuses the application's setting.
+
+Only use credential-free URLs for external resources: dashboard
 URLs are visible, and making a parameter secret does not make a rendered URL safe.
 Use API lookup to verify URL/parameter overloads and URI restrictions for the
-installed version and language. Do not strip required signed query parameters to
+installed version and language, including `ws://`/`wss://` support and the
+`WithEnvironment(name, externalService)` value type. Do not strip required signed query parameters to
 force a fit; retain the client's configuration instead. Do not assume identical
 overloads when translating examples to TypeScript or Go.
 

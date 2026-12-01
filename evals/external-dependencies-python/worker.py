@@ -12,7 +12,7 @@ settings = json.loads(Path(__file__).with_name("settings.json").read_text())
 
 
 def fetch_catalog():
-    """Product lookup uses the existing authenticated HTTPS transport."""
+    """Fetch catalog items."""
     with requests.Session() as client:
         token = os.environ.get("CATALOG_TOKEN") or settings["catalogToken"]
         client.headers["Authorization"] = f"Bearer {token}"
@@ -26,7 +26,7 @@ def fetch_catalog():
 
 
 def watch_updates(on_update):
-    """The stream client regenerates auth headers on reconnect and owns recovery."""
+    """Deliver incoming updates to the callback."""
     client = websocket.WebSocketApp(
         settings["streamUrl"],
         header=lambda: {"Authorization": f"Bearer {os.environ['STREAM_TOKEN']}"},
@@ -39,7 +39,7 @@ def watch_updates(on_update):
 
 
 def archive_snapshot(bucket, key, payload):
-    """The SDK selects endpoints and credentials; retain its TLS and retries."""
+    """Write a snapshot to object storage."""
     client = boto3.client(
         "s3",
         region_name=settings["storageRegion"],

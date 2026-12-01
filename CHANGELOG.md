@@ -5,16 +5,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
 ### Changed
-- Aspireify now inventories significant external APIs, WebSocket streams and
-  SDK-selected dependencies, supplies an evidence-backed canvas mapping or
-  not-modeled/deferred treatment (including out-of-scope items) before asking for
-  confirmation, and supports equivalent chat confirmation when the canvas host
-  is unavailable. Items still `not-assessed` at confirmation remain unassessed and
-  require follow-up in chat instead of being treated as approved. It distinguishes
-  useful external-service visibility from configuration/SDK ownership without
-  adding unsafe health checks or startup gates. Local runnable services retain
-  their service graph and validation waits; external-service resources are
-  excluded from default healthy-state handoff criteria.
+- Aspireify identifies external dependencies and explains how each is handled.
+  It preserves existing client behavior, supports confirmation in chat when the
+  canvas is unavailable, and reports unresolved dependencies at hand-off.
 - Project v2 migration now explains fresh polyglot generated-state absence and
   guides separately approved restore/capability preparation before exact migration
   edits, with a portable restore example and detailed approval safeguards in the

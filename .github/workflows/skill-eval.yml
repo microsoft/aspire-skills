@@ -10,6 +10,8 @@ on:
       - "scripts/redact-eval-artifacts.mjs"
       - "scripts/check-eval-results.mjs"
       - "evals/grade-routing-entry.mjs"
+      - "evals/grade-external-handoff.mjs"
+      - "evals/external-dependencies-python/**"
 
 permissions:
   contents: read
@@ -88,6 +90,10 @@ jobs:
           if printf '%s\n' "$changed_files" | grep -Eq '^evals/grade-routing-entry\.mjs$'; then
             routing_helper_changed=true
           fi
+          external_helper_changed=false
+          if printf '%s\n' "$changed_files" | grep -Eq '^evals/(grade-external-handoff\.mjs|external-dependencies-python/.*)$'; then
+            external_helper_changed=true
+          fi
 
           # Global suite config change -> evaluate everything.
           if printf '%s\n' "$changed_files" | grep -Eq '^\.vally\.yaml$'; then
@@ -122,6 +128,10 @@ jobs:
           if [ "$routing_helper_changed" = true ] \
               && ! printf '%s\n' $matched | grep -qx 'aspire'; then
             matched="${matched} aspire"
+          fi
+          if [ "$external_helper_changed" = true ] \
+              && ! printf '%s\n' $matched | grep -qx 'aspireify'; then
+            matched="${matched} aspireify"
           fi
 
           if [ -z "$matched" ] && [ "$workflow_changed" = true ]; then
