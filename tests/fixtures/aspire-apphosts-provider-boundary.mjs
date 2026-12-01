@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import * as http from "node:http";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, toNamespacedPath } from "node:path";
+import { basename, dirname, join, resolve, toNamespacedPath } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { SourceTextModule, SyntheticModule, createContext } from "node:vm";
 import { test } from "node:test";
@@ -1617,8 +1617,7 @@ test("ps follow replaces polling snapshots, applies start/stop events, and is sh
     assert.ok(watchers[0].args.includes("--follow"));
     const psCalls = () => h.calls.filter(({ args }) => args[0] === "ps").length;
     const beforePoll = psCalls();
-    for (const interval of h.intervals) interval.callback();
-    await nextTurn();
+    await h.tick();
     assert.equal(psCalls(), beforePoll, "stable polls consume the live running-host snapshot");
 
     watchers[0].onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 30, status: "running" }));
@@ -1749,7 +1748,7 @@ test("closing before shared ps attachment does not launch a new discovery comman
     assert.equal(h.calls.length, 0, "the seed waits until the shared subscription is attached");
     await h.close();
     ready.resolve();
-    await nextTurn();
+    await delayForStream();
     assert.equal(kills, 1);
     assert.equal(h.calls.length, 0, "closed views must not start a delayed ps or describe");
 });
@@ -1835,6 +1834,44 @@ test("ps follow restarts back off exponentially, cap at one minute, and reset af
     watchers.at(-1).onExit({ code: 1, error: "synthetic failure" });
     h.fireHeldTimer(5_000);
     await waitUntil(() => watchers.length === count + 1);
+});
+
+test("a released ps run keeps its log only when its process fails after release", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const watchers = [];
+    const h = await harness(t, {
+        tmpDirectory: root,
+        stream: () => ({ kill() {} }),
+        psStream: (args, options) => { watchers.push({ args, ...options }); return { kill() {} }; },
+    });
+    const logDirectory = backgroundLogDirectory(root);
+    const logOf = (watcher) => watcher.args[watcher.args.indexOf("--log-file") + 1];
+    const pendingTimers = () => h.idleTimers.size + h.heldTimers.size;
+    await h.open("first");
+    await waitUntil(() => watchers.length === 1);
+    await h.close("first");
+    await h.open("second");
+    await waitUntil(() => watchers.length === 2);
+
+    const failed = logOf(watchers[0]);
+    await writeFile(failed, "late failure");
+    const timers = pendingTimers();
+    watchers[0].onExit({ code: 1, error: "boom", afterRelease: true });
+    assert.equal(pendingTimers(), timers, "a released run's exit does not schedule a restart");
+    await waitUntil(async () => (await readdir(logDirectory)).includes(`failed-${basename(failed)}`));
+    assert.equal(watchers.length, 2, "the current run keeps streaming");
+    assert.ok(!h.logs.some((message) => /running-host stream disconnected/.test(message)));
+
+    await h.close("second");
+    await h.open("third");
+    await waitUntil(() => watchers.length === 3);
+    const stopped = logOf(watchers[1]);
+    await writeFile(stopped, "broker stop");
+    watchers[1].onExit({ code: null, cancelled: true });
+    await waitUntil(async () => !(await readdir(logDirectory)).includes(basename(stopped)));
+    assert.ok(!(await readdir(logDirectory)).includes(`failed-${basename(stopped)}`),
+        "a broker stop after release is not kept as a failure");
 });
 
 test("an idle workspace panel releases its workspace watcher until a view reconnects", async (t) => {
@@ -1974,9 +2011,11 @@ test("explicit refresh removes resources that a live describe stream never repor
 test("explicit refresh publishes its authoritative describe snapshot to the shared stream", async (t) => {
     const streams = [];
     let shrunkPath = null;
+    let described = false;
     const h = await harness(t, {
         cliOverride: (args) => {
             if (args[0] === "describe" && args[args.indexOf("--apphost") + 1] === shrunkPath) {
+                described = true;
                 return ok({ resources: [describe().resources[0]] });
             }
             return undefined;
@@ -1984,7 +2023,11 @@ test("explicit refresh publishes its authoritative describe snapshot to the shar
         stream: (args, options) => {
             const stream = { args, ...options, reconciled: [] };
             streams.push(stream);
-            return { kill() {}, mark: () => 7, reconcile: (since, resources) => stream.reconciled.push({ since, resources }) };
+            return {
+                kill() {},
+                mark: () => described ? 8 : 7,
+                reconcile: (since, resources) => stream.reconciled.push({ since, resources }),
+            };
         },
     });
     const open = await h.open();

@@ -22,8 +22,10 @@ The extension uses the Aspire CLI's public surfaces:
 - `aspire terminal attach <resource> --apphost <path>` opens an integrated
   terminal only when the resource advertises terminal support.
 
-Panels and Copilot sessions on the same machine share one `ps --follow` stream
-and one `describe --follow` stream per AppHost through a local broker. The
+Panels and Copilot sessions run by the same user share one `ps --follow` stream
+and one `describe --follow` stream per AppHost through a local broker. Sharing
+requires the same Aspire CLI and CLI environment, such as `PATH` and `ASPIRE_*`
+variables; `describe` streams also require the same hidden-resource setting. The
 canvas periodically reconciles running hosts with a one-shot `aspire ps`, and
 older CLIs without `--follow` fall back to polling. Opening the canvas never starts an
 AppHost; Run, Stop, Deploy, Publish, and pipeline-step operations are explicit
@@ -38,8 +40,10 @@ watching, the canvas watches only the workspace root and parent
 `aspire.config.json` files. AppHosts added or changed in subfolders there appear
 within about 5 minutes, or when you select Refresh.
 
-When no canvas view is connected for about 10 seconds, the panel pauses polling
-and resource streams. It resumes and refreshes when a view reconnects.
+When no canvas view is connected for about 10 seconds, the panel stops polling
+and releases its shared `ps` and `describe` stream subscriptions. A shared stream
+keeps running only while another panel or session subscribes to it. The panel
+resumes and refreshes when a view reconnects.
 
 Closing the canvas stops polling, releases its shared stream subscriptions, and
 closes its listener after in-flight requests finish. It does not cancel an

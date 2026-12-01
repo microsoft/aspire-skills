@@ -545,9 +545,10 @@ export function createSharedCliRunner(runner, {
                                 processExited = true;
                                 observers.onExit(result);
                                 if (!killed) return;
-                                // This subscription already left. Report only a process failure, which
-                                // owns the diagnostic log; a broker stop is a normal cancellation.
-                                onExit(stopping ? { code: null, cancelled: true } : { ...result, afterRelease: true });
+                                // This subscription already left. Flag only a process failure so its
+                                // diagnostic log is kept; a broker stop or clean exit is a normal end.
+                                if (stopping) onExit({ code: null, cancelled: true });
+                                else onExit(result.error || result.code !== 0 ? { ...result, afterRelease: true } : result);
                             },
                         });
                         return {

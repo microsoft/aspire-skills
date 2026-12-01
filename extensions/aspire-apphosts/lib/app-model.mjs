@@ -11,15 +11,22 @@ const SINGLE_FILE_APPHOST_NAMES = ["apphost.cs", "apphost.ts", "apphost.mts", "a
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const managedChildren = new Set();
+const exitKilledChildren = new Set();
 let childCleanupRegistered = false;
 
-function trackChild(child) {
+// Follow streams never end on their own, so they stop with the provider. Explicit
+// operations such as deploy keep running after the provider exits.
+function trackChild(child, { killOnExit = false } = {}) {
     managedChildren.add(child);
-    child.once("close", () => managedChildren.delete(child));
-    if (childCleanupRegistered || !process.once) return;
+    if (killOnExit) exitKilledChildren.add(child);
+    child.once("close", () => {
+        managedChildren.delete(child);
+        exitKilledChildren.delete(child);
+    });
+    if (!killOnExit || childCleanupRegistered || !process.once) return;
     childCleanupRegistered = true;
     process.once("exit", () => {
-        for (const active of managedChildren) {
+        for (const active of exitKilledChildren) {
             try { active.kill("SIGKILL"); } catch { /* already exited */ }
         }
     });
@@ -2268,7 +2275,7 @@ export function streamProcess(command, args, {
         }
         try {
             child = spawn(executable, args, { cwd, env, shell: false, windowsHide: true });
-            trackChild(child);
+            trackChild(child, { killOnExit: true });
         } catch (error) {
             exit({ code: null, error: redactText(`Failed to launch Aspire CLI: ${error.message}`, 8000) });
             return;

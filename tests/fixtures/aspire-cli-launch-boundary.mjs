@@ -32,6 +32,7 @@ async function load(url, {
     closeOnSpawn = true,
     onSpawn,
     clock,
+    exitListeners,
 } = {}) {
     const entries = new Map(files.map(([path, kind]) => [path.toLowerCase(), kind]));
     const spawns = [];
@@ -44,14 +45,17 @@ async function load(url, {
         Buffer, URL,
         setTimeout: clock?.setTimeout ?? setTimeout,
         clearTimeout: clock?.clearTimeout ?? clearTimeout,
-        process: { platform, env, cwd: () => workspace },
+        process: {
+            platform, env, cwd: () => workspace,
+            ...(exitListeners && { once: (event, listener) => { if (event === "exit") exitListeners.push(listener); } }),
+        },
     });
     const replacements = {
         "node:child_process": {
             ...childProcess,
-            spawn(command, _args, options) {
+            spawn(command, args, options) {
                 const child = new EventEmitter();
-                spawns.push({ command, options, child });
+                spawns.push({ command, args, options, child });
                 child.stdout = new PassThrough();
                 child.stderr = new PassThrough();
                 child.killed = false;
@@ -405,6 +409,27 @@ test("AppHosts escalates termination when a timed-out child does not close", asy
         child.emit("close", null);
         assert.equal(clock.timers.size, 0);
     });
+});
+
+test("AppHosts kills follow streams on provider exit but leaves explicit operations running", async () => {
+    const clock = createClock();
+    const exitListeners = [];
+    const { module, spawns } = await load(appHosts, { clock, closeOnSpawn: false, exitListeners });
+    const runner = module.createAspireCliRunner();
+    const operation = runner.run(["deploy"], { cwd: workspace });
+    runner.stream(["ps", "--follow"], { cwd: workspace });
+    await nextTurn();
+    assert.equal(spawns.length, 2);
+    const childFor = (command) => spawns.find(({ args }) => args[0] === command).child;
+    const [deploy, follow] = [childFor("deploy"), childFor("ps")];
+    assert.equal(exitListeners.length, 1);
+    exitListeners[0]();
+    assert.deepEqual(follow.signals, ["SIGKILL"]);
+    assert.deepEqual(deploy.signals, [], "an explicit operation outlives the provider");
+    deploy.stdout.end();
+    deploy.emit("close", 0);
+    follow.emit("close", null);
+    assert.equal((await operation).ok, true);
 });
 
 test("AppHosts spawns the resolved executable with the caller's cwd and child environment, and no shell", async () => {

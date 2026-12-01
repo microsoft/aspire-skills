@@ -1152,8 +1152,9 @@ async function runningAppHosts(entry, authoritative) {
         }
     }
     if (entry.closed) return { ok: false, error: "AppHost discovery was cancelled because the canvas closed." };
-    // Reuse a recent snapshot for bursts of refreshes. Half the poll interval keeps every
-    // periodic tick reconciling, since the snapshot time is recorded after ps completes.
+    // Reuse a snapshot younger than half the poll interval so refresh bursts and nearby ticks
+    // from other panels share one ps. Age is measured after ps completes, so a periodic tick
+    // never reuses a snapshot older than half an interval.
     if (!authoritative && psDiscovery.snapshot && psDiscovery.handle
         && Date.now() - psDiscovery.snapshotAt < POLL_INTERVAL_MS / 2) {
         return { ok: true, data: [...psDiscovery.snapshot.values()] };
@@ -1236,6 +1237,7 @@ function unsupportedStreamFlag(result) {
 }
 
 // `describe --follow` emits one JSON resource per line: a full burst first, then each change.
+// A shared-stream reset arrives as one `{ resources: [...] }` line that replaces the current set.
 function mergeStreamLine(state, line) {
     let payload;
     try {
@@ -1406,7 +1408,7 @@ async function startDescribeStream(entry, state) {
                 // Older CLIs without --follow, or a broken shared-stream broker, fall back to
                 // the polled one-shot describe.
                 state.disabled = true;
-                log(`Aspire resource stream for '${state.record.appHostPath ?? state.record.id}' failed ${state.failures} times (${streamExitReason(code, error)}); using periodic describe.`, "warning");
+                log(`Aspire resource stream for '${state.record.displayName ?? state.record.id}' failed ${state.failures} times (${streamExitReason(code, error)}); using periodic describe.`, "warning");
                 return;
             }
             const delay = healthy

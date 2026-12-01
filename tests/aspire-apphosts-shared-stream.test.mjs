@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { createConnection } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -626,7 +626,7 @@ test("the runner reports executable resolution failures without starting a strea
     assert.equal(streams, 0);
 });
 
-test("a released owner reports a broker stop as cancelled and a later process failure as after release", { timeout: 10_000 }, async (t) => {
+test("a released owner reports a broker stop as cancelled and only a later process failure as after release", { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "acs-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
     let processExit;
@@ -662,4 +662,110 @@ test("a released owner reports a broker stop as cancelled and a later process fa
     await waitUntil(() => ownerExits.length === 1 && otherExits.length === 1);
     assert.deepEqual(ownerExits, [{ code: 1, error: "boom", afterRelease: true }]);
     assert.equal(otherExits[0].error, "boom");
+
+    const cleanExits = [];
+    const cleanOtherExits = [];
+    const cleanOwner = subscribe((result) => cleanExits.push(result));
+    await waitUntil(cleanOwner.ready);
+    const cleanOther = subscribe((result) => cleanOtherExits.push(result));
+    await waitUntil(cleanOther.ready);
+    cleanOwner.handle.kill();
+    await delay(50);
+    processExit({ code: 0 });
+    await waitUntil(() => cleanExits.length === 1 && cleanOtherExits.length === 1);
+    assert.deepEqual(cleanExits, [{ code: 0 }], "a clean exit after release is not a failure");
+});
+
+test("the runner shares a stream only between matching Aspire CLI environments", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    const saved = { ACS_TEST_UNRELATED: process.env.ACS_TEST_UNRELATED, ASPIRE_ACS_TEST: process.env.ASPIRE_ACS_TEST };
+    const handles = [];
+    let starts = 0;
+    let stops = 0;
+    let ready = 0;
+    t.after(async () => {
+        for (const [name, value] of Object.entries(saved)) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+        for (const handle of handles) handle.kill();
+        await waitUntil(() => stops === starts);
+        await rm(directory, { recursive: true, force: true });
+    });
+    const runner = createSharedCliRunner({ stream() { starts++; return { kill() { stops++; } }; } }, {
+        command: "aspire", directory, resolveExecutable: async () => join(directory, "aspire"),
+    });
+    const subscribe = async () => {
+        const expected = ready + 1;
+        handles.push(runner.stream(["ps", "--follow"], { onReady: () => { ready++; } }));
+        await waitUntil(() => ready === expected);
+    };
+
+    await subscribe();
+    process.env.ACS_TEST_UNRELATED = "1";
+    await subscribe();
+    assert.equal(starts, 1, "unrelated environment variables do not split a shared stream");
+    process.env.ASPIRE_ACS_TEST = "1";
+    await subscribe();
+    assert.equal(starts, 2, "a different Aspire environment gets its own stream");
+});
+
+test("a subscriber refuses a broker that cannot prove the shared secret", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    const secret = randomBytes(32).toString("hex");
+    await writeFile(join(directory, "secret"), secret, { mode: 0o600 });
+    const key = createHash("sha256").update(`v1\0${secret}\0impostor`).digest("hex").slice(0, 32);
+    const endpoint = process.platform === "win32"
+        ? `\\\\.\\pipe\\aspire-canvas-${key}`
+        : join(directory, `${key}.sock`);
+    const sockets = new Set();
+    let received = "";
+    const server = createServer((socket) => {
+        sockets.add(socket);
+        socket.on("error", () => {});
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk) => { received += chunk; });
+        socket.write(`${JSON.stringify({ nonce: "n".repeat(64), proof: "0".repeat(64) })}\n`);
+    });
+    await new Promise((done, fail) => {
+        server.once("error", fail);
+        server.listen(endpoint, done);
+    });
+    t.after(async () => {
+        for (const socket of sockets) socket.destroy();
+        await new Promise((done) => server.close(done));
+        await rm(directory, { recursive: true, force: true });
+    });
+    let started = false;
+    const lines = [];
+    const exit = await new Promise((done) => shareCliStream({
+        directory, identity: "impostor", kind: "describe",
+        start() { started = true; return { kill() {} }; },
+        onLine: (line) => lines.push(line),
+        onExit: done,
+    }));
+    assert.match(exit.error, /server authentication failed/);
+    assert.equal(started, false);
+    assert.deepEqual(lines, []);
+    await delay(50);
+    assert.equal(received, "", "the subscriber never proves itself to an unauthenticated broker");
+});
+
+test("a runner subscription killed before the CLI resolves never prepares a shared stream", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    let streams = 0;
+    let resolveCli;
+    const runner = createSharedCliRunner({ stream() { streams++; return { kill() {} }; } }, {
+        command: "aspire", directory, resolveExecutable: () => new Promise((done) => { resolveCli = done; }),
+    });
+    const exits = [];
+    const handle = runner.stream(["ps", "--follow"], { onExit: (result) => exits.push(result) });
+    handle.kill();
+    resolveCli(join(directory, "aspire"));
+    await delay(100);
+    assert.deepEqual(exits, [{ code: null, cancelled: true }]);
+    assert.equal(streams, 0);
+    assert.equal(handle.mark(), null);
+    assert.deepEqual(await readdir(directory), [], "no shared secret or endpoint is created");
 });
