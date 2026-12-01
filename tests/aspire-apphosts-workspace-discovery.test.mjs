@@ -297,6 +297,26 @@ test("unexpected stat failures refresh discovery and warn once per workspace", a
     cache.release("a");
 });
 
+test("a stat that fails after the workspace is released does not warn", async () => {
+    const { watch, watchers } = fakeWatch();
+    const logs = [];
+    let fail;
+    const cache = createWorkspaceDiscoveryCache({
+        recursiveWatch: true,
+        watch,
+        log: (message) => logs.push(message),
+        stat: () => new Promise((_resolve, reject) => {
+            fail = () => reject(Object.assign(new Error("access denied"), { code: "EACCES" }));
+        }),
+    });
+    cache.acquire("a", "/repo", () => {});
+    watchers[0].listener("rename", "entry");
+    cache.release("a");
+    fail();
+    await delay(0);
+    assert.deepEqual(logs, []);
+});
+
 test("an unwatchable parent directory keeps the workspace watcher but expires results", async () => {
     const watchers = [];
     const logs = [];
@@ -439,6 +459,65 @@ test("deleting a watched parent directory stops watching", async () => {
     cache.release("a");
 });
 
+test("moving the workspace or a watched parent away stops watching", async () => {
+    const { watch, watchers } = fakeWatch();
+    const logs = [];
+    const stats = [];
+    let statError = null;
+    let changes = 0;
+    const cache = createWorkspaceDiscoveryCache({
+        recursiveWatch: true,
+        watch,
+        debounceMs: 0,
+        log: (message) => logs.push(message),
+        stat: async (path) => {
+            stats.push(path);
+            if (statError) throw Object.assign(new Error(statError), { code: statError });
+            return { isDirectory: () => true };
+        },
+    });
+    const workspace = join(tmpdir(), "outer", "inner", "repo");
+    cache.acquire("a", workspace, () => { changes++; });
+    const [parent, grandparent] = watchers.filter((watcher) => !watcher.options.recursive);
+    assert.equal(parent.directory, join(tmpdir(), "outer", "inner"));
+    const load = counter();
+    await cache.get("a", load);
+
+    // Only renames of the entries that lead to the workspace are inspected.
+    parent.listener("rename", "repo");
+    grandparent.listener("rename", "inner");
+    parent.listener("rename", "other");
+    parent.listener("change", "repo");
+    await delay(5);
+    assert.deepEqual(stats, [workspace, workspace]);
+    assert.equal(changes, 0, "a workspace that still exists was not moved");
+    await cache.get("a", load);
+    assert.equal(load.calls, 1);
+
+    statError = "EACCES";
+    parent.listener("rename", "repo");
+    await delay(5);
+    assert.equal(changes, 1);
+    assert.ok(watchers.every((watcher) => !watcher.closed));
+    assert.equal(logs.filter((message) => /Unable to inspect/.test(message)).length, 1);
+    await cache.get("a", load);
+    assert.equal(load.calls, 2);
+
+    statError = "ENOENT";
+    grandparent.listener("rename", "inner");
+    await delay(5);
+    assert.ok(watchers.every((watcher) => watcher.closed));
+    assert.equal(changes, 2);
+    assert.ok(logs.some((message) => /a watched directory was moved or deleted/.test(message)), logs.join("\n"));
+    parent.listener("rename", "repo");
+    await delay(5);
+    assert.equal(stats.length, 4, "a stopped watcher inspects nothing");
+    assert.equal(changes, 2);
+    await cache.get("a", load);
+    assert.equal(load.calls, 3);
+    cache.release("a");
+});
+
 test("the last owner stops watching, and watch failures fall back to a ttl", async () => {
     const { watch, watchers } = fakeWatch();
     const cache = createWorkspaceDiscoveryCache({ recursiveWatch: true, watch });
@@ -559,6 +638,26 @@ test("real file watching invalidates when a directory containing an AppHost is m
     assert.equal(loads, 3);
 });
 
+test("real file watching stops when the watched workspace is moved away", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "apphost-discovery-moved-"));
+    const workspace = join(root, "workspace");
+    await mkdir(workspace);
+    const logs = [];
+    const cache = createWorkspaceDiscoveryCache({ debounceMs: 10, log: (message) => logs.push(message) });
+    let changes = 0;
+    cache.acquire("a", workspace, () => { changes++; });
+    t.after(async () => { cache.release("a"); await rm(root, { recursive: true, force: true }); });
+    await cache.get("a", counter());
+    await delay(100);
+    await rename(workspace, join(root, "moved"));
+    const moved = () => logs.some((message) => /a watched directory was moved or deleted/.test(message));
+    const deadline = Date.now() + 5_000;
+    while (!moved() || !changes) {
+        assert.ok(Date.now() < deadline, `timed out waiting for the move\n${logs.join("\n")}`);
+        await delay(20);
+    }
+});
+
 // Before libuv 1.49 (Node 22.12), Windows reports this deletion as an EPERM watcher error instead.
 const [uvMajor, uvMinor] = process.versions.uv.split(".").map(Number);
 test("Windows file watching stops when the watched workspace is deleted", {
@@ -580,7 +679,7 @@ test("Windows file watching stops when the watched workspace is deleted", {
         assert.ok(Date.now() < deadline, "timed out waiting for the deletion");
         await delay(20);
     }
-    assert.ok(logs.some((message) => /a watched directory was deleted/.test(message)), logs.join("\n"));
+    assert.ok(logs.some((message) => /a watched directory was moved or deleted/.test(message)), logs.join("\n"));
 });
 
 test("Windows long-path workspaces are fully watched, including the drive root", { skip: process.platform !== "win32" }, async (t) => {

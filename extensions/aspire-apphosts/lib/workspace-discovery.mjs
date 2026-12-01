@@ -56,6 +56,10 @@ function isDeletionEvent(directory, filename) {
     return key === directoryKey || !isSameOrWithinKey(key, directoryKey);
 }
 
+function isMissingPath(error) {
+    return error.code === "ENOENT" || error.code === "ENOTDIR";
+}
+
 // Results that do not report their paths are treated as depending on every path.
 function dependsOnRemoved(paths, removedKey) {
     return !Array.isArray(paths) || paths.some((path) => isSameOrWithinKey(pathKey(path), removedKey));
@@ -86,8 +90,8 @@ const NATIVE_RECURSIVE_WATCH = process.platform === "win32" || process.platform 
  * Caches workspace AppHost discovery per directory, shared by every owner of that directory.
  * Cached results stay valid until a watched AppHost input changes, a path they depend on is
  * removed, a caller forces a reload, or `maxAgeMs` passes. When the workspace cannot be fully
- * watched, or a watched directory is deleted, cached results expire after `fallbackTtlMs`
- * instead. Changes inside `ignoredDirectories` are never reported.
+ * watched, or the workspace or a watched parent is moved or deleted, cached results expire after
+ * `fallbackTtlMs` instead. Changes inside `ignoredDirectories` are never reported.
  */
 export function createWorkspaceDiscoveryCache({
     watch = fsWatch,
@@ -167,8 +171,25 @@ export function createWorkspaceDiscoveryCache({
         };
         const deleted = () => {
             if (!active() || !workspace.watcher) return;
-            stopWatcher(workspace, new Error("a watched directory was deleted"));
+            stopWatcher(workspace, new Error("a watched directory was moved or deleted"));
             changed();
+        };
+        const inspectFailed = (error) => {
+            if (!active()) return;
+            if (!workspace.statWarned) {
+                workspace.statWarned = true;
+                log(`Unable to inspect an AppHost workspace change (${error.message ?? error}); refreshing discovery.`, "warning");
+            }
+            changed();
+        };
+        // Parents also report renames while the workspace still exists, such as case-only renames
+        // and coalesced macOS events, so only a missing workspace counts as moved.
+        const inspectWorkspace = () => {
+            if (!active() || !workspace.watcher) return;
+            void stat(workspace.directory).catch((error) => {
+                if (isMissingPath(error)) deleted();
+                else inspectFailed(error);
+            });
         };
         try {
             const watcher = watch(watchableDirectory(workspace.directory), { recursive: recursiveWatch, persistent: false }, (event, filename) => {
@@ -186,15 +207,8 @@ export function createWorkspaceDiscoveryCache({
                         // A new directory may have been moved in with AppHosts inside it.
                         (info) => { if (info.isDirectory()) changed(); },
                         (error) => {
-                            if (error.code === "ENOENT" || error.code === "ENOTDIR") {
-                                removed(path);
-                                return;
-                            }
-                            if (!workspace.statWarned) {
-                                workspace.statWarned = true;
-                                log(`Unable to inspect an AppHost workspace change (${error.message ?? error}); refreshing discovery.`, "warning");
-                            }
-                            changed();
+                            if (isMissingPath(error)) removed(path);
+                            else inspectFailed(error);
                         },
                     );
                 }
@@ -207,11 +221,19 @@ export function createWorkspaceDiscoveryCache({
             return;
         }
         let ancestorError = null;
+        // A watcher keeps following its directory after a move (Windows, Linux), and macOS does
+        // not report the watched directory itself, so moving the workspace or a watched parent
+        // away is seen as a rename in the directory above it. Only renames count, because Windows
+        // also reports a change for a child directory whose entries change.
+        let child = workspace.directory;
         for (const directory of ancestorDirectories(workspace.directory)) {
+            const childKey = pathKey(child);
+            child = directory;
             try {
-                const ancestor = watch(directory, { persistent: false }, (_event, filename) => {
+                const ancestor = watch(directory, { persistent: false }, (event, filename) => {
                     if (isDeletionEvent(directory, filename)) deleted();
                     else if (!filename || basename(String(filename)).toLowerCase() === "aspire.config.json") changed();
+                    else if (event === "rename" && pathKey(join(directory, String(filename))) === childKey) inspectWorkspace();
                 });
                 ancestor.on?.("error", onError);
                 workspace.ancestorWatchers.push(ancestor);
