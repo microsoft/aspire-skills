@@ -16,6 +16,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   Disposable probes must isolate effective configuration and local integration builds.
   Assessments identify metadata overrides and their source paths; approved edits
   retain existing resource bindings and fluent statements.
+- The AppHosts canvas recognizes running workspace AppHosts on Windows when the
+  session folder uses the `\\?\` long-path prefix.
+- Reduced repeated `aspire ls` calls from the AppHosts canvas. On Linux, AppHosts
+  added in workspace subfolders appear after Refresh or within about 5 minutes.
 - Kept skill-supplied external APIs, streams, and SDK-owned dependencies visible
   in the Aspireify canvas without treating them as runnable services. Resource
   mappings, not-modeled or deferred reasons, and unassessed items now survive

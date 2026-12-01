@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, normalize, parse, toNamespacedPath } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import {
@@ -19,6 +19,7 @@ import {
     buildWorkspaceTree,
     combineWorkspaceAppHosts,
     createDetachedRunLogTail,
+    createStoppedAppHost,
     defaultCwdForAppHost,
     filterDetachedRunLog,
     filterTree,
@@ -30,6 +31,7 @@ import {
     normalizePsPayload,
     optionalFlagIsUnsupported,
     parseLegacyPipelineSteps,
+    pathKey,
     projectDescribePayload,
     publicAppHost,
     redactAbsolutePaths,
@@ -63,6 +65,41 @@ test("workspace containment distinguishes dot-prefixed children from parent trav
     assert.equal(isPathWithin(syntheticRepoRoot, syntheticRepoRoot), true);
     assert.equal(isPathWithin(appsPath("AppHost.cs"), syntheticRepoRoot), false);
     assert.equal(isPathWithin(`${syntheticRepoRoot}-other`, syntheticRepoRoot), false);
+});
+
+test("Windows AppHost identity and containment ignore the local long-path prefix", { skip: process.platform !== "win32" }, () => {
+    const appHost = repoPath("Demo.AppHost", "Demo.AppHost.csproj");
+    const prefixed = toNamespacedPath(appHost);
+    for (const candidate of [appHost, prefixed]) {
+        for (const parent of [syntheticRepoRoot, toNamespacedPath(syntheticRepoRoot)]) {
+            assert.equal(isPathWithin(candidate, parent), true);
+            assert.equal(isPathWithin(appsPath("AppHost.cs"), parent), false);
+            assert.equal(isPathWithin(`${syntheticRepoRoot}-other`, parent), false);
+            assert.equal(isPathWithin(join(syntheticRepoRoot, "..", "AppHost.cs"), parent), false);
+        }
+    }
+    assert.equal(pathKey(prefixed.toUpperCase()), pathKey(appHost));
+    const root = parse(appHost).root;
+    assert.equal(pathKey(toNamespacedPath(root)), pathKey(root), "a prefixed drive root keeps its separator");
+    for (const candidate of [appHost, prefixed]) {
+        assert.equal(isPathWithin(candidate, toNamespacedPath(root)), true);
+    }
+    const candidate = createStoppedAppHost(prefixed);
+    const [running] = normalizePsPayload([{ appHostPath: appHost }]);
+    const [discovered] = normalizeLsPayload([{ path: prefixed }]);
+    assert.equal(candidate.id, running.id);
+    assert.equal(discovered.id, running.id);
+    assert.equal(appHostOperationKey(prefixed), appHostOperationKey(appHost));
+    assert.equal(candidate.appHostPath, prefixed, "filesystem paths retain their long-path prefix");
+    const combined = combineWorkspaceAppHosts([candidate], [running]);
+    assert.equal(combined.running.length, 1);
+    assert.equal(combined.idle.length, 0);
+});
+
+test("POSIX path identity preserves Windows-looking path text", { skip: process.platform === "win32" }, () => {
+    const windowsLookingName = "\\\\?\\C:\\repo";
+    assert.equal(pathKey(windowsLookingName), normalize(join(process.cwd(), windowsLookingName)));
+    assert.notEqual(pathKey(windowsLookingName), pathKey("C:\\repo"));
 });
 
 test("extractJsonPayload ignores Aspire preambles and trailing text", () => {
