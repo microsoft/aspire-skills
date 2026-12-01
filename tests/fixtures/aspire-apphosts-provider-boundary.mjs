@@ -717,6 +717,7 @@ for (const target of ["discovered", "requested", "runtime-file"]) {
         const assertRunning = (state) => {
             assert.equal(state.roots.length, 1, "outside hosts and duplicate idle candidates stay hidden");
             assert.equal(state.roots[0].kind, "apphost-running");
+            assert.equal(state.roots[0].workspaceLocation, "Demo.AppHost");
             assert.ok(allNodes(state.roots).some((node) => node.resourceName === "api"));
         };
         assertRunning((await h.request(open, "/api/state")).state);
