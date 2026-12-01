@@ -1545,6 +1545,37 @@ test("an idle workspace panel releases its workspace watcher until a view reconn
     await waitUntil(() => h.controls.workspaceWatchers() > 0);
 });
 
+test("a workspace panel that resumes during a refresh reacquires its watcher when the refresh ends", async (t) => {
+    const started = deferred();
+    const gate = deferred();
+    let gateNextLs = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] !== "ls") return undefined;
+            if (gateNextLs) {
+                gateNextLs = false;
+                started.resolve();
+                await gate.promise;
+            }
+            return ok([{ path: paths[0], status: "buildable" }]);
+        },
+    });
+    const opened = await h.open("resume-during-refresh", { viewMode: "workspace" });
+    await waitUntil(() => h.controls.workspaceWatchers() > 0);
+    await h.request(opened, "/api/state");
+    h.fireIdleTimers();
+    assert.equal(h.controls.workspaceWatchers(), 0);
+    // This refresh starts while the panel is paused, so it skips the watcher.
+    gateNextLs = true;
+    const pending = h.request(opened, "/api/state");
+    await started.promise;
+    const events = await sse(h, opened);
+    t.after(() => events.close());
+    gate.resolve();
+    assert.equal((await pending).status, 200);
+    assert.ok(h.controls.workspaceWatchers() > 0, "the resumed panel must watch its workspace again");
+});
+
 test("explicit refresh removes resources that a live describe stream never reports as gone", async (t) => {
     const streams = [];
     let shrunkPath = null;
