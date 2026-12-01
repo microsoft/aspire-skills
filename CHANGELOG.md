@@ -5,6 +5,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
 ### Changed
+- Aspireify identifies external dependencies and explains how each is handled.
+  It preserves existing client behavior, supports confirmation in chat when the
+  canvas is unavailable, and reports unresolved dependencies at hand-off.
 - Clarified where to find resource terminal output and console logs in the
   Aspire 13.6.5 and 17.0 dashboards, and how resource terminals differ from
   container shells and integration REPLs.

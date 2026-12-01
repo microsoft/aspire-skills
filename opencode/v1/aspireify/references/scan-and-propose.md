@@ -11,11 +11,105 @@ Heuristics for the **scan** and **propose** phases of `aspireify`.
 | Python services | `find . -maxdepth 4 -name 'pyproject.toml' -o -name 'requirements.txt'` |
 | Go services | `find . -maxdepth 4 -name 'go.mod' -not -path '*/.aspire/*'` |
 | Container deps | `cat docker-compose*.y*ml compose*.y*ml 2>/dev/null` |
-| Connection strings | `grep -rIE '(Postgres\|Redis\|Mongo\|RabbitMQ\|Cosmos\|ServiceBus\|AMQP)' --include='*.json' --include='.env*' --include='*.config'` |
-| Hardcoded URLs | `grep -rIE 'http://localhost:[0-9]+' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.cs' --include='*.go'` |
+| Connection strings | Locate configuration keys and their consumers in `appsettings*.json`, `.env*`, `*.config`; record source locations, not connection-string values |
+| Hardcoded URLs | Locate files with `grep -rlIE 'http://localhost:[0-9]+' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.cs' --include='*.go'`; report keys/locations, not potentially authenticated URL values |
+| Significant external dependencies | Trace HTTPS API clients, WebSocket subscriptions and SDK constructors/options to configuration keys/sources; inspect setup docs and package references as leads, not proof |
 | Existing integration packages | `dotnet list package` per `.csproj`; `jq .dependencies package.json` per Node project; the `require` block of each Go `go.mod` |
 | Existing endpoints | `launchSettings.json`, `next.config.js`, `vite.config.ts`, `apphost.mts`, `apphost.go` |
 | Existing AppHost references | `apphost.cs` / `Program.cs` / `apphost.go` / current `apphost.mts` / legacy `apphost.ts` — what's already wired? |
+
+### Significant dependency inventory
+
+Inventory application-level dependencies that materially affect features, data,
+authentication, messaging, or streaming, whether local or remote. Do not enumerate
+every request, SDK-internal endpoint, or transitive package. Package presence alone
+does not prove an active dependency; find its consumer. Keep local runnable services
+in the existing `services`/resource graph, using `serviceId` mappings and
+`serviceTreatments` for unmapped services. The external dependency disposition and
+payload flow below applies only to separately operated or provider-managed
+dependencies, not AppHost-launched local services.
+
+For each significant external dependency, use only these
+`load_discovery.externalDependencies` fields:
+
+| Field | Inventory evidence |
+|-------|--------------------|
+| `id` | Stable, unique dependency identifier |
+| `name` | Human-readable dependency name |
+| `type` | Discovered dependency kind, such as HTTPS API, WebSocket stream, or SDK-selected storage |
+| `purpose` | Feature and consumers |
+| `configurationKeys` | Array of configuration key names, including environment or credential-provider keys, never values |
+| `source` | File/line or setup-document locations supporting the inventory |
+| `lifecycleOwner` | Separately operated or provider-managed, with client/SDK ownership of authentication, transport and recovery |
+| `endpointSelection` | Explicit configured address versus dynamic SDK selection, with selection inputs such as region or account |
+
+`id`, `name`, and `type` are required strings. The remaining fields are optional
+strings except `configurationKeys`. Keep evidence in `source`, not an invented
+`evidence` field. Discuss uncertainty in chat. Agreed deferred questions belong in
+the treatment's `unresolved` field, not the discovery payload.
+Never copy secret values, connection strings, tokens, or authenticated URLs into
+the inventory, proposal, chat, or canvas. Do not invent a stable URL for an
+SDK-selected endpoint or infer a health endpoint from an API URL.
+
+A local-process-only AppHost can be correct. It is not permission to silently omit
+remote dependencies: explain the inventory and exclusions, and clarify material
+scope in chat before confirmation. If evidence is insufficient, ask or agree to
+defer the investigation rather than fabricate an endpoint or resource.
+
+### Choose a disposition and canvas treatment
+
+Apply the [external modeling policy](apphost-wiring.md#external-dependency-modeling).
+Importance alone neither requires nor rules out `AddExternalService`. Record each
+disposition with the canvas treatment it maps to; the disposition is the evidence-backed
+rationale, not a separate status.
+
+| Disposition (rationale) | Canvas treatment | Evidence-backed rationale to present |
+|-------------------------|------------------|--------------------------------------|
+| **Proposed resource** | `externalDependencyId` mapping | Name the concrete benefit: descriptive-only dashboard visibility, a consumer that understands discovery, deliberate endpoint wiring, or meaningful opt-in diagnostics. State what ownership and behavior remain unchanged. |
+| **Retained configuration/SDK ownership** | `not-modeled`; `reason` names what keeps ownership | Explain why existing configuration or SDK-selected endpoints/authentication/transport/recovery are more accurate; an optional URL parameter is still configuration, not a service. |
+| **Outside the agreed scope** | `not-modeled`; `reason` names the agreed scope boundary | Cite the scope decision from chat that excludes it (for example, a separately owned feature or environment). |
+| **Agreed deferred investigation** | `deferred`; `reason` plus `unresolved` (the missing evidence or open question) | State the missing evidence, the question to resolve, and the user's agreement to defer. |
+| (none supplied) | `not-assessed` | Shown by the canvas when no mapping or treatment exists. The canvas still allows confirmation; a confirmed `not-assessed` item is unassessed, not approved. |
+
+Before asking for confirmation, supply a mapping or a treatment with a rationale tied to
+evidence for every significant discovered external dependency; out-of-scope dependencies
+are `not-modeled`, never left `not-assessed`. If the user confirms while items remain
+`not-assessed` in `get_confirmation.externalDependencies`, carry them forward as
+unassessed, do not model or wire them, and follow up in chat. Resolve material scope and behavior
+questions in chat first (including whether a resource is descriptive-only, whether
+configuration moves, and whether diagnostics or startup behavior changes).
+
+### Send the canvas payload
+
+Keep this accounting separate from the runnable resource graph:
+
+- If the canvas host is unavailable, present the same external inventory, resource
+  mappings, treatments, reasons, and unresolved questions with the proposal in chat.
+  Obtain explicit user confirmation before implementation; do not fabricate a
+  `get_confirmation` result or bypass an available canvas's approval boundary.
+- Send discovered external APIs, WebSocket streams, and SDK-selected endpoints through
+  `load_discovery.externalDependencies`. Do not put external dependencies in runnable
+  `services` or fabricate resource types/edges to make the accounting fit. Use the
+  action schemas for fields; supply configuration key names and evidence, never
+  secret values or authenticated URLs.
+- Map proposal resources with `externalDependencyId`, not `serviceId`.
+- For unmapped dependencies, pass `set_proposal.externalDependencyTreatments`:
+  `not-modeled` with a `reason`, or `deferred` with a `reason` and `unresolved`.
+  Keep only the rationale discussion in chat.
+- Do not invent dependencies or placeholder endpoints. A descriptive-only
+  `AddExternalService` entry for a real, evidenced dependency with an explicit,
+  safe endpoint can provide useful dashboard visibility without changing
+  configuration, SDK/authentication, health checks, or startup behavior. Preserve
+  existing behavior and ownership unless the user explicitly agrees to a change.
+- Carry `get_confirmation.externalDependencies`, including its `resourceMappings`
+  and decisions, into implementation. A `mapped` treatment alone does not approve
+  wiring: implement only resource mappings with `include: true` and no
+  `removed: true`. Excluded or removed mappings remain `mapped` for accounting.
+  Do not recreate or wire them. Honor `not-modeled` and `deferred` decisions, and
+  do not wire `not-assessed` dependencies. Report outstanding items at
+  [hand-off](validation.md#hand-off-criteria).
+  Omitting inventory or treatments preserves them within the current run.
+  Explicit empty arrays clear them.
 
 ## Heuristics
 
@@ -109,9 +203,10 @@ When presenting the proposed graph to the user, structure it as:
 
 ```
 SCAN RESULTS
-  Projects: Api (csproj), Worker (csproj)
+  Projects: Api (csproj), worker (Python)
   Frontends: web (Next.js)
-  External deps: Postgres (compose), Redis (compose)
+  Local infrastructure: Postgres (compose), Redis (compose)
+  External dependencies: catalog HTTPS API, event WebSocket, regional storage SDK
   Connection strings hardcoded in: Api/appsettings.Development.json
 
 PROPOSED RESOURCE GRAPH
@@ -119,32 +214,31 @@ PROPOSED RESOURCE GRAPH
     - appdb (database)
   - cache (Redis)
   - api (Project) → references pg, cache; waits for both; external HTTP
-  - worker (Project) → references pg
+  - worker (Python) → references pg
   - web (Next.js) → references api; waits for api; WithBrowserLogs
+  - catalog (ExternalService) → descriptive-only, with no references, checks or waits
+
+DEPENDENCY DISPOSITIONS (evidence locations, never secret values)
+  - catalog: product lookup for api. Catalog:BaseUrl in Api/appsettings.json is
+    consumed in Api/CatalogClient.cs. Explicit HTTPS, provider-operated.
+    Proposed resource: externalDependencyId=catalog maps to catalog ExternalService
+    for descriptive-only visibility. Existing configuration and the authenticated
+    client remain unchanged, with no checks or waits.
+  - events: updates for worker. EVENTS_URL in setup docs is consumed in worker/stream.py.
+    Explicit WSS, provider-operated. not-modeled: retain configuration and SDK
+    auth/reconnect, with no HTTP health check or startup gate.
+  - storage: archival for worker. STORAGE_REGION in setup docs is used by the SDK
+    factory in worker/storage.py. Provider-managed, SDK-selected endpoint.
+    not-modeled: retain SDK endpoint selection, authentication, TLS and retries.
 
 QUESTIONS BEFORE I EDIT
   1. Replace appsettings Postgres connection string with Aspire service discovery? [Y/n]
   2. Mark Api's /admin endpoint as ExcludeReferenceEndpoint? [Y/n]
   3. Bind everything to a default compute environment, or wait for deploy? [skip/aca/aks]
+  4. Is catalog visibility useful without moving the application's config? If it needs
+     a separate AppHost URL parameter, do you agree to maintain that second setting?
 ```
 
-Wait for confirmation before editing.
-
-## External inventory handoff
-
-Send discovered external APIs, WebSocket streams, and SDK-selected endpoints
-through `load_discovery.externalDependencies`, not runnable `services`. Use the
-action schemas for fields; supply configuration key names and evidence, never
-secret values or authenticated URLs.
-
-Map proposal resources with `externalDependencyId`, not `serviceId`. For unmapped
-dependencies, pass `set_proposal.externalDependencyTreatments`: `not-modeled`
-with a `reason`, or `deferred` with a `reason` and `unresolved`. If no mapping or
-treatment is supplied, the canvas shows the item as **Not assessed**. Before
-confirmation, every significant in-scope dependency should have a mapping or a
-treatment. Resolve tradeoffs in chat; do not invent resources merely for visibility
-or change configuration, SDK/authentication, health-check, or startup ownership.
-
-Carry `get_confirmation.externalDependencies`, including its `resourceMappings`
-and decisions, into implementation. Omitting inventory or treatments preserves
-them within the current run; explicit empty arrays clear them.
+Resolve these questions and complete the external dependency dispositions and
+treatments in the canvas (or chat fallback), then wait for confirmation before editing. The external dependencies
+above are not runnable services.
