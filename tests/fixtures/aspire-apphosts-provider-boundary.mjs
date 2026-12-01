@@ -702,6 +702,101 @@ test("agent commands refuse values that cannot be shown exactly for confirmation
     assert.equal(h.commandCalls().length, 0);
 });
 
+test("inherited argument properties cannot satisfy defaulted command inputs", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [{ name: "constructor", inputType: "Text", value: "private-default" }];
+    const opened = await h.open();
+    const request = { ...await requestFor(h, opened), arguments: {} };
+    const result = await h.action("run_resource_command", request);
+    assert.equal(result.status, 400);
+    assert.equal(result.confirmationToken, undefined);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("agent commands preserve explicitly supplied prototype-named inputs", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [{ name: "__proto__", inputType: "Text", value: "private-default" }];
+    const opened = await h.open();
+    const request = { ...await requestFor(h, opened), arguments: Object.fromEntries([["__proto__", "west"]]) };
+    const confirmation = await h.action("run_resource_command", request);
+    assert.equal(confirmation.requiresConfirmation, true);
+    assert.equal(confirmation.command.arguments.__proto__, "west");
+    const executed = await h.action("run_resource_command", { ...request, confirmationToken: confirmation.confirmationToken });
+    assert.equal(executed.ok, true);
+    assert.ok(h.commandCalls()[0].args.includes("--__proto__=west"));
+});
+
+test("agent commands never retry an operation based on its output", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [];
+    h.controls.executor = () => fail("unrecognized command or argument --nologo");
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    assert.equal(result.ok, false);
+    assert.equal(h.commandCalls().length, 1);
+});
+
+test("agent commands check fresh command metadata instead of a cached stream", async (t) => {
+    const streams = [];
+    const h = await harness(t, {
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    await waitUntil(() => streams.length === paths.length);
+    for (const stream of streams) stream.onLine(JSON.stringify(describe([])));
+    await waitUntil(() => h.calls.filter(({ args }) => args[0] === "describe").length >= paths.length);
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    h.controls.inputs = [{ name: "region", inputType: "Text", value: "private-default" }];
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    assert.equal(result.ok, false);
+    assert.equal(h.commandCalls().length, 0);
+    h.controls.inputs = [];
+    h.controls.failedHost = paths[0];
+    const next = (await h.action("run_resource_command", request)).confirmationToken;
+    const failed = await h.action("run_resource_command", { ...request, confirmationToken: next });
+    assert.equal(failed.ok, false);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("workspace agent commands block on the runtime stream exit", async (t) => {
+    const runtimePath = resolve(paths[0], "..", "AppHost.cs");
+    const streams = [];
+    let psGate;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] === "ls") return ok([{ path: paths[0], status: "buildable" }]);
+            if (args[0] === "ps") {
+                if (psGate) await psGate.promise;
+                return ok([{ appHostPath: runtimePath, status: "running" }]);
+            }
+        },
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+    });
+    t.after(() => psGate?.resolve());
+    h.controls.inputs = [];
+    const opened = await h.open("test", { viewMode: "workspace" });
+    await waitUntil(() => streams.length === 1);
+    const request = await requestFor(h, opened);
+    psGate = deferred();
+    streams[0].onExit({ code: 0 });
+    const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
+    assert.equal(listed.commands[0].agentRunnable, false);
+    assert.equal((await h.action("run_resource_command", request)).ok, false);
+    assert.equal(h.commandCalls().length, 0);
+    psGate.resolve();
+    psGate = null;
+});
+
 test("an AppHost restart before discovery refreshes cannot use the earlier confirmation", async (t) => {
     let pid = 123;
     const h = await harness(t, {

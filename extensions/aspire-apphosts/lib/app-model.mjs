@@ -2295,7 +2295,7 @@ export function validateCommandArguments(command, values) {
     const inputs = Array.isArray(command?.argumentInputs) ? command.argumentInputs : [];
     const inputByName = new Map(inputs.map((input) => [input.name, input]));
     const errors = [];
-    const normalizedValues = {};
+    const normalizedValues = new Map();
 
     for (const name of Object.keys(values)) {
         if (!inputByName.has(name)) {
@@ -2307,7 +2307,8 @@ export function validateCommandArguments(command, values) {
         if (input.disabled) {
             continue;
         }
-        const value = normalizeCommandValue(input.inputType, values[input.name]);
+        const value = normalizeCommandValue(input.inputType,
+            Object.hasOwn(values, input.name) ? values[input.name] : undefined);
         const missing = value === undefined || value === null || value === "";
         if (missing) {
             if (input.required) {
@@ -2322,7 +2323,7 @@ export function validateCommandArguments(command, values) {
             if (booleanValue === undefined) {
                 errors.push({ argumentName: input.name, errorMessage: `${input.label || input.name} must be true or false.` });
             } else {
-                normalizedValues[input.name] = booleanValue;
+                normalizedValues.set(input.name, booleanValue);
             }
             continue;
         }
@@ -2331,7 +2332,7 @@ export function validateCommandArguments(command, values) {
             if (!Number.isFinite(numberValue)) {
                 errors.push({ argumentName: input.name, errorMessage: `${input.label || input.name} must be a number.` });
             } else {
-                normalizedValues[input.name] = numberValue;
+                normalizedValues.set(input.name, numberValue);
             }
             continue;
         }
@@ -2352,10 +2353,10 @@ export function validateCommandArguments(command, values) {
                 continue;
             }
         }
-        normalizedValues[input.name] = textValue;
+        normalizedValues.set(input.name, textValue);
     }
 
-    return { ok: errors.length === 0, values: normalizedValues, errors };
+    return { ok: errors.length === 0, values: Object.fromEntries(normalizedValues), errors };
 }
 
 export function buildCommandArgumentTokens(values = {}) {

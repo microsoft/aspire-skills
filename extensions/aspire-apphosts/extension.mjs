@@ -1513,7 +1513,8 @@ function agentCommandTarget(entry, request) {
         return { error: "AppHost, resource, and command identities are required.", status: 400 };
     }
     const { record, resource } = getResource(entry, appHostId, resourceName);
-    if (!record || record.status !== "running" || entry.discoveryStale || entry.exitedAppHosts.has(record.id)
+    if (!record || record.status !== "running" || entry.discoveryStale
+        || entry.exitedAppHosts.has(record.runtimeId ?? record.id)
         || modelForRecord(entry, record)?.stale) {
         return { error: "The AppHost is not running or its state is stale. Refresh the canvas.", status: 409 };
     }
@@ -1591,7 +1592,8 @@ function listResourceCommands(entry, input) {
             description: text(command.description), state: text(command.state),
             requiresConfirmation: true,
             agentRunnable: !unavailable && !disabledDefault && !privateIdentity && command.state.toLowerCase() === "enabled"
-                && record.status === "running" && !entry.discoveryStale && !entry.exitedAppHosts.has(record.id)
+                && record.status === "running" && !entry.discoveryStale
+                && !entry.exitedAppHosts.has(record.runtimeId ?? record.id)
                 && !modelForRecord(entry, record)?.stale,
             ...(unavailable ? { unavailableReason: "Run commands with secret or dynamically loaded inputs in the canvas." } : {}),
             ...(!unavailable && disabledDefault ? { unavailableReason: "Run commands with disabled defaulted inputs in the canvas." } : {}),
@@ -1799,11 +1801,24 @@ async function runResourceCommand(entry, request, { agentSignature } = {}) {
             { name: "resource-command", label: `Running ${command.displayName}...` },
             async () => {
                 // Re-discover so a restarted AppHost cannot inherit the confirmed runtime's cached identity.
-                if (agentSignature) await requestRefresh(entry, { force: true });
-                if (agentSignature && agentCommandTarget(entry, request).signature !== agentSignature) {
-                    const error = new Error("The resource command changed before execution. Refresh and retry.");
-                    error.code = "command_inputs_changed";
-                    throw error;
+                if (agentSignature) {
+                    await requestRefresh(entry, { force: true });
+                    const target = agentCommandTarget(entry, request);
+                    if (target.signature !== agentSignature) {
+                        const error = new Error("The resource command changed before execution. Refresh and retry.");
+                        error.code = "command_inputs_changed";
+                        throw error;
+                    }
+                    const freshModel = await describeAppHost(entry, target.record);
+                    const freshResource = freshModel.resources.find((item) => item.name === resource.name);
+                    const freshCommands = freshResource?.commands.filter((item) => item.name === command.name) ?? [];
+                    if (freshModel.error || freshCommands.length !== 1
+                        || JSON.stringify(freshCommands[0]) !== JSON.stringify(target.command)
+                        || agentCommandTarget(entry, request).signature !== agentSignature) {
+                        const error = new Error("The resource command could not be revalidated. Refresh and retry.");
+                        error.code = "command_inputs_changed";
+                        throw error;
+                    }
                 }
                 if (entry.commandInputMetadata.executionInputsFor(metadataOptions, validation.values) !== currentInputs) {
                     const error = new Error("Command inputs changed. Reload inputs before running.");
@@ -1825,7 +1840,7 @@ async function runResourceCommand(entry, request, { agentSignature } = {}) {
                         resourceName: resource.name,
                         commandName: command.name,
                         arguments: validation.values,
-                    }),
+                    }).filter((argument) => !agentSignature || argument !== "--nologo"),
                     {
                         cwd: defaultCwdForAppHost(record.appHostPath, entry.workingDirectory),
                         timeoutMs: OPERATION_TIMEOUT_MS,
