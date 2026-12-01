@@ -1794,12 +1794,13 @@ async function runResourceCommand(entry, request, { agentSignature } = {}) {
     }, validation.values);
 
     let result;
-    let operationStarted = false;
+    let operationAcquired = false;
     try {
         result = await entry.operationCoordinator.run(
             appHostOperationKey(record.appHostPath),
             { name: "resource-command", label: `Running ${command.displayName}...` },
             async () => {
+                operationAcquired = true;
                 // Re-discover so a restarted AppHost cannot inherit the confirmed runtime's cached identity.
                 if (agentSignature) {
                     await requestRefresh(entry, { force: true });
@@ -1825,7 +1826,6 @@ async function runResourceCommand(entry, request, { agentSignature } = {}) {
                     error.code = "command_inputs_changed";
                     throw error;
                 }
-                operationStarted = true;
                 rebuildTreeForOperations(entry);
                 broadcast(entry, {
                     type: "command",
@@ -1866,7 +1866,7 @@ async function runResourceCommand(entry, request, { agentSignature } = {}) {
                 entry, record, error?.message || error, 1000, sensitiveValues),
         };
     } finally {
-        if (operationStarted) {
+        if (operationAcquired) {
             rebuildTreeForOperations(entry);
         }
     }

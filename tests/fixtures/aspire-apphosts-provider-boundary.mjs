@@ -807,12 +807,18 @@ test("an AppHost restart before discovery refreshes cannot use the earlier confi
     h.controls.inputs = [];
     const opened = await h.open();
     const request = await requestFor(h, opened);
+    const stream = await sse(h, opened);
+    t.after(() => stream.close());
     const token = (await h.action("run_resource_command", request)).confirmationToken;
     pid = 456;
     const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
     assert.equal(result.ok, false);
     assert.equal(result.status, 409);
     assert.equal(h.commandCalls().length, 0);
+    const busy = await stream.waitFor((event) => event.type === "state"
+        && event.state.roots.find((root) => root.appHostId === request.appHostId)?.operation);
+    await stream.waitFor((event) => event.type === "state" && event.state.revision > busy.state.revision
+        && !event.state.roots.find((root) => root.appHostId === request.appHostId)?.operation);
 });
 
 test("an exited describe stream blocks agent commands until discovery observes the AppHost again", async (t) => {
