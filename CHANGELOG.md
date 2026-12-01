@@ -11,8 +11,8 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 - Updated `aspire-terminals` for Aspire 17.0 API changes: `WithTerminal` and
   `TerminalOptions` no longer need the `ASPIRETERMINAL001` suppression,
   `ShowTerminalHost` is removed in favor of the dashboard's **Show hidden
-  resources**, and TypeScript `withTerminal()` accepts an optional configuration
-  callback.
+  resources**, and TypeScript `withTerminal()` accepts an options object with an
+  optional `configure` callback.
 - Project v2 migration now explains fresh polyglot generated-state absence and
   guides separately approved restore/capability preparation before exact migration
   edits, with a portable restore example and detailed approval safeguards in the
