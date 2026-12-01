@@ -260,18 +260,22 @@ function startPolling(entry) {
     entry.timer.unref?.();
 }
 
+function stopBackgroundWork(entry) {
+    if (entry.timer) {
+        clearInterval(entry.timer);
+        entry.timer = null;
+    }
+    stopDescribeStreams(entry);
+    workspaceDiscovery.release(entry);
+}
+
 function scheduleIdlePause(entry) {
     if (entry.closed || entry.paused || entry.pauseTimer || entry.clients.size > 0) return;
     entry.pauseTimer = setTimeout(() => {
         entry.pauseTimer = null;
         if (entry.closed || entry.clients.size > 0) return;
         entry.paused = true;
-        if (entry.timer) {
-            clearInterval(entry.timer);
-            entry.timer = null;
-        }
-        stopDescribeStreams(entry);
-        workspaceDiscovery.release(entry);
+        stopBackgroundWork(entry);
         log(`Aspire AppHosts canvas paused background work (instance '${entry.instanceId}').`);
     }, VIEWER_IDLE_GRACE_MS);
     entry.pauseTimer.unref?.();
@@ -2456,16 +2460,11 @@ async function startServer(ctx) {
 async function closeEntry(entry) {
     entry.closed = true;
     entry.generation.invalidate();
-    if (entry.timer) {
-        clearInterval(entry.timer);
-        entry.timer = null;
-    }
     if (entry.pauseTimer) {
         clearTimeout(entry.pauseTimer);
         entry.pauseTimer = null;
     }
-    stopDescribeStreams(entry);
-    workspaceDiscovery.release(entry);
+    stopBackgroundWork(entry);
     for (const item of entry.commandLog) {
         if (item.flushTimer) clearTimeout(item.flushTimer);
     }
