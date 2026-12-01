@@ -278,8 +278,12 @@ test("a queued ls that fails after its panel moves keeps the scanned workspace p
                 started.resolve();
                 await gate.promise;
             }
-            // Only the queued ls fails, so any scan error must come from it.
-            return call === 2 ? fail(`Failed to scan ${options.cwd}`) : ok([]);
+            if (call !== 2) return ok([]);
+            // Only the queued ls fails, so any scan error must come from it. Its output also has a
+            // complete line and a partial line, which is published when the command ends.
+            options.onOutput("stderr", `Scanning ${options.cwd}\n`);
+            options.onOutput("stderr", `Still scanning ${options.cwd}`);
+            return fail(`Failed to scan ${options.cwd}`);
         },
     });
     await h.open("b", { viewMode: "workspace" });
@@ -301,6 +305,7 @@ test("a queued ls that fails after its panel moves keeps the scanned workspace p
     const { commands } = await log.waitFor((event) => event.type === "command-log-snapshot");
     const failed = commands.filter((command) => command.label === "Find AppHosts" && command.status === "failed");
     assert.equal(failed.length, 1);
+    assert.equal(failed[0].output, "Scanning .\nStill scanning .", "output is relative to the scanned workspace");
     assert.doesNotMatch(JSON.stringify(failed), /Payroll/);
 });
 
