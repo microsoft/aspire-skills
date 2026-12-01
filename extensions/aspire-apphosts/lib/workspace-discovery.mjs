@@ -83,7 +83,8 @@ function ancestorDirectories(directory) {
 }
 
 // Node watches recursively with native APIs only on Windows and macOS. Elsewhere it walks the
-// whole tree synchronously and opens one watcher per entry, so only the workspace root is watched.
+// whole tree synchronously and opens a watcher for each directory, and on some versions and
+// platforms for each file too, so only the workspace root is watched.
 const NATIVE_RECURSIVE_WATCH = process.platform === "win32" || process.platform === "darwin";
 
 /**
@@ -221,10 +222,11 @@ export function createWorkspaceDiscoveryCache({
             return;
         }
         let ancestorError = null;
-        // A watcher keeps following its directory after a move (Windows, Linux), and macOS does
-        // not report the watched directory itself, so moving the workspace or a watched parent
-        // away is seen as a rename in the directory above it. Only renames count, because Windows
-        // also reports a change for a child directory whose entries change.
+        // A watcher keeps following its directory after a move (Windows, Linux), and reports a
+        // move of the directory itself either not at all or by its base name, like a child entry.
+        // So moving the workspace or a watched parent away is detected as a rename in the
+        // directory above it. Only renames count, because Windows also reports a change for a
+        // child directory whose entries change.
         let child = workspace.directory;
         for (const directory of ancestorDirectories(workspace.directory)) {
             const childKey = pathKey(child);
