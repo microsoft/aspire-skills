@@ -22,15 +22,16 @@ The extension uses the Aspire CLI's public surfaces:
 - `aspire terminal attach <resource> --apphost <path>` opens an integrated
   terminal only when the resource advertises terminal support.
 
-Panels and Copilot sessions run by the same user share one `ps --follow` stream
+Panels and Copilot sessions run by the same user can share one `ps --follow` stream
 and one `describe --follow` stream per AppHost through a local broker. Sharing
 requires the same Aspire CLI executable and the same `PATH`,
 `HOME`/`USERPROFILE`, `DOTNET_ROOT*`, and `ASPIRE_*` values, plus the same
-`TMPDIR` outside Windows because the broker sockets live there. Other variables
-come from the session that started the stream. `describe` streams also require
-the same hidden-resource setting. The canvas periodically reconciles running
-hosts with a one-shot `aspire ps`, and older CLIs without `--follow` fall back
-to polling. Opening the canvas never starts an
+resolved temporary directory outside Windows (`TMPDIR`, `TMP`, or `TEMP`).
+Other variables come from the session that started the stream. A panel in a
+different workspace falls back to polling if its CLI path depends on the working
+directory. `describe` streams also require the same hidden-resource setting. The
+canvas periodically reconciles running hosts with a one-shot `aspire ps`, and
+older CLIs without `--follow` fall back to polling. Opening the canvas never starts an
 AppHost; Run, Stop, Deploy, Publish, and pipeline-step operations are explicit
 and serialized per AppHost.
 
@@ -69,8 +70,9 @@ Executable lookup is included in each CLI operation's timeout.
 
 ## Security boundary
 
-Explicit UNC/network paths are rejected before filesystem access. Mapped drives,
-mounted shares, and local aliases to remote storage are not detected.
+Explicit UNC/network AppHost targets and shared-stream broker directories are
+rejected before filesystem access. Mapped drives, mounted shares, and local
+aliases to remote storage are not detected.
 
 The provider projects an explicit allow-list of resource fields. It never sends
 environment values, arbitrary resource properties, connection strings, volumes,
@@ -93,8 +95,11 @@ Each canvas instance serves its renderer from a random loopback port protected b
 a per-instance token, host/origin checks, a strict Content Security Policy, and
 bounded request bodies.
 
-Shared streams use authenticated local connections between providers. Raw CLI
-data stays provider-side and is never exposed by the renderer's HTTP server.
+Shared streams authenticate connections with a secret stored in the user's
+profile on Windows or a private temporary directory on Unix. Unix sockets are
+local; on Windows, named-pipe permissions and access to the secret also govern
+remote connections. Raw CLI data stays provider-side and is never exposed by
+the renderer's HTTP server.
 
 ## Experience
 

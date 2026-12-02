@@ -97,6 +97,7 @@ const workspaceDiscovery = createWorkspaceDiscoveryCache({
 });
 const appHostOperations = new AppHostOperationCoordinator();
 const activeStreams = new Set();
+const activeRequests = new Set();
 let backgroundLogFileSupported = true;
 // Optional describe-stream flags that older CLIs reject; each is dropped once a stream proves it unsupported.
 const streamOptionalFlags = new Set(["--include-disabled-commands", "--nologo"]);
@@ -263,7 +264,7 @@ function addSseClient(entry, req, res) {
     });
 }
 
-// Background polling and this canvas instance's shared `ps` and describe subscriptions only run while a view is connected.
+// Background work pauses after the last view disconnects and the idle grace period expires.
 function startPolling(entry) {
     if (entry.timer || entry.closed) return;
     entry.timer = setInterval(() => requestRefresh(entry), POLL_INTERVAL_MS);
@@ -550,6 +551,16 @@ function publicState(entry) {
 function isNoLogoUnsupported(result) {
     const output = `${result.stderr ?? ""}\n${result.stdout ?? ""}`;
     return /unrecognized command or argument ['"]?--nologo|--nologo.+(?:unknown|unrecognized)/i.test(output);
+}
+
+function rememberUnsupportedStreamFlags(flags, line, candidates) {
+    if (!/unrecognized|unknown|unsupported|not supported|not a valid|not found/i.test(line)) return;
+    const result = { stdout: line };
+    for (const flag of candidates) {
+        if (flag === "--nologo" ? isNoLogoUnsupported(result) : optionalFlagIsUnsupported(result, flag)) {
+            flags.add(flag);
+        }
+    }
 }
 
 function isLsUnsupported(result) {
@@ -933,7 +944,7 @@ async function describeAppHost(entry, record, previousModel, onPayload) {
         "--include-disabled-commands",
     );
 
-    if (!result.ok || !result.data) {
+    if (!result.ok || (!Array.isArray(result.data) && !Array.isArray(result.data?.resources))) {
         const error = privateError(
             entry,
             result.error || "The running AppHost did not return a resource model.",
@@ -968,21 +979,25 @@ async function describeAppHost(entry, record, previousModel, onPayload) {
     };
 }
 
-let streamCleanupRegistered = false;
-
-function ensureStreamCleanup() {
-    if (streamCleanupRegistered) return;
-    streamCleanupRegistered = true;
+function registerProviderShutdown() {
     process.once("exit", () => {
         for (const handle of activeStreams) handle.kill();
     });
-    // Default signal handling skips `exit` listeners, and losing the parent channel would leave this
-    // process serving brokers and follow children, so exit explicitly. Exiting ends the brokers, and
-    // the `exit` hook in app-model.mjs kills the follow children.
+    // Default signal handling skips `exit` listeners.
     process.once("SIGTERM", () => process.exit(0));
     process.once("SIGINT", () => process.exit(0));
-    process.once("disconnect", () => process.exit(0));
+    process.once("disconnect", () => {
+        const closing = [...instances.values()].map((entry) => closeEntry(entry));
+        for (const pending of pendingOpens.values()) {
+            pending.closed = true;
+            closing.push(pending.promise);
+        }
+        for (const handle of activeStreams) handle.kill();
+        void Promise.allSettled([...closing, ...activeRequests]).then(() => process.exit(0));
+    });
 }
+
+registerProviderShutdown();
 
 const psDiscovery = {
     entries: new Set(),
@@ -991,6 +1006,9 @@ const psDiscovery = {
     snapshot: null,
     snapshotAt: 0,
     snapshotPromise: null,
+    snapshotResult: null,
+    snapshotSequence: 0,
+    appliedSnapshotSequence: 0,
     handle: null,
     starting: false,
     run: null,
@@ -1008,7 +1026,9 @@ function mergePsRecord(snapshot, record) {
     if (!status) return false;
     const key = pathKey(record.appHostPath);
     if (status === "stopped") {
-        return snapshot.get(key)?.appHostPid === record.appHostPid && snapshot.delete(key);
+        const previousPid = snapshot.get(key)?.appHostPid;
+        return previousPid != null && record.appHostPid != null
+            && previousPid === record.appHostPid && snapshot.delete(key);
     }
     if (JSON.stringify(snapshot.get(key)) === JSON.stringify(record)) return false;
     snapshot.set(key, record);
@@ -1039,6 +1059,7 @@ async function startPsStream() {
     if (psDiscovery.noLogo) args.push("--nologo");
     const startedAt = Date.now();
     let gotData = false;
+    const unsupportedOutput = new Set();
     const handle = cli.stream(withLogFile(args, logFile), {
         cwd: sessionWorkingDirectory || process.cwd(),
         onReady() {
@@ -1046,12 +1067,18 @@ async function startPsStream() {
         },
         onLine(line) {
             if (psDiscovery.run !== run) return;
+            rememberUnsupportedStreamFlags(unsupportedOutput, line, ["--follow", "--log-file", "--nologo"]);
             let record;
             try { record = JSON.parse(line); } catch { return; }
             if (!psRecordStatus(record)) return;
             gotData = true;
             for (const seed of psDiscovery.seeds) seed.push(record);
-            if (!psDiscovery.snapshot || !mergePsRecord(psDiscovery.snapshot, record)) return;
+            if (!psDiscovery.snapshot) return;
+            const previous = psDiscovery.snapshot.get(pathKey(record.appHostPath));
+            const ambiguousStop = psRecordStatus(record) === "stopped" && previous
+                && (previous.appHostPid == null || record.appHostPid == null);
+            if (ambiguousStop) psDiscovery.snapshotAt = 0;
+            if (!mergePsRecord(psDiscovery.snapshot, record) && !ambiguousStop) return;
             if (psDiscovery.publishTimer) return;
             psDiscovery.publishTimer = setTimeout(() => {
                 psDiscovery.publishTimer = null;
@@ -1068,8 +1095,8 @@ async function startPsStream() {
             psDiscovery.handle = null;
             resetPsRun();
             const result = { error, stderr: stderrTail };
-            const unsupportedLog = logFile && optionalFlagIsUnsupported(result, "--log-file");
-            const unsupportedLogo = psDiscovery.noLogo && isNoLogoUnsupported(result);
+            const unsupportedLog = logFile && (unsupportedOutput.has("--log-file") || optionalFlagIsUnsupported(result, "--log-file"));
+            const unsupportedLogo = psDiscovery.noLogo && (unsupportedOutput.has("--nologo") || isNoLogoUnsupported(result));
             if (unsupportedLog) backgroundLogFileSupported = false;
             if (unsupportedLogo) psDiscovery.noLogo = false;
             if (unsupportedLog || unsupportedLogo) {
@@ -1077,7 +1104,7 @@ async function startPsStream() {
                 void startPsStream();
                 return;
             }
-            if (optionalFlagIsUnsupported(result, "--follow")) {
+            if (unsupportedOutput.has("--follow") || optionalFlagIsUnsupported(result, "--follow")) {
                 psDiscovery.disabled = true;
                 void discardBackgroundLogFile(logFile);
                 log("Aspire ps --follow is unavailable; using periodic discovery.", "warning");
@@ -1098,7 +1125,6 @@ async function startPsStream() {
     if (psDiscovery.run === run) {
         psDiscovery.handle = handle;
         activeStreams.add(handle);
-        ensureStreamCleanup();
         // Seed the new run's snapshot. Subscribers already waiting for this run seed it
         // after attachment, so refreshing them too would duplicate startup ps and describe work.
         if (!psDiscovery.snapshot) refreshPsSubscribers(psDiscovery.waiting);
@@ -1110,16 +1136,28 @@ async function startPsStream() {
 // Clears per-run state. Callers own the handle and timers.
 function resetPsRun() {
     psDiscovery.run = null;
+    for (const seed of psDiscovery.seeds) seed.length = 0;
+    psDiscovery.seeds.clear();
     psDiscovery.resolveReady?.(false);
     psDiscovery.readyPromise = null;
     psDiscovery.resolveReady = null;
     psDiscovery.snapshot = null;
     psDiscovery.snapshotAt = 0;
     psDiscovery.snapshotPromise = null;
+    psDiscovery.snapshotResult = null;
+    psDiscovery.appliedSnapshotSequence = 0;
+}
+
+function canSharePsStream(entry) {
+    if (process.platform === "win32" || !cli.command) return true;
+    const cwdDependent = cli.command.includes("/")
+        ? !isAbsolute(cli.command)
+        : String(process.env.PATH ?? "/usr/bin:/bin").split(":").some((directory) => !isAbsolute(directory));
+    return !cwdDependent || pathKey(entry.workingDirectory) === pathKey(sessionWorkingDirectory || process.cwd());
 }
 
 function acquirePsStream(entry) {
-    if (entry.paused || entry.closed || typeof cli.stream !== "function") return false;
+    if (entry.paused || entry.closed || typeof cli.stream !== "function" || !canSharePsStream(entry)) return false;
     psDiscovery.entries.add(entry);
     void startPsStream();
     return true;
@@ -1141,7 +1179,8 @@ function releasePsStream(entry) {
 }
 
 async function runningAppHosts(entry, authoritative) {
-    if (acquirePsStream(entry)) {
+    const shared = acquirePsStream(entry);
+    if (shared) {
         // Attach to IPC before seeding, then periodically reconcile because the
         // CLI does not signal when its underlying watch is ready.
         psDiscovery.waiting.add(entry);
@@ -1159,19 +1198,19 @@ async function runningAppHosts(entry, authoritative) {
     // Reuse a snapshot younger than half the poll interval so refresh bursts and nearby ticks
     // from other panels share one ps. Age is measured after ps completes, so a periodic tick
     // never reuses a snapshot older than half an interval.
-    if (!authoritative && psDiscovery.snapshot && psDiscovery.handle
+    if (shared && !authoritative && psDiscovery.snapshot && psDiscovery.handle
         && Date.now() - psDiscovery.snapshotAt < POLL_INTERVAL_MS / 2) {
         return { ok: true, data: [...psDiscovery.snapshot.values()] };
     }
-    if (psDiscovery.snapshotPromise) {
+    if (shared && psDiscovery.snapshotPromise) {
         const pending = psDiscovery.snapshotPromise;
         const result = await pending;
         if (!authoritative) return result;
         if (entry.closed) return { ok: false, error: "AppHost discovery was cancelled because the canvas closed." };
     }
 
-    const pending = loadRunningAppHosts(entry);
-    if (!authoritative && psDiscovery.handle) psDiscovery.snapshotPromise = pending;
+    const pending = loadRunningAppHosts(entry, shared);
+    if (shared && !authoritative && psDiscovery.handle) psDiscovery.snapshotPromise = pending;
     try {
         return await pending;
     } finally {
@@ -1179,10 +1218,11 @@ async function runningAppHosts(entry, authoritative) {
     }
 }
 
-async function loadRunningAppHosts(entry) {
+async function loadRunningAppHosts(entry, shared) {
     const seed = [];
     const run = psDiscovery.run;
-    psDiscovery.seeds.add(seed);
+    const sequence = ++psDiscovery.snapshotSequence;
+    if (shared) psDiscovery.seeds.add(seed);
     try {
         const result = await runJsonWithCompatibility(
             ["ps", "--format", "Json"],
@@ -1201,22 +1241,39 @@ async function loadRunningAppHosts(entry) {
                 },
             },
         );
-        if (result.ok && Array.isArray(result.data) && psDiscovery.handle
-            && psDiscovery.run === run && psDiscovery.entries.has(entry)) {
+        if (shared && psDiscovery.handle && psDiscovery.run === run && psDiscovery.entries.size) {
+            if (sequence < psDiscovery.appliedSnapshotSequence) {
+                return psDiscovery.snapshot
+                    ? { ok: true, data: [...psDiscovery.snapshot.values()] }
+                    : psDiscovery.snapshotResult ?? result;
+            }
+            psDiscovery.appliedSnapshotSequence = sequence;
+            if (!result.ok || !Array.isArray(result.data)) {
+                psDiscovery.snapshot = null;
+                psDiscovery.snapshotAt = 0;
+                psDiscovery.snapshotResult = result;
+                return result;
+            }
             const snapshot = new Map();
             for (const record of [...result.data, ...seed]) mergePsRecord(snapshot, record);
             const previous = psDiscovery.snapshot;
             psDiscovery.snapshot = snapshot;
             psDiscovery.snapshotAt = Date.now();
+            psDiscovery.snapshotResult = null;
+            const ambiguousStop = seed.some((record) => psRecordStatus(record) === "stopped"
+                && snapshot.has(pathKey(record.appHostPath))
+                && (record.appHostPid == null || snapshot.get(pathKey(record.appHostPath))?.appHostPid == null));
+            if (ambiguousStop) psDiscovery.snapshotAt = 0;
             if (previous && (previous.size !== snapshot.size
-                || [...snapshot].some(([key, value]) => JSON.stringify(previous.get(key)) !== JSON.stringify(value)))) {
+                || [...snapshot].some(([key, value]) => JSON.stringify(previous.get(key)) !== JSON.stringify(value)))
+                || ambiguousStop) {
                 refreshPsSubscribers();
             }
             return { ...result, data: [...snapshot.values()] };
         }
         return result;
     } finally {
-        psDiscovery.seeds.delete(seed);
+        if (shared) psDiscovery.seeds.delete(seed);
     }
 }
 
@@ -1336,6 +1393,38 @@ function scheduleInitialStreamReconciliation(entry, state) {
     state.initialSyncTimer.unref?.();
 }
 
+function requestInitialReplayRefresh(entry) {
+    if (entry.initialReplayRefresh) {
+        entry.initialReplayRefreshQueued = true;
+        return;
+    }
+    const pending = requestRefresh(entry, { force: true, authoritative: true });
+    entry.initialReplayRefresh = pending;
+    const finished = () => {
+        if (entry.initialReplayRefresh !== pending) return;
+        entry.initialReplayRefresh = null;
+        const queued = entry.initialReplayRefreshQueued;
+        entry.initialReplayRefreshQueued = false;
+        if (queued && !entry.closed && !entry.paused) requestInitialReplayRefresh(entry);
+    };
+    void pending.then(
+        finished,
+        (error) => {
+            log(`Aspire resource replay reconciliation failed: ${privateError(entry, error?.message ?? error)}`, "warning");
+            finished();
+        },
+    );
+}
+
+function reconcileInitialReplay(entry, state) {
+    const initial = entry.hostModels.get(state.record.id);
+    if (!initial || initial.error || !state.resources.size) return;
+    const replay = projectDescribePayload({ resources: [...state.resources.values()] });
+    if (JSON.stringify(initial.resources) !== JSON.stringify(replay.resources)) {
+        requestInitialReplayRefresh(entry);
+    }
+}
+
 async function startDescribeStream(entry, state) {
     state.starting = true;
     const logFile = await createBackgroundLogFile();
@@ -1358,12 +1447,17 @@ async function startDescribeStream(entry, state) {
         state.initialSyncTimer = null;
     }
     let gotData = false;
+    const unsupportedOutput = new Set();
     const isCurrent = () => entry.describeStreams.get(state.record.id) === state && state.run === run;
     const handle = cli.stream(withLogFile(describeStreamArgs(entry, state.record), logFile), {
         cwd: defaultCwdForAppHost(state.record.appHostPath, entry.workingDirectory),
-        onLine(line) {
+        onReady() {
+            if (isCurrent()) reconcileInitialReplay(entry, state);
+        },
+        onLine(line, sequence) {
             if (!isCurrent()) return;
-            state.reconcileLines?.push(line);
+            rememberUnsupportedStreamFlags(unsupportedOutput, line, ["--log-file", ...streamOptionalFlags]);
+            state.reconcileLines?.push({ line, sequence });
             if (!mergeStreamLine(state, line)) return;
             gotData = true;
             state.streamed = true;
@@ -1387,13 +1481,16 @@ async function startDescribeStream(entry, state) {
             }
             // An exited stream no longer owns resource state; refreshes fall back to one-shot describe.
             state.model = null;
-            if (logFile && !gotData && optionalFlagIsUnsupported({ error, stderr: stderrTail }, "--log-file")) {
+            if (logFile && !gotData && (unsupportedOutput.has("--log-file")
+                || optionalFlagIsUnsupported({ error, stderr: stderrTail }, "--log-file"))) {
                 backgroundLogFileSupported = false;
                 void discardBackgroundLogFile(logFile);
                 if (!entry.paused) requestStreamRefresh(entry);
                 return;
             }
-            const unsupportedFlag = gotData ? undefined : unsupportedStreamFlag({ error, stderr: stderrTail });
+            const unsupportedFlag = gotData ? undefined
+                : [...streamOptionalFlags].find((flag) => unsupportedOutput.has(flag))
+                    ?? unsupportedStreamFlag({ error, stderr: stderrTail });
             if (unsupportedFlag) {
                 streamOptionalFlags.delete(unsupportedFlag);
                 void discardBackgroundLogFile(logFile);
@@ -1433,7 +1530,6 @@ async function startDescribeStream(entry, state) {
     if (state.run === run) {
         state.handle = handle;
         activeStreams.add(handle);
-        ensureStreamCleanup();
     } else {
         handle.kill();
     }
@@ -1621,18 +1717,32 @@ async function performRefresh(entry, generation, showProgress, authoritative) {
                 const stream = entry.describeStreams.get(record.id);
                 const streamModel = stream?.model;
                 if (streamModel && !authoritative) return [record.id, streamModel];
-                if (streamModel) {
-                    stream.reconcileLines = [];
-                    stream.reconcileMark = { handle: stream.handle, since: stream.handle?.mark?.() ?? null };
-                    reconciling.set(record.id, stream);
-                }
-                const model = await describeAppHost(
+                const describe = () => describeAppHost(
                     entry,
                     record,
                     entry.hostModels.get(record.id),
                     streamModel ? (payload) => streamSnapshots.set(record.id, payload) : undefined,
                 );
-                return [record.id, model.error && streamModel ? streamModel : model];
+                let modelPromise;
+                if (streamModel) {
+                    stream.reconcileLines = [];
+                    reconciling.set(record.id, stream);
+                    const handle = stream.handle;
+                    const mark = handle?.mark?.((since) => {
+                        stream.reconcileMark = { handle, since };
+                        modelPromise = describe();
+                    }) ?? null;
+                    if (mark !== null) await mark;
+                    if (!modelPromise) {
+                        stream.reconcileMark = { handle, since: null };
+                    }
+                }
+                const model = await (modelPromise ?? describe());
+                if (model.error && streamModel && entry.describeStreams.get(record.id) === stream) {
+                    stream.model = { ...streamModel, stale: true, error: model.error };
+                    return [record.id, stream.model];
+                }
+                return [record.id, model];
             },
         );
         if (!entry.generation.isCurrent(generation) || entry.closed || entry.viewMode !== viewMode) {
@@ -1643,11 +1753,15 @@ async function performRefresh(entry, generation, showProgress, authoritative) {
             if (!state?.model || entry.describeStreams.get(id) !== state) continue;
             const resources = Array.isArray(payload) ? payload : payload?.resources ?? [];
             mergeStreamResources(state, resources, true);
-            for (const line of state.reconcileLines) mergeStreamLine(state, line);
+            const { handle, since } = state.reconcileMark ?? {};
+            for (const item of state.reconcileLines) {
+                if (!Number.isSafeInteger(since) || !Number.isSafeInteger(item.sequence) || item.sequence > since) {
+                    mergeStreamLine(state, item.line);
+                }
+            }
             state.model = projectStreamModel(state);
             // Shared streams replay cached resources; reconcile them so other subscribers and
             // later replays also drop resources this snapshot no longer reports.
-            const { handle, since } = state.reconcileMark ?? {};
             if (since !== null && since !== undefined && handle && handle === state.handle) {
                 handle.reconcile?.(since, resources);
             }
@@ -2185,7 +2299,7 @@ async function runAppHostOperation(entry, request) {
         };
     } finally {
         rebuildTreeForOperations(entry);
-        await requestRefresh(entry, { force: true });
+        await requestRefresh(entry, { force: true, authoritative: true });
     }
 }
 
@@ -2589,6 +2703,7 @@ async function applyEntryInput(entry, input, workingDirectory) {
         : entry.requestedAppHostPath;
     let changed = nextWorkingDirectory !== entry.workingDirectory
         || nextRequestedAppHostPath !== entry.requestedAppHostPath;
+    if (nextWorkingDirectory !== entry.workingDirectory) releasePsStream(entry);
     entry.workingDirectory = nextWorkingDirectory;
     entry.requestedAppHostPath = nextRequestedAppHostPath;
     // Explicit AppHost panels do not run workspace discovery, so they must not keep its watcher.
@@ -2654,6 +2769,8 @@ async function startServer(ctx) {
         snapshot: { candidates: [], runningHosts: [] },
         generation: new SnapshotGeneration(),
         operationCoordinator: appHostOperations,
+        initialReplayRefresh: null,
+        initialReplayRefreshQueued: false,
         refreshPromise: null,
         refreshQueued: false,
         commandLog: [],
@@ -2678,14 +2795,21 @@ async function startServer(ctx) {
         res.once("finish", () => {
             if (entry.closed) setTimeout(() => server.closeIdleConnections(), 0);
         });
-        Promise.resolve(handleRequest(entry, req, res)).catch((error) => {
-            log(`Aspire AppHosts request failed: ${error?.message ?? error}`, "error");
-            if (!res.headersSent) {
-                sendJson(res, 500, { ok: false, error: "Internal canvas error." });
-            } else {
-                res.end();
-            }
-        });
+        if (entry.closed) return sendJson(res, 503, { ok: false, error: "The Aspire AppHosts canvas is closed." });
+        const request = Promise.resolve(handleRequest(entry, req, res));
+        activeRequests.add(request);
+        void request.then(
+            () => activeRequests.delete(request),
+            (error) => {
+                activeRequests.delete(request);
+                log(`Aspire AppHosts request failed: ${error?.message ?? error}`, "error");
+                if (!res.headersSent) {
+                    sendJson(res, 500, { ok: false, error: "Internal canvas error." });
+                } else {
+                    res.end();
+                }
+            },
+        );
     });
     try {
         await new Promise((resolveListen, rejectListen) => {

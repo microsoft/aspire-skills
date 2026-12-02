@@ -14,8 +14,7 @@ const managedChildren = new Set();
 const exitKilledChildren = new Set();
 let childCleanupRegistered = false;
 
-// Follow streams never end on their own, so they stop with the provider. Explicit
-// operations such as deploy keep running after the provider exits.
+// Follow streams stop with the provider. Explicit operations are not intentionally killed on exit.
 function trackChild(child, { killOnExit = false } = {}) {
     managedChildren.add(child);
     if (killOnExit) exitKilledChildren.add(child);
