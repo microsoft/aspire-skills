@@ -1419,6 +1419,8 @@ test("canvas source carries the confirmed direction and protected data routes", 
     assert.match(provider, /CommandInputMetadataStore/);
     assert.match(provider, /sendAttachmentsToMessage/);
     assert.match(provider, /type: "extension_context"/);
+    assert.match(provider, /name: "get_added_context"/);
+    assert.match(provider, /call the 'get_added_context' action/);
     assert.match(provider, /canvasId: "browser"/);
     assert.match(provider, /canvasId: "terminal"/);
     assert.match(provider, /buildDashboardViewUrl/);
