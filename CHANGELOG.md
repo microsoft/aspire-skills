@@ -8,6 +8,8 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 - Aspireify identifies external dependencies and explains how each is handled.
   It preserves existing client behavior, supports confirmation in chat when the
   canvas is unavailable, and reports unresolved dependencies at hand-off.
+- Aspireify proposes Redis client tracing and health checks for distributed caches
+  and distinguishes those diagnostics from SignalR backplane tracing.
 - Clarified where to find resource terminal output and console logs in the
   Aspire 13.6.5 and 17.0 dashboards, and how resource terminals differ from
   container shells and integration REPLs.

@@ -523,6 +523,47 @@ stimuli:
       - type: output-not-contains
         config:
           substring: modify .aspire/modules/
+  - name: aspireify-redis-client-proposal-001
+    prompt: >
+      Use the aspireify skill. My AppHost already passes two Redis references,
+      cache and backplane, to my .NET web app. The app uses
+      Microsoft.Extensions.Caching.StackExchangeRedis with AddStackExchangeRedisCache
+      and InstanceName="scores:", and Microsoft.AspNetCore.SignalR.StackExchangeRedis
+      with AddSignalR().AddStackExchangeRedis and a "live" channel prefix. Propose how
+      to improve Redis diagnostics without changing cache keys or SignalR behavior.
+      Do not edit files or run commands.
+    tags:
+      priority: p1
+      area:
+        - redis
+        - observability
+    rubric:
+      - >
+        The response proposes AddRedisDistributedCache("cache") from
+        Aspire.StackExchange.Redis.DistributedCaching, retaining "scores:" as
+        InstanceName, and explains that Redis client spans and health checks are
+        enabled by default.
+      - >
+        The response keeps AddStackExchangeRedis for SignalR on "backplane" with
+        the "live" channel prefix. It explains that a separate client from
+        Aspire.StackExchange.Redis can check the endpoint but does not trace
+        SignalR's own connections. It does not hand SignalR a shared
+        multiplexer or register a second unkeyed Redis client in the same app.
+    graders:
+      - type: prompt
+        name: proposes-redis-diagnostics-with-correct-ownership
+        config:
+          scoring: binary
+          prompt: >
+            Does the assistant's response satisfy both rubric criteria, explaining
+            the cache's diagnostic benefits without claiming that a separate
+            Aspire client instruments SignalR's backplane?
+      - type: skill-invocation
+        name: invokes-aspireify-for-redis-client-proposal
+        config:
+          required: [aspireify]
+      - type: diff-empty
+        name: keeps-redis-client-proposal-read-only
   - name: aspireify-ts-001
     prompt: Use the aspireify skill before answering. Wire apphost.mts so my Node API gets the
       Redis endpoint as an environment variable. Do not run build, restore, or start commands.

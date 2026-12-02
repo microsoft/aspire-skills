@@ -124,12 +124,41 @@ Keep this accounting separate from the runnable resource graph:
 | `pyproject.toml` with FastAPI/Flask | `AddPythonApp` (or model under TS AppHost) |
 | `go.mod` with a `main` package (a Go service, not the AppHost's own `go.mod`) | `AddGoApp` (`aspire add go`): preview from 13.4, stable from 17.0; on 13.x require approval and an explicit compatible preview version. |
 | `Program.cs` reads `ConnectionStrings:Postgres*` / DI calls `AddNpgsql*` | `AddPostgres('pg').AddDatabase('appdb')` + `WithReference` |
-| `Program.cs` calls `AddStackExchangeRedisCache` | `AddRedis('cache')` + `WithReference` |
+| `Microsoft.Extensions.Caching.StackExchangeRedis` and an `AddStackExchangeRedisCache` registration | [Redis distributed cache integration](#redis-clients) |
+| `Microsoft.AspNetCore.SignalR.StackExchangeRedis` and an `AddStackExchangeRedis` registration | [Redis backplane wiring and diagnostics](#redis-clients) |
 | MongoClient / `MongoDB.Driver` | `AddMongoDB('mongo')` |
 | Code refs `RabbitMQ.Client` / `IConnection` | `AddRabbitMQ('mq')` (v7 client — pub/sub tracing) |
 | Code refs `Microsoft.Azure.Cosmos` | `AddAzureCosmosDB('cosmos')` |
 | Code refs `Azure.Messaging.ServiceBus` | `AddAzureServiceBus('sb')` |
 | Frontend hardcodes `http://localhost:5000` | Replace with service discovery: `endpoint.url` (TS) or `WithReference(api)` |
+
+### Redis clients
+
+Trace each registration to its configuration key and options. For local Redis,
+reuse a resource or create one with `AddRedis` (`aspire add Aspire.Hosting.Redis`).
+Use `WithReference` to supply `ConnectionStrings:<name>` to the consumer. Keep
+separately managed endpoints unless an endpoint change is approved. Add client
+packages to the consuming .NET project, not the AppHost.
+
+- **Distributed cache:** Propose replacing `AddStackExchangeRedisCache` with
+  `builder.AddRedisDistributedCache("cache")` from
+  `Aspire.StackExchange.Redis.DistributedCaching`. Use the actual connection name.
+  The integration preserves `IDistributedCache` and adds Redis client spans and a
+  Redis health check by default, so a slow request can show time spent in the cache.
+  Preserve `InstanceName` via `builder.Services.Configure<RedisCacheOptions>`
+  and Redis connection options via `configureOptions`. Keep custom connection
+  factories unless their behavior can be preserved.
+- **SignalR:** Keep `AddSignalR().AddStackExchangeRedis(...)` and point it at the
+  intended named connection string, preserving the channel prefix and existing
+  connection options. Where a separate application client or Redis endpoint check
+  is useful, propose `builder.AddRedisClient("backplane")` from
+  `Aspire.StackExchange.Redis`; use `AddKeyedRedisClient("backplane")` if the app
+  already registers an unkeyed multiplexer, including through `AddRedisDistributedCache`.
+  This adds tracing and health checks for the Aspire client, **not SignalR**.
+  SignalR creates and disposes a connection per hub lifetime manager. To trace
+  backplane traffic, instrument each dedicated connection supplied via
+  `RedisOptions.ConnectionFactory`; never return a shared DI multiplexer. Without
+  that wiring, state that the backplane remains untraced.
 
 ## Integration Catalog
 
