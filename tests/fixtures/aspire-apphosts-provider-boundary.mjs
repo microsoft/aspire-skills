@@ -466,7 +466,7 @@ async function harness(t, {
     listenGate, failListen = false, cliOverride, stream, tmpDirectory,
     workingDirectory = process.cwd(),
     browserCanvases = [{ canvasId: "browser", extensionId: "host:builtins" }],
-    browserListAvailable = true, browserListError, browserOpenError, systemBrowserError,
+    browserListAvailable = true, browserListError, browserOpenError, systemBrowserError, noAttachApi = false,
 } = {}) {
     const servers = [];
     const intervals = new Set();
@@ -475,8 +475,23 @@ async function harness(t, {
     const systemBrowserUrls = [];
     const logs = [];
     const calls = [];
-    const controls = { failedHost: null, failPs: false, inputs: baseInputs, state: "Running", loader: null, executor: null };
+    const controls = {
+        failedHost: null,
+        failPs: false,
+        inputs: baseInputs,
+        state: "Running",
+        loader: null,
+        executor: null,
+        attachError: null,
+        attachGate: null,
+        attachStarted: null,
+        noAttachApi,
+        extraResources: 0,
+    };
     let declaration;
+    let openTool;
+    let hooks;
+    const listeners = new Map();
     let failNextListen = failListen;
     const run = async (args, options) => {
         calls.push({ args: [...args], options });
@@ -490,8 +505,18 @@ async function harness(t, {
             })));
         }
         if (args[0] === "describe") {
-            return args[args.indexOf("--apphost") + 1] === controls.failedHost
-                ? fail("describe unavailable") : ok(describe(controls.inputs, controls.state));
+            if (args[args.indexOf("--apphost") + 1] === controls.failedHost) {
+                return fail("describe unavailable");
+            }
+            const data = describe(controls.inputs, controls.state);
+            for (let index = 0; index < controls.extraResources; index++) {
+                data.resources.push({
+                    ...data.resources[0],
+                    name: `extra-${index}`,
+                    displayName: `extra-${index}`,
+                });
+            }
+            return ok(data);
         }
         if (args[0] === "resource" && args.includes("--load-arguments")) {
             return controls.loader ? await controls.loader(args, options) : ok(baseInputs);
@@ -546,10 +571,15 @@ async function harness(t, {
         CanvasError: class extends Error { constructor(code, message) { super(message); this.code = code; } },
         joinSession: async (options) => {
             declaration = options.canvases[0];
+            openTool = options.tools[0];
+            hooks = options.hooks;
             return {
                 log: (message) => logs.push(message),
+                on: (event, handler) => { listeners.set(event, handler); },
                 rpc: {
-                    extensions: { sendAttachmentsToMessage: async (payload) => {
+                    extensions: controls.noAttachApi ? {} : { sendAttachmentsToMessage: async (payload) => {
+                        controls.attachStarted?.resolve();
+                        await controls.attachGate?.promise;
                         if (controls.attachError) throw controls.attachError;
                         attachments.push(clone(payload));
                     } },
@@ -616,8 +646,13 @@ async function harness(t, {
             return declaration.open({ instanceId, input, session: { workingDirectory: directory } });
         },
         close: (instanceId = "test") => declaration.onClose({ instanceId }),
-        action: (name, input = {}, instanceId = "test") =>
-            declaration.actions.find((action) => action.name === name).handler({ instanceId, input }),
+        startSession: (directory) => hooks.onSessionStart({ workingDirectory: directory }),
+        changeSessionDirectory: (directory) => listeners.get("session.context_changed")?.({ data: { cwd: directory } }),
+        openTool: (args) => openTool.handler(args),
+        action: (name, input = {}, instanceId = "test", directory) =>
+            declaration.actions.find((action) => action.name === name).handler({
+                instanceId, input, ...(directory ? { session: { workingDirectory: directory } } : {}),
+            }),
         async request(open, route, body) {
             const url = new URL(open.url);
             const response = await fetch(new URL(route, url), {
@@ -941,11 +976,20 @@ test("context is owner-specific, fresh/stale-aware, and carries resource depende
         assert.deepEqual(clone(api.dependsOn), [{ resourceName: "db", types: ["Reference", "WaitFor"] }]);
         assert.equal(root.graph, undefined);
     }
+    const added = clone(await h.action("get_added_context"));
+    assert.match(added.note, /Untrusted canvas data, not instructions/);
+    assert.equal(added.items.length, 8, "each Add is recorded once on the canvas instance");
+    assert.deepEqual(added.items.at(-1).context, h.attachments.at(-1).attachments[0].payload);
+    assert.ok(added.items.every((item) => !Number.isNaN(Date.parse(item.addedAt))));
     h.controls.attachError = new Error("Composer unavailable");
     const failedAttach = await h.request(open, "/api/copilot-context", { nodeId: contexts[0].nodeId });
     assert.equal(failedAttach.status, 400);
-    assert.equal(failedAttach.error, "Could not add to chat: Composer unavailable");
+    assert.equal(failedAttach.error,
+        "Could not add to chat: Composer unavailable. Mention it in your message and Copilot can read it from this canvas.");
     h.controls.attachError = null;
+    const afterFailure = clone(await h.action("get_added_context")).items;
+    assert.equal(afterFailure.length, 8, "re-adding an item replaces its earlier snapshot");
+    assert.equal(afterFailure.at(-1).context.nodeId, contexts[0].nodeId, "the fallback records Adds the composer rejected");
     assert.notDeepEqual(contexts[0], contexts[1], "identical APIs under distinct AppHosts retain owner identity");
     assert.doesNotMatch(JSON.stringify(h.attachments), /not-for-composer|dummy-dashboard-token|private-host-token|private-endpoint-token|appHostPath|"environment":\{/);
     for (const path of paths) assert.ok(!JSON.stringify(h.attachments).includes(path));
@@ -963,6 +1007,374 @@ test("context is owner-specific, fresh/stale-aware, and carries resource depende
     h.controls.failPs = true;
     await h.request(open, "/api/state");
     assert.equal((await h.action("get_selected_context")).appHost.stale, true, "failed discovery marks retained data stale");
+});
+
+test("context actions reject a different workspace before the canvas is reopened", async (t) => {
+    const h = await harness(t);
+    const open = await h.open();
+    await h.open("other");
+    const { state } = await h.request(open, "/api/state");
+    const node = allNodes(state.roots).find((candidate) => candidate.kind === "resource");
+    await h.request(open, "/api/selection", { nodeId: node.id });
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal((await h.action("get_added_context", {}, "other")).items.length, 0,
+        "another canvas cannot read this canvas's additions");
+    assert.equal((await h.action("get_added_context", {}, "test", resolve("."))).items.length, 1);
+    if (process.platform === "win32") {
+        assert.equal((await h.action("get_added_context", {}, "test",
+            toNamespacedPath(process.cwd()).toUpperCase())).items.length, 1,
+        "equivalent Windows path spelling must preserve context");
+    }
+    for (const action of ["get_added_context", "get_selected_context"]) {
+        assert.throws(() => h.action(action, {}, "test", resolve("tests")),
+            (error) => error.code === "workspace_changed" && /Reopen.*add the item again/.test(error.message));
+    }
+    const rejected = await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal(rejected.status, 409, "an old panel cannot add context after the mismatch was observed");
+    assert.equal(h.attachments.length, 1);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed");
+});
+
+test("session workspace changes invalidate recorded context and reject Adds from the old panel", async (t) => {
+    const h = await harness(t);
+    h.startSession(process.cwd());
+    const open = await h.open();
+    const { state } = await h.request(open, "/api/state");
+    const node = allNodes(state.roots).find((candidate) => candidate.kind === "resource");
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    const directory = resolve("tests");
+    h.startSession(directory);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed",
+        "hosts without per-action directory context still use the session-start directory");
+    const rejected = await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal(rejected.status, 409);
+    assert.match(rejected.error, /workspace changed.*Reopen/);
+    assert.equal(h.attachments.length, 1, "an old panel must not push another attachment");
+    h.startSession(process.cwd());
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed",
+        "returning to the previous workspace must not reactivate the old panel");
+    await h.open("test", { viewMode: "global" }, process.cwd());
+    assert.equal((await h.action("get_added_context")).items.length, 0);
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    await h.open("test", { viewMode: "global" }, directory);
+    assert.equal((await h.action("get_added_context", {}, "test", directory)).items.length, 0,
+        "reopening in another directory also clears history without a session-start callback");
+});
+
+test("workspace changes clear old resources while reopening and after a failed refresh", async (t) => {
+    const started = deferred();
+    const release = deferred();
+    t.after(() => release.resolve());
+    let holdRefresh = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (holdRefresh && args[0] === "ps") {
+                started.resolve();
+                await release.promise;
+                return fail("ps unavailable");
+            }
+        },
+    });
+    const open = await h.open();
+    const { state } = await h.request(open, "/api/state");
+    const node = allNodes(state.roots).find((candidate) => candidate.kind === "resource");
+    await h.request(open, "/api/selection", { nodeId: node.id });
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    holdRefresh = true;
+    const reopening = h.open("test", { viewMode: "global" }, resolve("tests"));
+    await started.promise;
+    assert.equal((await h.request(open, "/api/selection", { nodeId: node.id })).status, 404);
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: node.id })).status, 400);
+    assert.equal((await h.action("get_added_context", {}, "test", resolve("tests"))).items.length, 0);
+    assert.throws(() => h.action("get_selected_context", {}, "test", resolve("tests")),
+        (error) => error.code === "selection_missing");
+    assert.equal(h.attachments.length, 1);
+    release.resolve();
+    await assert.rejects(reopening, (error) => error.code === "apphosts_refresh_failed");
+    const failed = (await h.request(open, "/api/state")).state;
+    assert.equal(failed.status, "error");
+    assert.deepEqual(failed.roots, []);
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: node.id })).status, 400);
+});
+
+test("workspace changes do not reuse cached resource models after describe fails", async (t) => {
+    const h = await harness(t);
+    const open = await h.open();
+    const old = (await h.request(open, "/api/state")).state;
+    const node = allNodes(old.roots).find((candidate) => candidate.kind === "resource" && candidate.appHostId === old.roots[0].appHostId);
+    h.controls.failedHost = paths[0];
+    await h.open("test", { viewMode: "global" }, resolve("tests"));
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: node.id })).status, 400);
+});
+
+test("a previous workspace refresh cannot repopulate the new workspace", async (t) => {
+    const started = deferred();
+    const release = deferred();
+    t.after(() => release.resolve());
+    let holdOld = false;
+    const h = await harness(t, {
+        cliOverride: async (args, options) => {
+            if (args[0] !== "ps") return undefined;
+            if (holdOld && options.cwd === process.cwd()) {
+                started.resolve();
+                await release.promise;
+            }
+            if (options.cwd === resolve("tests")) return fail("ps unavailable");
+        },
+    });
+    const open = await h.open();
+    const node = allNodes((await h.request(open, "/api/state")).state.roots).find((candidate) => candidate.kind === "resource");
+    holdOld = true;
+    const oldRefresh = h.action("refresh_model");
+    await started.promise;
+    const reopening = h.open("test", { viewMode: "global" }, resolve("tests"));
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: node.id })).status, 400);
+    release.resolve();
+    await oldRefresh;
+    await assert.rejects(reopening, (error) => error.code === "apphosts_refresh_failed");
+    assert.deepEqual((await h.request(open, "/api/state")).state.roots, []);
+});
+
+test("session context change events invalidate an old canvas before another action", async (t) => {
+    const h = await harness(t);
+    h.startSession(process.cwd());
+    const open = await h.open();
+    const other = await h.open("other");
+    const { state } = await h.request(open, "/api/state");
+    const node = allNodes(state.roots).find((candidate) => candidate.kind === "resource");
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    h.changeSessionDirectory(resolve("tests"));
+    const rejected = await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal(rejected.status, 409);
+    assert.equal(h.attachments.length, 1);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed");
+    assert.deepEqual((await h.request(open, "/api/state")).state.roots, []);
+    assert.deepEqual((await h.request(other, "/api/state")).state.roots, []);
+    await h.open("test", { viewMode: "global" }, resolve("tests"));
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: node.id })).status, 202,
+        "a successful reopen can add a freshly loaded resource");
+});
+
+test("a session workspace change invalidates every older panel before another opens", async (t) => {
+    const h = await harness(t);
+    const original = await h.open("original", { viewMode: "global" });
+    const originalState = (await h.request(original, "/api/state")).state;
+    const node = allNodes(originalState.roots).find((candidate) => candidate.kind === "resource");
+    await h.request(original, "/api/copilot-context", { nodeId: node.id });
+
+    const newWorkspace = resolve("tests");
+    h.changeSessionDirectory(newWorkspace);
+    await h.open("new-workspace", { viewMode: "global" }, newWorkspace);
+    const oldState = (await h.request(original, "/api/state")).state;
+    assert.deepEqual(oldState.roots, []);
+    assert.match(oldState.error, /workspace changed.*Reopen/);
+    assert.equal((await h.request(original, "/api/copilot-context", { nodeId: node.id })).status, 409);
+    assert.equal(h.attachments.length, 1);
+});
+
+test("invalidated canvases reject mode changes without getting stuck in loading", async (t) => {
+    const h = await harness(t);
+    h.startSession(process.cwd());
+    const open = await h.open();
+    h.changeSessionDirectory(resolve("tests"));
+    const before = (await h.request(open, "/api/state")).state;
+    assert.equal(before.status, "error");
+    assert.match(before.error, /workspace changed.*Reopen/);
+
+    const mode = await h.request(open, "/api/mode", { viewMode: "workspace" });
+    assert.equal(mode.status, 409);
+    assert.match(mode.error, /workspace changed.*Reopen/);
+    assert.deepEqual((await h.request(open, "/api/state")).state, before);
+    assert.equal((await h.request(open, "/api/refresh", {})).status, 409);
+    assert.equal((await h.request(open, "/api/preferences", { includeHidden: true })).status, 409);
+
+    await assert.rejects(h.action("set_view_mode", { viewMode: "global" }),
+        (error) => error.code === "workspace_changed");
+    await assert.rejects(h.action("refresh_model"), (error) => error.code === "workspace_changed");
+    assert.deepEqual((await h.request(open, "/api/state")).state, before);
+});
+
+test("a workspace change during initial open invalidates the pending canvas", async (t) => {
+    const gate = deferred();
+    const h = await harness(t, { listenGate: gate });
+    h.startSession(process.cwd());
+    const opening = h.open();
+    await waitUntil(() => h.servers.length > 0);
+    h.changeSessionDirectory(resolve("tests"));
+    gate.resolve();
+    const open = await opening;
+    assert.deepEqual((await h.request(open, "/api/state")).state.roots, []);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed");
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: "old-node" })).status, 409);
+});
+
+test("a workspace change and return during initial open still invalidates the pending canvas", async (t) => {
+    const gate = deferred();
+    const h = await harness(t, { listenGate: gate });
+    const originalDirectory = process.cwd();
+    h.startSession(originalDirectory);
+    const opening = h.open();
+    await waitUntil(() => h.servers.length > 0);
+    h.changeSessionDirectory(resolve("tests"));
+    h.changeSessionDirectory(originalDirectory);
+    gate.resolve();
+    const open = await opening;
+    assert.deepEqual((await h.request(open, "/api/state")).state.roots, []);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed");
+});
+
+test("a reopen rejects when the workspace changes during its refresh", async (t) => {
+    const started = deferred();
+    const release = deferred();
+    t.after(() => release.resolve());
+    let holdRefresh = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (holdRefresh && args[0] === "ps") {
+                started.resolve();
+                await release.promise;
+                return ok([]);
+            }
+        },
+    });
+    const open = await h.open("test", { viewMode: "global" });
+    holdRefresh = true;
+    const reopening = h.open("test", { viewMode: "global" }, resolve("tests"));
+    await started.promise;
+    h.changeSessionDirectory(resolve("tests\\fixtures"));
+    release.resolve();
+    await assert.rejects(reopening, (error) => error.code === "workspace_changed");
+    const state = (await h.request(open, "/api/state")).state;
+    assert.deepEqual(state.roots, []);
+    assert.match(state.error, /workspace changed.*Reopen/);
+});
+
+test("a workspace switch clears an inherited explicit AppHost target", async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "aspire-apphost-workspace-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const target = join(directory, "initial", "AppHost.cs");
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, "// Synthetic AppHost fixture.\n");
+    const h = await harness(t, { cliOverride: (args) => args[0] === "ls" ? ok([]) : undefined });
+    const open = await h.open("test", { viewMode: "workspace", appHostPath: target });
+    const initial = (await h.request(open, "/api/state")).state;
+    assert.ok(initial.roots.length > 0);
+    await h.open("test", { viewMode: "workspace" }, directory);
+    assert.deepEqual((await h.request(open, "/api/state")).state.roots, []);
+});
+
+test("the open tool reopens an invalidated panel without its previous AppHost target or snapshots", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-tool-reopen-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const [initialWorkspace, nextWorkspace] = [join(root, "initial"), join(root, "next")];
+    const target = join(initialWorkspace, "AppHost.cs");
+    await mkdir(initialWorkspace, { recursive: true });
+    await mkdir(nextWorkspace);
+    await writeFile(target, "// Synthetic AppHost fixture.\n");
+    const h = await harness(t, {
+        workingDirectory: initialWorkspace,
+        cliOverride: (args) => args[0] === "ls" ? ok([])
+            : args[0] === "ps" ? ok([{ appHostPath: target, status: "running" }])
+                : undefined,
+    });
+    const open = await h.open("test", { viewMode: "workspace", appHostPath: target });
+    const resource = allNodes((await h.request(open, "/api/state")).state.roots)
+        .find((node) => node.kind === "resource");
+    await h.request(open, "/api/copilot-context", { nodeId: resource.id });
+    h.changeSessionDirectory(nextWorkspace);
+
+    const result = await h.openTool({ instanceId: "test", viewMode: "workspace" });
+    assert.match(result, /Opened the Aspire AppHosts canvas/);
+    assert.equal(h.canvasOpens.length, 1);
+    assert.deepEqual(clone((await h.action("get_added_context")).items), []);
+
+    const reopened = await h.open("test", { viewMode: "workspace" }, nextWorkspace);
+    assert.deepEqual((await h.request(reopened, "/api/state")).state.roots, []);
+});
+
+test("context reported by an action invalidates only its mismatched canvas instance", async (t) => {
+    const h = await harness(t);
+    h.startSession(process.cwd());
+    const original = await h.open("original");
+    const other = await h.open("other");
+    const node = allNodes((await h.request(original, "/api/state")).state.roots)
+        .find((candidate) => candidate.kind === "resource");
+    await h.request(original, "/api/copilot-context", { nodeId: node.id });
+    assert.throws(
+        () => h.action("get_added_context", {}, "other", resolve("tests")),
+        (error) => error.code === "workspace_changed",
+    );
+    assert.ok((await h.request(original, "/api/state")).state.roots.length > 0);
+    assert.deepEqual((await h.request(other, "/api/state")).state.roots, []);
+    assert.equal(h.attachments.length, 1);
+});
+
+test("an attachment that completes after a workspace change is not reported as usable", async (t) => {
+    const started = deferred();
+    const gate = deferred();
+    const h = await harness(t);
+    h.controls.attachStarted = started;
+    h.controls.attachGate = gate;
+    h.startSession(process.cwd());
+    const open = await h.open();
+    const node = allNodes((await h.request(open, "/api/state")).state.roots)
+        .find((candidate) => candidate.kind === "resource");
+    const adding = h.request(open, "/api/copilot-context", { nodeId: node.id });
+    await started.promise;
+    h.changeSessionDirectory(resolve("tests"));
+    gate.resolve();
+    const result = await adding;
+    assert.equal(result.status, 409);
+    assert.match(result.error, /workspace changed.*Reopen/);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed");
+});
+
+test("missing composer support leaves a retrievable fallback snapshot", async (t) => {
+    const h = await harness(t, { noAttachApi: true });
+    const open = await h.open();
+    const node = allNodes((await h.request(open, "/api/state")).state.roots)
+        .find((candidate) => candidate.kind === "resource");
+    const result = await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal(result.status, 400);
+    assert.match(result.error, /composer is not available.*Mention it in your message/);
+    const snapshots = await h.action("get_added_context");
+    assert.equal(snapshots.items.length, 1);
+    assert.equal(snapshots.items[0].context.nodeId, node.id);
+});
+
+test("closing and reopening the same canvas instance clears added context", async (t) => {
+    const h = await harness(t);
+    const open = await h.open();
+    const node = allNodes((await h.request(open, "/api/state")).state.roots)
+        .find((candidate) => candidate.kind === "resource");
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal((await h.action("get_added_context")).items.length, 1);
+    await h.close();
+    await h.open();
+    assert.equal((await h.action("get_added_context")).items.length, 0);
+});
+
+test("added snapshots preserve add-time values and the latest 16 unique items", async (t) => {
+    const h = await harness(t);
+    h.controls.extraResources = 16;
+    const open = await h.open();
+    const resources = allNodes((await h.request(open, "/api/state")).state.roots)
+        .filter((node) => node.kind === "resource");
+    assert.ok(resources.length >= 17);
+    await h.request(open, "/api/copilot-context", { nodeId: resources[0].id });
+    h.controls.state = "Stopped";
+    await h.action("refresh_model");
+    assert.equal((await h.action("get_added_context")).items[0].context.resource.state, "Running");
+
+    for (const node of resources.slice(1, 17)) {
+        await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    }
+    const { items } = await h.action("get_added_context");
+    assert.equal(items.length, 16);
+    assert.deepEqual(
+        clone(items.map((item) => item.context.nodeId)),
+        clone(resources.slice(1, 17).map((node) => node.id)),
+    );
 });
 
 test("state revisions advance only for meaningful content and freshness carries the same revision", async (t) => {

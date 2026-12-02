@@ -2187,7 +2187,7 @@ async function executeNodeAction(action, node) {
         try {
             const result = await api("/api/copilot-context", { method: "POST", body: { nodeId: node.id } });
             showToast(
-                result.ok ? `Added ${node.label} to chat. Finish your question in the composer.` : result.error,
+                result.ok ? `Recorded ${node.label} and requested a chat attachment. If it isn't in the composer, mention it and Copilot can read it from this canvas.` : result.error,
                 !result.ok,
             );
         } catch (error) {
