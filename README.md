@@ -2,7 +2,9 @@
 
 Aspire Skills is a plugin, skill pack, and extension pack for AI coding agents working on Aspire distributed applications.
 
-It helps agents recognize Aspire workspaces, use the Aspire CLI correctly, route common work to focused skills instead of ad hoc `dotnet`, `curl`, Docker, or shell workflows, and surface focused visual tools for Aspire-specific tasks.
+Its focused skills help agents recognize Aspire workspaces and use the Aspire CLI
+instead of ad hoc `dotnet`, `curl`, Docker, or shell workflows. It also provides
+visual tools for Aspire-specific tasks.
 
 ## What's included
 
@@ -10,13 +12,12 @@ It helps agents recognize Aspire workspaces, use the Aspire CLI correctly, route
 
 | Skill | Purpose |
 |-------|---------|
-| `aspire` | Top-level router for Aspire projects |
-| `aspire-init` | Creates a new Aspire project or adds an Aspire skeleton to an existing repo |
+| `aspire-init` | Scaffolds an Aspire app and sets up Aspire coding-agent guidance |
 | `aspireify` | Wires a new AppHost or extends an existing application graph |
 | `aspire-project-v2-migration` | Assesses and migrates eligible Aspire 13.6+ legacy project resources to Project v2 after explicit edit approval |
 | `aspire-orchestration` | Starts, stops, waits for, and manages Aspire resources |
 | `aspire-deployment` | Publishes, deploys, and tears down Aspire apps |
-| `aspire-monitoring` | Routes logs, traces, dashboard, telemetry, and diagnostics work |
+| `aspire-monitoring` | Configures and exports telemetry, works with the standalone dashboard and browser telemetry, and locates deployed telemetry |
 | `aspire-terminals` | Authors resource/dock/dialog/headless terminals, reuses REPLs, and automates terminal input and VHS-subset tapes |
 
 `aspire-terminals` covers Aspire 13.5 resource terminals and capability-gated
@@ -42,6 +43,11 @@ Aspire's first-party agent setup installs Aspire skill files and extension files
 
 - In Aspire 13.6 and later, the agent setup that `aspire new` and `aspire init` run preselects the recommended skills, including `aspireify`. It doesn't offer MCP configuration.
 - Standalone `aspire agent init` keeps an MCP choice that's off by default. It doesn't configure MCP in non-interactive runs unless you pass `--mcp`.
+- With Aspire 17.0 and later, `aspire new` and project-scoped `aspire agent init`
+  add or refresh an Aspire section in `AGENTS.md` for a detected AppHost. It gives
+  agents the AppHost path and startup instructions without requiring the plugin.
+  `aspire new --suppress-agent-init` skips writing it, and global agent setup
+  doesn't write project files.
 
 **Create a new Aspire app** and opt into agent guidance when prompted:
 

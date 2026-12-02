@@ -1,19 +1,16 @@
 ---
 name: aspire-monitoring
 description: >-
-  **ANALYSIS SKILL** - Observe Aspire apps: logs, traces, metrics, resource state,
-  telemetry export, browser telemetry, and the standalone dashboard. Routes between local
-  Aspire CLI, AKS workload diagnostics, and deployed Azure resource health.
-  USE FOR: aspire logs, aspire otel logs, aspire otel traces, aspire otel spans, aspire
-  describe, aspire ps, aspire export, aspire dashboard run, describe --include-hidden,
-  browser logs in dashboard, DevTunnel URLs, WithBrowserLogs, App Insights
-  query, AKS pod logs, container app logs.
-  DO NOT USE FOR: start/stop/wait (aspire-orchestration), deploy/publish/destroy
-  (aspire-deployment), AppHost code edits (aspireify), Azure provisioning
-  (azure-prepare), terminal authoring/input/tapes or navigating between
+  **ANALYSIS SKILL** - Configure, export, and view Aspire telemetry.
+  USE FOR: OTLP configuration or export (`aspire export`), standalone dashboard
+  (`aspire dashboard run`), browser telemetry, a direct request to view a known
+  log or trace, or finding telemetry from deployed apps (App Insights, AKS pod
+  logs, Azure Container Apps logs, or Docker Compose logs).
+  DO NOT USE FOR: finding why a running local app is slow, failing, or unhealthy
+  (aspire-diagnose), local lifecycle and resource state (aspire-orchestration),
+  AppHost wiring (aspireify), or navigating between
   Terminal and Console logs views (aspire-terminals).
-  INVOKES: aspire CLI, azure-diagnostics (deployed Azure), kubectl + Container Insights.
-  FOR SINGLE OPERATIONS: Run the aspire CLI command directly for quick log or describe lookups.
+  INVOKES: Aspire CLI, azure-diagnostics, kubectl, or Docker as appropriate.
 license: MIT
 metadata:
   author: Microsoft
@@ -53,9 +50,11 @@ metadata:
 
 See [diagnostics-bridge.md](references/diagnostics-bridge.md) for detailed routing.
 
-## Investigation Workflow
+## Collecting Local Telemetry
 
-When something is wrong, investigate before editing code:
+For a local app that is slow, failing, or unhealthy, use `aspire-diagnose` to find
+the cause before editing code. For a requested telemetry capture, scope the
+collection to the relevant resource and use only the commands you need:
 
 1. `aspire describe` — check resource state and endpoints
 2. `aspire otel logs <resource>` — structured logs first

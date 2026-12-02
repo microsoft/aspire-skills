@@ -12,7 +12,10 @@ aspire wait <resource> --status up --timeout 60
 - Use `aspire wait` before a dependent action when readiness is the blocker.
 - Add `--status` and `--timeout` for explicit readiness conditions.
 - Treat readiness as resource-scoped — a missing ready signal is not a reason to restart the whole AppHost.
-- Use the resource name returned by `aspire describe`; `aspire ps` lists AppHosts, not
+- If the task needs several resources and the CLI supports batch waits, pass all
+  needed names in one call: `aspire wait api cache`. Use `aspire wait --all` only
+  when the task needs the whole app ready.
+- Look up unknown resource names with `aspire describe`; `aspire ps` lists AppHosts, not
   resources, in 13.5.
 
 ## Fix Or Operate On One Resource Without Bouncing The Whole App

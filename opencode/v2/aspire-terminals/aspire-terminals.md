@@ -1,20 +1,15 @@
 ---
 name: aspire-terminals
 description: >-
-  **WORKFLOW SKILL** - Author and automate Aspire terminals.
-  USE FOR: WithTerminal, withTerminal, TerminalService, TerminalLaunchOptions,
-  docked terminals, terminal prompts, PromptTerminalAsync, TerminalPlacement,
-  AspireTerminalKey, WithRepl, withRepl, aspire terminal ps/attach/tape play,
-  VHS tapes for Aspire, terminal screen/input automation, or navigating between
+  **WORKFLOW SKILL** - Author, interact with, and automate Aspire terminals.
+  USE FOR: `WithTerminal` or `TerminalService`, dock/dialog/headless terminals
+  and terminal prompts, integration REPLs (`WithRepl`), terminal attach, screen
+  or input automation, Aspire VHS tapes, or navigating between
   the dashboard Terminal and Console logs views for an interactive resource.
-  DO NOT USE FOR: generic shell commands, ordinary AppHost resource wiring
-  (aspireify), start/stop/wait (aspire-orchestration), retrieving or investigating
-  console logs, traces, or browser telemetry (aspire-monitoring), deployment
-  (aspire-deployment), or nonterminal Interaction Service prompts (aspireify).
-  INVOKES: Aspire docs/API lookup, AppHost edits, Aspire terminal CLI;
-  aspire-orchestration for lifecycle validation.
-  FOR SINGLE OPERATIONS: Choose the terminal owner and lifetime first, then read
-  the matching reference.
+  DO NOT USE FOR: ordinary console logs, traces, or browser telemetry (aspire-monitoring),
+  generic shell commands, AppHost lifecycle (aspire-orchestration), or resource
+  wiring and nonterminal prompts (aspireify).
+  INVOKES: Aspire docs/API lookup, AppHost edits, and `aspire terminal`.
 license: MIT
 metadata:
   author: Microsoft

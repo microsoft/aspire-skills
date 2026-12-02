@@ -9,7 +9,6 @@ on:
       - ".github/workflows/skill-eval.yml"
       - "scripts/redact-eval-artifacts.mjs"
       - "scripts/check-eval-results.mjs"
-      - "evals/grade-routing-entry.mjs"
       - "evals/grade-external-handoff.mjs"
       - "evals/external-dependencies-python/**"
 
@@ -66,7 +65,7 @@ jobs:
         #
         # A `.vally.yaml` change is the exception because its suite / tag / path
         # definitions can affect every evaluation. Gate-workflow-only changes
-        # use the router spec as a runtime smoke test instead of pulling every
+        # use the init spec as a runtime smoke test instead of pulling every
         # unrelated, potentially flaky skill into the PR gate.
         env:
           GH_TOKEN: ${{ github.token }}
@@ -83,12 +82,8 @@ jobs:
 
           workflow_changed=false
           if printf '%s\n' "$changed_files" \
-              | grep -Eq '^(\.github/workflows/skill-eval\.yml|scripts/redact-eval-artifacts\.mjs|scripts/check-eval-results\.mjs|evals/grade-routing-entry\.mjs)$'; then
+              | grep -Eq '^(\.github/workflows/skill-eval\.yml|scripts/redact-eval-artifacts\.mjs|scripts/check-eval-results\.mjs)$'; then
             workflow_changed=true
-          fi
-          routing_helper_changed=false
-          if printf '%s\n' "$changed_files" | grep -Eq '^evals/grade-routing-entry\.mjs$'; then
-            routing_helper_changed=true
           fi
           external_helper_changed=false
           if printf '%s\n' "$changed_files" | grep -Eq '^evals/(grade-external-handoff\.mjs|external-dependencies-python/.*)$'; then
@@ -125,17 +120,13 @@ jobs:
             fi
           done
 
-          if [ "$routing_helper_changed" = true ] \
-              && ! printf '%s\n' $matched | grep -qx 'aspire'; then
-            matched="${matched} aspire"
-          fi
           if [ "$external_helper_changed" = true ] \
               && ! printf '%s\n' $matched | grep -qx 'aspireify'; then
             matched="${matched} aspireify"
           fi
 
           if [ -z "$matched" ] && [ "$workflow_changed" = true ]; then
-            matched=" aspire"
+            matched=" aspire-init"
           fi
 
           if [ -z "$matched" ]; then
