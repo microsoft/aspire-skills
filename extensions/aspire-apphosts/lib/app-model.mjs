@@ -14,7 +14,7 @@ const managedChildren = new Set();
 const exitKilledChildren = new Set();
 let childCleanupRegistered = false;
 
-// Direct follow processes stop with the provider. Explicit operations are not intentionally killed on exit.
+// Managed provider exits stop direct follow processes. Explicit operations are not intentionally killed.
 function trackChild(child, { killOnExit = false } = {}) {
     managedChildren.add(child);
     if (killOnExit) exitKilledChildren.add(child);
@@ -232,8 +232,9 @@ export function psRecordStatus(record) {
 }
 
 export function psRecordPid(record) {
-    if (record?.appHostPid == null) return undefined;
-    const pid = Number(record.appHostPid);
+    const value = record?.appHostPid;
+    if (typeof value !== "string" && typeof value !== "number") return undefined;
+    const pid = Number(value);
     return Number.isInteger(pid) ? pid : undefined;
 }
 
@@ -647,8 +648,14 @@ export function projectDescribePayload(payload) {
 }
 
 export function isResourceSnapshot(resources) {
-    return Array.isArray(resources) && resources.every((resource) =>
-        isRecord(resource) && typeof resource.name === "string" && resource.name.trim().length > 0);
+    if (!Array.isArray(resources)) return false;
+    try {
+        return resources.every((resource) =>
+            isRecord(resource) && typeof resource.name === "string" && resource.name.trim().length > 0
+            && Boolean(sanitizeResource(resource)));
+    } catch {
+        return false;
+    }
 }
 
 export function redactText(value, max = 64 * 1024, sensitiveValues = []) {
@@ -1971,6 +1978,18 @@ export async function discoverConfiguredAppHosts(workingDirectory) {
 
     const scanned = await scanImmediateAppHosts(start);
     return [...new Map(scanned.map((value) => [normalizePathKey(value), normalize(value)])).values()];
+}
+
+export function cliDependsOnWorkingDirectory(command, env = process.env, platform = process.platform) {
+    if (platform !== "win32") {
+        return (command.includes("/") && !posix.isAbsolute(command))
+            || String(env.PATH ?? "/usr/bin:/bin").split(":").some((entry) => !posix.isAbsolute(entry));
+    }
+    const fullyQualified = (value) => win32.isAbsolute(value) && win32.parse(value).root.length > 1;
+    const pathName = Object.keys(env).sort().find((key) => key.toUpperCase() === "PATH");
+    const entries = String(pathName === undefined ? "" : env[pathName] ?? "").split(";");
+    return ((/[\\/]/.test(command) || win32.parse(command).root) && !fullyQualified(command))
+        || entries.some((entry) => !fullyQualified(entry.trim().replace(/^"(.*)"$/, "$1")));
 }
 
 // Doctor keeps the same policy in its helpers because extensions install independently.

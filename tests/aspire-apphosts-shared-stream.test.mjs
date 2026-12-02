@@ -61,7 +61,7 @@ async function worker(t, directory, identity = "same-stream") {
 
 // Mirrors the broker's endpoint derivation so tests can reach or squat a stream's endpoint.
 function streamEndpoint(directory, secret, identity) {
-    const key = createHash("sha256").update(`v3\0${secret}\0${identity}`).digest("hex").slice(0, 32);
+    const key = createHash("sha256").update(`v4\0${secret}\0${identity}`).digest("hex").slice(0, 32);
     const endpoint = process.platform === "win32" ? `\\\\.\\pipe\\aspire-canvas-${key}` : join(directory, `${key}.sock`);
     return { key, endpoint };
 }
@@ -491,6 +491,38 @@ test("ps replay keeps only the latest run and never resurrects stopped AppHosts"
     assert.deepEqual(lines[2], [], "the broker must not replay removed hosts to a late subscriber");
 });
 
+test("a malformed ps PID cannot crash the shared stream", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    let publish;
+    let ready = 0;
+    let stops = 0;
+    const received = [];
+    const handles = [];
+    const subscribe = () => handles.push(shareCliStream({
+        directory, identity: "malformed-ps-pid", kind: "ps",
+        start({ onLine }) {
+            publish = (record) => onLine(JSON.stringify({ appHostPath: join(directory, "AppHost.cs"), ...record }));
+            publish({ appHostPid: 1, status: "running" });
+            return { kill() { stops++; } };
+        },
+        onLine: (line) => received.push(JSON.parse(line)),
+        onReady: () => { ready++; },
+    }));
+    t.after(async () => {
+        for (const handle of handles) handle.kill();
+        await waitUntil(() => stops === 1);
+        await rm(directory, { recursive: true, force: true });
+    });
+    subscribe();
+    await waitUntil(() => ready === 1);
+    assert.doesNotThrow(() => publish({
+        appHostPid: { toString: null, valueOf: null }, status: "running",
+    }));
+    subscribe();
+    await waitUntil(() => ready === 2);
+    assert.equal(received.at(-1).status, "running");
+});
+
 test("describe replay sends every resource from a snapshot to late subscribers", { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "acs-"));
     let publish;
@@ -613,6 +645,49 @@ test("authoritative describe reconciliation removes stale replay for every subsc
         "a later full stream snapshot must keep its deletions");
 });
 
+test("overlapping snapshot updates leave a reconciliation obligation for surviving and later subscribers", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    let publish;
+    let ready = 0;
+    let stops = 0;
+    const needed = [0, 0, 0];
+    const handles = [];
+    const subscribe = (index) => handles.push(shareCliStream({
+        directory, identity: "reconcile-obligation", kind: "describe",
+        start({ onLine }) {
+            publish = (value) => onLine(JSON.stringify(value));
+            publish({ name: "api", state: "Running" });
+            return { kill() { stops++; } };
+        },
+        onReady: () => { ready++; },
+        onReconciliationRequired: () => { needed[index]++; },
+    }));
+    t.after(async () => {
+        for (const handle of handles) handle.kill();
+        await waitUntil(() => stops === 1);
+        await rm(directory, { recursive: true, force: true });
+    });
+    subscribe(0);
+    subscribe(1);
+    await waitUntil(() => ready === 2);
+    let captureStarted = false;
+    let releaseCapture;
+    const capture = new Promise((resolve) => { releaseCapture = resolve; });
+    const mark = handles[0].mark(() => { captureStarted = true; return capture; });
+    await waitUntil(() => captureStarted);
+    publish({ name: "db", state: "Running" });
+    await waitUntil(() => needed[1] > 0);
+    handles[0].kill();
+    releaseCapture();
+    await mark;
+
+    subscribe(2);
+    await waitUntil(() => ready === 3);
+    assert.ok(needed[2] > 0, "a later subscriber inherits the unresolved obligation");
+    const clean = await handles[1].mark();
+    assert.equal(handles[1].reconcile(clean, [{ name: "api" }]), true);
+});
+
 test("an invalid streamed resource snapshot fails without broadcasting a reset", { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "acs-"));
     let publish;
@@ -633,6 +708,31 @@ test("an invalid streamed resource snapshot fails without broadcasting a reset",
     t.after(async () => { handle.kill(); await rm(directory, { recursive: true, force: true }); });
     await waitUntil(() => ready);
     publish({ resources: [{ error: "bad resource" }] });
+    await waitUntil(() => exits.length > 0);
+    assert.match(exits[0].error, /invalid resource snapshot/);
+    assert.deepEqual(lines, [{ name: "api", state: "Running" }]);
+});
+
+test("an invalid streamed resource delta fails rather than poisoning the replay", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    let publish;
+    let ready = false;
+    const lines = [];
+    const exits = [];
+    const handle = shareCliStream({
+        directory, identity: "invalid-describe-delta", kind: "describe",
+        start({ onLine }) {
+            publish = (value) => onLine(JSON.stringify(value));
+            publish({ name: "api", state: "Running" });
+            return { kill() {} };
+        },
+        onLine: (line) => lines.push(JSON.parse(line)),
+        onExit: (result) => exits.push(result),
+        onReady: () => { ready = true; },
+    });
+    t.after(async () => { handle.kill(); await rm(directory, { recursive: true, force: true }); });
+    await waitUntil(() => ready);
+    publish({ name: "api", state: { toString: null, valueOf: null } });
     await waitUntil(() => exits.length > 0);
     assert.match(exits[0].error, /invalid resource snapshot/);
     assert.deepEqual(lines, [{ name: "api", state: "Running" }]);
@@ -794,6 +894,8 @@ test("the runner shares equivalent streams but isolates executables, hidden reso
 
 test("ps streams share the resolved executable across working directories and isolate different installations", { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    const firstPath = join(directory, "path-first");
+    const secondPath = join(directory, "path-second");
     const starts = [];
     const resolutions = [];
     const handles = [];
@@ -809,7 +911,7 @@ test("ps streams share the resolved executable across working directories and is
         directory,
         resolveExecutable: async (_command, env, options) => {
             resolutions.push({ env, ...options });
-            return join(directory, env.PATH === "first" ? "first" : "second", "aspire");
+            return join(directory, env.PATH === firstPath ? "first" : "second", "aspire");
         },
     });
     t.after(async () => {
@@ -820,15 +922,44 @@ test("ps streams share the resolved executable across working directories and is
     const subscribe = (cwd, path) => handles.push(runner.stream(["ps", "--follow"], {
         cwd, env: { PATH: path }, onReady: () => { ready++; },
     }));
-    subscribe(join(directory, "workspace-one"), "first");
-    subscribe(join(directory, "workspace-two"), "first");
-    subscribe(join(directory, "workspace-one"), "second");
+    subscribe(join(directory, "workspace-one"), firstPath);
+    subscribe(join(directory, "workspace-two"), firstPath);
+    subscribe(join(directory, "workspace-one"), secondPath);
     await waitUntil(() => ready === 3);
     assert.deepEqual(starts.sort(), [join(directory, "first", "aspire"), join(directory, "second", "aspire")].sort());
     assert.ok(resolutions.every(({ forSharing }) => forSharing));
     assert.deepEqual(resolutions.map(({ cwd }) => cwd), [
         join(directory, "workspace-one"), join(directory, "workspace-two"), join(directory, "workspace-one"),
     ]);
+});
+
+test("ps streams isolate cwd-dependent PATH values even when the executable is absolute", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    const starts = [];
+    const handles = [];
+    let stops = 0;
+    let ready = 0;
+    const runner = createSharedCliRunner({
+        stream(_args, options) {
+            starts.push(options.cwd);
+            return { kill() { stops++; } };
+        },
+    }, {
+        command: join(directory, "aspire"),
+        directory,
+        resolveExecutable: async (command) => command,
+    });
+    t.after(async () => {
+        for (const handle of handles) handle.kill();
+        await waitUntil(() => stops === starts.length);
+        await rm(directory, { recursive: true, force: true });
+    });
+    const workspaces = [join(directory, "one"), join(directory, "two")];
+    for (const cwd of workspaces) handles.push(runner.stream(["ps", "--follow"], {
+        cwd, env: { PATH: "relative-bin" }, onReady: () => { ready++; },
+    }));
+    await waitUntil(() => ready === 2);
+    assert.deepEqual(starts.sort(), [...workspaces].sort());
 });
 
 test("stream setup refuses shared directories and secrets other users can read or redirect", { timeout: 10_000, skip: process.platform === "win32" && "POSIX permissions only" }, async (t) => {
@@ -930,6 +1061,46 @@ test("the broker serializes marked snapshot captures", { timeout: 10_000 }, asyn
     assert.equal(secondStarted, true);
     await assert.rejects(handles[0].mark(async () => { throw new Error("capture failed"); }), /capture failed/);
     assert.ok(await handles[1].mark() > secondMark, "a failed capture must release the next mark");
+});
+
+test("queued marks keep waiting while earlier healthy captures make progress", { timeout: 10_000 }, async (t) => {
+    const originalTimeout = globalThis.setTimeout;
+    const originalInterval = globalThis.setInterval;
+    globalThis.setTimeout = (callback, ms, ...args) =>
+        originalTimeout(callback, ms === 120_000 ? 300 : ms, ...args);
+    globalThis.setInterval = (callback, ms, ...args) =>
+        originalInterval(callback, ms === 60_000 ? 40 : ms, ...args);
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    const handles = [];
+    let ready = 0;
+    const releases = [];
+    const started = [];
+    t.after(async () => {
+        for (const release of releases) release();
+        for (const handle of handles) handle.kill();
+        globalThis.setTimeout = originalTimeout;
+        globalThis.setInterval = originalInterval;
+        await rm(directory, { recursive: true, force: true });
+    });
+    for (let index = 0; index < 3; index++) handles.push(shareCliStream({
+        directory, identity: "queued-capture-progress", kind: "describe",
+        start: () => ({ kill() {} }),
+        onReady: () => { ready++; },
+    }));
+    await waitUntil(() => ready === 3);
+    const marks = handles.map((handle, index) => handle.mark(() => {
+        started.push(index);
+        return index === 2 ? undefined : new Promise((resolve) => { releases[index] = resolve; });
+    }));
+    await waitUntil(() => started.length === 1);
+    await delay(200);
+    releases[0]();
+    await waitUntil(() => started.length === 2);
+    await delay(200);
+    releases[1]();
+    const results = await Promise.all(marks);
+    assert.deepEqual(started, [0, 1, 2]);
+    assert.ok(results.every(Number.isSafeInteger));
 });
 
 test("the broker releases a disconnected marked snapshot", { timeout: 10_000 }, async (t) => {

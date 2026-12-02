@@ -7,7 +7,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import { openSystemBrowser } from "./lib/browser.mjs";
 import { createSharedCliRunner } from "./lib/shared-stream.mjs";
@@ -27,6 +27,7 @@ import {
     buildResourceCommandArgs,
     buildTerminalAttachCommand,
     buildWorkspaceTree,
+    cliDependsOnWorkingDirectory,
     combineWorkspaceAppHosts,
     createAspireCliRunner,
     createStoppedAppHost,
@@ -942,7 +943,10 @@ async function describeAppHost(entry, record, previousModel, onPayload) {
             record,
             source: "background",
             label: `Describe ${record.displayName}`,
-            projectStdout: sanitizedJsonOutput(projectDescribePayload),
+            projectStdout: sanitizedJsonOutput((payload) => {
+                const resources = Array.isArray(payload) ? payload : payload?.resources;
+                return isResourceSnapshot(resources) ? projectDescribePayload(payload) : undefined;
+            }),
         },
     };
     const result = await runWithOptionalFlagFallback(
@@ -1084,10 +1088,14 @@ async function startPsStream() {
             for (const seed of psDiscovery.seeds) seed.push(record);
             if (!psDiscovery.snapshot) return;
             const previous = psDiscovery.snapshot.get(pathKey(record.appHostPath));
+            const previousPid = psRecordPid(previous);
+            const currentPid = psRecordPid(record);
             const ambiguousStop = psRecordStatus(record) === "stopped" && previous
-                && (psRecordPid(previous) == null || psRecordPid(record) == null);
-            if (ambiguousStop) psDiscovery.snapshotAt = 0;
-            if (!mergePsRecord(psDiscovery.snapshot, record) && !ambiguousStop) return;
+                && (previousPid == null || currentPid == null);
+            const conflictingRun = psRecordStatus(record) === "running" && previous
+                && (previousPid != null || currentPid != null) && previousPid !== currentPid;
+            if (ambiguousStop || conflictingRun) psDiscovery.snapshotAt = 0;
+            if (!mergePsRecord(psDiscovery.snapshot, record) && !ambiguousStop && !conflictingRun) return;
             if (psDiscovery.publishTimer) return;
             psDiscovery.publishTimer = setTimeout(() => {
                 psDiscovery.publishTimer = null;
@@ -1158,11 +1166,9 @@ function resetPsRun() {
 }
 
 function canSharePsStream(entry) {
-    if (process.platform === "win32" || !cli.command) return true;
-    const cwdDependent = cli.command.includes("/")
-        ? !isAbsolute(cli.command)
-        : String(process.env.PATH ?? "/usr/bin:/bin").split(":").some((directory) => !isAbsolute(directory));
-    return !cwdDependent || pathKey(entry.workingDirectory) === pathKey(sessionWorkingDirectory || process.cwd());
+    if (!cli.command) return true;
+    return !cliDependsOnWorkingDirectory(cli.command, process.env, process.platform)
+        || pathKey(entry.workingDirectory) === pathKey(sessionWorkingDirectory || process.cwd());
 }
 
 function acquirePsStream(entry) {
@@ -1187,7 +1193,7 @@ function releasePsStream(entry) {
     psDiscovery.publishTimer = null;
 }
 
-async function runningAppHosts(entry, authoritative) {
+async function runningAppHosts(entry, authoritative, allowPaused) {
     const shared = acquirePsStream(entry);
     if (shared) {
         // Attach to IPC before seeding, then periodically reconcile because the
@@ -1203,7 +1209,9 @@ async function runningAppHosts(entry, authoritative) {
             psDiscovery.waiting.delete(entry);
         }
     }
-    if (entry.closed) return { ok: false, error: "AppHost discovery was cancelled because the canvas closed." };
+    if (entry.closed || (entry.paused && !allowPaused)) {
+        return { ok: false, error: "AppHost discovery was cancelled because the canvas is inactive." };
+    }
     // Reuse a snapshot younger than half the poll interval so refresh bursts and nearby ticks
     // from other panels share one ps. Age is measured after ps completes, so a periodic tick
     // never reuses a snapshot older than half an interval.
@@ -1215,7 +1223,9 @@ async function runningAppHosts(entry, authoritative) {
         const pending = psDiscovery.snapshotPromise;
         const result = await pending;
         if (!authoritative) return result;
-        if (entry.closed) return { ok: false, error: "AppHost discovery was cancelled because the canvas closed." };
+        if (entry.closed || (entry.paused && !allowPaused)) {
+            return { ok: false, error: "AppHost discovery was cancelled because the canvas is inactive." };
+        }
     }
 
     const pending = loadRunningAppHosts(entry, shared);
@@ -1318,8 +1328,9 @@ function mergeStreamLine(state, line) {
         return false;
     }
     const snapshot = Array.isArray(payload?.resources);
-    if (snapshot && !isResourceSnapshot(payload.resources)) return false;
-    return mergeStreamResources(state, snapshot ? payload.resources : [payload], snapshot);
+    const resources = snapshot ? payload.resources : [payload];
+    if (!isResourceSnapshot(resources)) return false;
+    return mergeStreamResources(state, resources, snapshot);
 }
 
 function mergeStreamResources(state, items, snapshot) {
@@ -1471,6 +1482,9 @@ async function startDescribeStream(entry, state) {
         onReady() {
             if (isCurrent()) reconcileInitialReplay(entry, state);
         },
+        onReconciliationRequired() {
+            if (isCurrent()) state.needsReconciliation = true;
+        },
         onLine(line, sequence) {
             if (!isCurrent()) return;
             rememberUnsupportedStreamFlags(unsupportedOutput, line, ["--log-file", ...streamOptionalFlags]);
@@ -1505,6 +1519,7 @@ async function startDescribeStream(entry, state) {
                 clearTimeout(state.initialSyncTimer);
                 state.initialSyncTimer = null;
             }
+            if (state.reconcileLines) state.reconcileModel = state.model;
             // An exited stream no longer owns resource state; refreshes fall back to one-shot describe.
             state.model = null;
             if (logFile && !gotData && (unsupportedOutput.has("--log-file")
@@ -1689,7 +1704,7 @@ function reconcileCommandInputMetadata(entry) {
     });
 }
 
-async function performRefresh(entry, generation, showProgress, authoritative, authoritativeAppHostId) {
+async function performRefresh(entry, generation, showProgress, authoritative, authoritativeAppHostId, allowPaused) {
     const viewMode = entry.viewMode;
     if (showProgress) {
         publishState(entry, {
@@ -1698,14 +1713,16 @@ async function performRefresh(entry, generation, showProgress, authoritative, au
         });
     }
 
-    const psPromise = runningAppHosts(entry, authoritative);
+    const psPromise = runningAppHosts(entry, authoritative, allowPaused);
     if (viewMode !== "workspace") workspaceDiscovery.release(entry);
     const candidatePromise = viewMode === "workspace"
         ? discoverWorkspaceCandidates(entry, { force: authoritative })
         : Promise.resolve({ candidates: [], warning: null });
     const [psResult, candidateResult] = await Promise.all([psPromise, candidatePromise]);
 
-    if (!entry.generation.isCurrent(generation) || entry.closed || entry.viewMode !== viewMode) {
+    const cancelled = () => !entry.generation.isCurrent(generation) || entry.closed
+        || entry.viewMode !== viewMode || (entry.paused && !allowPaused);
+    if (cancelled()) {
         return;
     }
 
@@ -1730,7 +1747,7 @@ async function performRefresh(entry, generation, showProgress, authoritative, au
         : allRunning;
 
     // Live streams own resource state for their AppHosts; one-shot describe covers the rest.
-    // Streams only upsert, so an explicit refresh re-describes them to drop removed resources.
+    // CLI deltas only upsert; broker resets replace the set after an authoritative refresh.
     // Lines streamed during that describe are replayed over its snapshot so newer state wins.
     const streamSnapshots = new Map();
     const reconciling = new Map();
@@ -1742,6 +1759,7 @@ async function performRefresh(entry, generation, showProgress, authoritative, au
             async (record) => {
                 const stream = entry.describeStreams.get(record.id);
                 const streamModel = stream?.model;
+                if (cancelled()) return [record.id, streamModel ?? entry.hostModels.get(record.id)];
                 const refreshStream = stream?.needsReconciliation || (authoritativeAppHostId
                     ? record.id === authoritativeAppHostId
                     : authoritative);
@@ -1759,6 +1777,7 @@ async function performRefresh(entry, generation, showProgress, authoritative, au
                     stream.reconcileLines = [];
                     stream.reconcileBytes = 0;
                     stream.reconcileOverflow = false;
+                    stream.reconcileModel = null;
                     reconciling.set(record.id, stream);
                     const handle = stream.handle;
                     const capture = () => {
@@ -1769,31 +1788,41 @@ async function performRefresh(entry, generation, showProgress, authoritative, au
                         return modelPromise;
                     };
                     const mark = handle?.mark?.((since) => {
+                        if (cancelled() || entry.describeStreams.get(record.id) !== stream) return;
                         stream.reconcileMark = { handle, since };
                         return capture();
                     }) ?? null;
                     if (mark !== null) await mark;
                     if (!modelPromise) {
+                        if (cancelled()) return [record.id, streamModel ?? entry.hostModels.get(record.id)];
                         stream.reconcileMark = { handle, since: null };
                         capture();
                     }
                 }
                 const model = await (modelPromise ?? describe());
-                if (model.error && streamModel && entry.describeStreams.get(record.id) === stream) {
-                    stream.needsReconciliation = true;
-                    stream.model = { ...stream.model, stale: true, error: model.error };
-                    return [record.id, stream.model];
+                if (model.error && reconcileStream && entry.describeStreams.get(record.id) === stream) {
+                    const live = stream.handle === stream.reconcileMark?.handle;
+                    const lastModel = live ? stream.model ?? streamModel : stream.reconcileModel ?? streamModel;
+                    if (lastModel) {
+                        const staleModel = { ...lastModel, stale: true, error: model.error };
+                        if (live) {
+                            stream.needsReconciliation = true;
+                            stream.model = staleModel;
+                        }
+                        return [record.id, staleModel];
+                    }
                 }
                 return [record.id, model];
             },
         );
-        if (!entry.generation.isCurrent(generation) || entry.closed || entry.viewMode !== viewMode) {
+        if (cancelled()) {
             return;
         }
         const models = new Map(modelEntries);
         for (const [id, payload] of streamSnapshots) {
             const state = reconciling.get(id);
             if (!state || entry.describeStreams.get(id) !== state) continue;
+            if (!state.reconcileMark?.handle || state.reconcileMark.handle !== state.handle) continue;
             if (state.reconcileOverflow) {
                 const fallback = state.model ?? entry.hostModels.get(id);
                 if (fallback) models.set(id, fallback);
@@ -1822,6 +1851,7 @@ async function performRefresh(entry, generation, showProgress, authoritative, au
             state.reconcileBytes = 0;
             state.reconcileOverflow = false;
             state.reconcileMark = null;
+            state.reconcileModel = null;
         }
     }
 
@@ -1871,8 +1901,10 @@ function publishModels(entry, { candidates, runningHosts, models }) {
     });
 }
 
-async function requestRefresh(entry, { force = false, authoritative = false, authoritativeAppHostId = null } = {}) {
-    if (entry.closed) {
+async function requestRefresh(entry, {
+    force = false, authoritative = false, authoritativeAppHostId = null, allowPaused = force,
+} = {}) {
+    if (entry.closed || (entry.paused && !allowPaused)) {
         return publicState(entry);
     }
     if (entry.refreshPromise) {
@@ -1884,12 +1916,25 @@ async function requestRefresh(entry, { force = false, authoritative = false, aut
         while (entry.refreshPromise && !entry.closed) {
             await entry.refreshPromise;
         }
-        return requestRefresh(entry, { force, authoritative, authoritativeAppHostId });
+        return requestRefresh(entry, { force, authoritative, authoritativeAppHostId, allowPaused });
     }
 
     const generation = entry.generation.next();
     const showProgress = force || entry.state.status === "loading";
-    const refreshPromise = performRefresh(entry, generation, showProgress, authoritative, authoritativeAppHostId);
+    const refreshPromise = performRefresh(entry, generation, showProgress, authoritative, authoritativeAppHostId, allowPaused)
+        .catch((error) => {
+            if (!entry.closed && entry.generation.isCurrent(generation)) {
+                const message = privateError(entry, error?.message ?? error);
+                log(`Aspire AppHosts refresh failed: ${message}`, "warning");
+                const hasRoots = entry.state.roots.length > 0;
+                publishState(entry, {
+                    status: hasRoots ? "stale" : "error",
+                    refreshing: false,
+                    stale: hasRoots,
+                    error: `Unable to refresh AppHosts: ${message}`,
+                });
+            }
+        });
     entry.refreshPromise = refreshPromise;
     try {
         await refreshPromise;
@@ -2606,7 +2651,7 @@ async function handleRequest(entry, req, res) {
         return addSseClient(entry, req, res);
     }
     if (req.method === "GET" && url.pathname === "/api/state") {
-        await requestRefresh(entry);
+        await requestRefresh(entry, { allowPaused: true });
         return sendJson(res, 200, { ok: true, state: publicState(entry) });
     }
     if (req.method === "GET" && url.pathname === "/api/pipeline-steps") {

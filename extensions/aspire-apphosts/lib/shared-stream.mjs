@@ -3,7 +3,10 @@ import { constants, linkSync, lstatSync, mkdirSync, openSync, readFileSync, clos
 import { createConnection, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { assertLocalAppHostPath, defaultAspireCliCommand, isResourceSnapshot, pathKey, psRecordPid, psRecordStatus } from "./app-model.mjs";
+import {
+    assertLocalAppHostPath, cliDependsOnWorkingDirectory, defaultAspireCliCommand,
+    isResourceSnapshot, pathKey, psRecordPid, psRecordStatus,
+} from "./app-model.mjs";
 
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 const MAX_REPLAY_BYTES = 16 * 1024 * 1024;
@@ -224,6 +227,9 @@ function cacheLine(cache, line, kind, bytes, seq) {
         set(key, stopped ? null : line);
     } else {
         const resources = value?.resources;
+        if (typeof value?.name === "string" && !isResourceSnapshot([value])) {
+            return { bytes, snapshot: false, invalidSnapshot: true };
+        }
         if (Array.isArray(resources)) {
             if (!isResourceSnapshot(resources)) return { bytes, snapshot: false, invalidSnapshot: true };
             cache.clear();
@@ -252,9 +258,23 @@ function ownStream(endpoint, key, secret, kind, start) {
         let seq = 0;
         let reconciledSince = -1;
         let streamedSnapshotSince = -1;
+        let needsReconciliation = false;
         const markQueue = [];
         let marking = null;
         let markTimer;
+        let queueTimer;
+        const notifyQueuedMarks = () => {
+            for (const queued of markQueue) send(queued.socket, { markQueued: queued.id });
+        };
+        const updateQueueTimer = () => {
+            if (markQueue.length && !queueTimer) {
+                queueTimer = setInterval(notifyQueuedMarks, MARK_TIMEOUT_MS / 2);
+                queueTimer.unref?.();
+            } else if (!markQueue.length && queueTimer) {
+                clearInterval(queueTimer);
+                queueTimer = null;
+            }
+        };
         const grantMark = () => {
             if (stopped || marking) return;
             while (markQueue.length) {
@@ -264,8 +284,11 @@ function ownStream(endpoint, key, secret, kind, start) {
                 markTimer = setTimeout(() => next.socket.destroy(), MARK_TIMEOUT_MS);
                 markTimer.unref?.();
                 send(next.socket, { marked: next.id, seq: ++seq });
+                notifyQueuedMarks();
+                updateQueueTimer();
                 return;
             }
+            updateQueueTimer();
         };
         const releaseMark = () => {
             clearTimeout(markTimer);
@@ -276,6 +299,7 @@ function ownStream(endpoint, key, secret, kind, start) {
             stopped = true;
             clearTimeout(startupTimer);
             clearTimeout(markTimer);
+            clearInterval(queueTimer);
             server.close();
             if (owners.get(endpoint) === stop) owners.delete(endpoint);
         };
@@ -312,7 +336,7 @@ function ownStream(endpoint, key, secret, kind, start) {
         const resetClient = (client) => {
             send(client, { reset: true });
             sendReplay(client, cache);
-            send(client, { resetEnd: true, seq });
+            send(client, { resetEnd: true, seq, needsReconciliation });
         };
         const reconcile = (since, entries, source) => {
             // A snapshot started before one already applied is older and could restore removed
@@ -323,6 +347,7 @@ function ownStream(endpoint, key, secret, kind, start) {
             }
             reconciledSince = since;
             const newer = [...cache].filter(([, entry]) => entry.seq > since);
+            needsReconciliation = newer.length > 0;
             cache.clear();
             cacheBytes = 0;
             for (const [name, text] of entries) cacheBytes = cacheSet(cache, name, text, since, cacheBytes);
@@ -350,6 +375,7 @@ function ownStream(endpoint, key, secret, kind, start) {
                         }
                         markQueue.push({ socket, id: frame.mark });
                         grantMark();
+                        updateQueueTimer();
                         return;
                     }
                     if (frame.markFinished !== undefined) {
@@ -416,8 +442,15 @@ function ownStream(endpoint, key, secret, kind, start) {
                                 return;
                             }
                             cacheBytes = update.bytes;
-                            if (update.snapshot) streamedSnapshotSince = seq;
+                            if (update.snapshot) {
+                                streamedSnapshotSince = seq;
+                                if (!marking) needsReconciliation = false;
+                            }
                             if (overLimit()) return;
+                            if (kind === "describe" && marking && !needsReconciliation) {
+                                needsReconciliation = true;
+                                for (const client of clients) send(client, { reconciliationRequired: true });
+                            }
                             for (const client of clients) send(client, { line, seq });
                         },
                         onExit: finish,
@@ -427,7 +460,7 @@ function ownStream(endpoint, key, secret, kind, start) {
                     if (!handle) return stop();
                     if (stopped) handle.kill();
                 }
-                send(socket, { ready: true, seq });
+                send(socket, { ready: true, seq, needsReconciliation });
             });
             socket.once("close", () => {
                 sockets.delete(socket);
@@ -436,6 +469,7 @@ function ownStream(endpoint, key, secret, kind, start) {
                     if (markQueue[index].socket === socket) markQueue.splice(index, 1);
                 }
                 if (marking?.socket === socket) releaseMark();
+                else updateQueueTimer();
                 if (!stopped && clients.size === 0 && (handle || sockets.size === 0)) stop();
             });
         });
@@ -463,6 +497,7 @@ export function shareCliStream({
     onLine,
     onExit,
     onReady,
+    onReconciliationRequired,
     directory = process.platform === "win32"
         ? join(homedir(), ".aspire", "canvas-streams")
         : join(tmpdir(), `ac-${process.getuid()}`),
@@ -488,7 +523,9 @@ export function shareCliStream({
             resolveMark(null);
         }
         pendingMarks.clear();
-        socket?.destroy();
+        const current = socket;
+        socket = null;
+        current?.destroy();
         onExit?.(result);
     };
     const retry = () => {
@@ -510,7 +547,7 @@ export function shareCliStream({
         let socketInfo;
         try {
             secret = sharedSecret(directory);
-            key = createHash("sha256").update(`v3\0${secret}\0${identity}`).digest("hex").slice(0, 32);
+            key = createHash("sha256").update(`v4\0${secret}\0${identity}`).digest("hex").slice(0, 32);
             endpoint = process.platform === "win32"
                 ? `\\\\.\\pipe\\aspire-canvas-${key}`
                 : unixEndpoint(directory, key);
@@ -562,12 +599,19 @@ export function shareCliStream({
                 const line = JSON.stringify({ resources });
                 if (!ready) replay.push({ line, seq: frame.seq });
                 else onLine?.(line, frame.seq);
+                if (frame.needsReconciliation) onReconciliationRequired?.();
+            } else if (frame.reconciliationRequired) {
+                onReconciliationRequired?.();
+            } else if (frame.markQueued !== undefined) {
+                const pending = pendingMarks.get(frame.markQueued);
+                if (pending && !pending.started) pending.timer.refresh();
             } else if (frame.marked !== undefined) {
                 const pending = pendingMarks.get(frame.marked);
                 if (!pending || pending.started || !Number.isSafeInteger(frame.seq) || frame.seq < 0) {
                     throw new Error("Invalid shared Aspire stream mark response.");
                 }
                 pending.started = true;
+                pending.timer.refresh();
                 const complete = (ok, error) => {
                     if (pendingMarks.get(frame.marked) !== pending) return;
                     pendingMarks.delete(frame.marked);
@@ -591,6 +635,7 @@ export function shareCliStream({
                 ready = true;
                 for (const item of replay) onLine?.(item.line, item.seq);
                 replay = [];
+                if (frame.needsReconciliation) onReconciliationRequired?.();
                 onReady?.();
             }
         });
@@ -634,7 +679,7 @@ export function shareCliStream({
             killed = true;
             finish({ code: null, cancelled: true });
         },
-        // The broker serializes marked snapshot captures before assigning the next position.
+        // onStart begins the capture when granted and holds the mark until its promise settles.
         mark(onStart) {
             if (!ready || finished || killed) return null;
             const id = ++nextMark;
@@ -647,7 +692,7 @@ export function shareCliStream({
                 send(socket, { mark: id });
             });
         },
-        // Publishes an authoritative snapshot taken after `mark()` to the broker and its subscribers.
+        // Publish the snapshot captured by onStart to the broker and its subscribers.
         reconcile(since, resources) {
             if (!ready || finished || killed || !Number.isSafeInteger(since) || !isResourceSnapshot(resources)) return false;
             const prefix = '{"reconcile":{"chunk":[';
@@ -750,7 +795,8 @@ export function createSharedCliRunner(runner, {
                 const identity = JSON.stringify({
                     executable: pathKey(executable),
                     args: sharedArgs,
-                    cwd: args[0] === "ps" ? null : pathKey(options.cwd ?? process.cwd()),
+                    cwd: args[0] === "ps" && !cliDependsOnWorkingDirectory(command, environment)
+                        ? null : pathKey(options.cwd ?? process.cwd()),
                     environment: identityEnvironment,
                 });
                 subscription = shareCliStream({
@@ -785,6 +831,7 @@ export function createSharedCliRunner(runner, {
                     onLine: options.onLine,
                     onExit,
                     onReady: options.onReady,
+                    onReconciliationRequired: options.onReconciliationRequired,
                 });
             }, (error) => {
                 clearTimeout(timer);

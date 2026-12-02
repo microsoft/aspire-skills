@@ -27,9 +27,9 @@ and one `describe --follow` stream per AppHost through a local broker. Sharing
 requires the same Aspire CLI executable and the same `PATH`,
 `HOME`/`USERPROFILE`, `DOTNET_ROOT*`, and `ASPIRE_*` values, plus the same
 resolved temporary directory outside Windows (`TMPDIR`, `TMP`, or `TEMP`).
-Other variables come from the session that started the stream. On Unix, a panel in
-a different workspace falls back to polling for `ps` when the CLI path is relative
-or `PATH` contains a relative entry, even if an earlier entry resolves the CLI.
+Other variables come from the session that started the stream. When the CLI path
+or a `PATH` entry depends on the working directory, `ps` streams are shared only
+within that directory. A panel in a different workspace falls back to polling.
 `describe` streams also require the same hidden-resource setting. The
 canvas periodically reconciles running hosts with a one-shot `aspire ps`, and
 older CLIs without `--follow` fall back to polling. Opening the canvas never starts an
