@@ -1,20 +1,15 @@
 ---
 name: aspire-orchestration
 description: >-
-  **WORKFLOW SKILL** — Manage Aspire lifecycle in VS Code or the CLI.
-  WHEN: "start or stop my Aspire app", "aspire_apphost_start",
-  "aspire_apphost_stop", "notEditorOwned", "ambiguousSession", "aspire start",
-  "aspire stop", "aspire wait", resource restart, file-lock errors (MSB3491 or
-  CS2012), port conflicts, git worktrees, "--isolated", "aspire update --self",
-  "aspire update --migrate", "aspire describe --include-hidden", "aspire stop --force",
-  "aspire stop --force --volumes", integration discovery, default watch, or hot reload.
-  INVOKES: VS Code lifecycle tools first when exposed; Aspire CLI for readiness,
-  inspection, resource operations, isolated worktree starts, and allowed fallbacks.
-  DO NOT USE FOR: deploy/publish/destroy (aspire-deployment), logs/traces/metrics
-  (aspire-monitoring), terminal authoring/attach/tapes (aspire-terminals), or
-  AppHost code and resource wiring (aspireify).
-  FOR SINGLE OPERATIONS: Load the matching editor tool first; follow exact-target,
-  worktree-isolation, and stop-result rules.
+  **WORKFLOW SKILL** - Run and manage a local Aspire AppHost in the editor or CLI.
+  USE FOR: start, stop, wait for readiness, list AppHosts (`aspire ps`), inspect
+  resource state (`aspire describe`), restart or rebuild one resource, resolve
+  AppHost file locks or port conflicts, run in an isolated worktree, update the
+  Aspire CLI, or migrate legacy `apphost.ts` with `aspire update --migrate`.
+  DO NOT USE FOR: root-causing a slow or unhealthy running app, telemetry setup
+  (aspire-monitoring), deployment (aspire-deployment), terminal automation
+  (aspire-terminals), or editing the resource graph (aspireify).
+  INVOKES: VS Code AppHost lifecycle tools and the Aspire CLI.
 license: MIT
 metadata:
   author: Microsoft
@@ -125,7 +120,7 @@ its filesystem path first.
 | Situation | ✅ ALWAYS Do | ❌ NEVER Do |
 |-----------|-------------|------------|
 | Start an Aspire app | `aspire_apphost_start` with mode `run` and the exact selected `appHostPath` when available; in a git worktree, use `aspire start --non-interactive --isolated --apphost <filesystem-path>` even when `aspire_apphost_start` is available | `dotnet run` on AppHost |
-| Wait for resource ready | `aspire wait <resource>` | `curl` / HTTP polling loops |
+| Wait for readiness | `aspire wait <resource>` for one resource, `aspire wait --all` for the whole app | `curl` / HTTP polling loops |
 | Code changed in a resource | Prefer resource commands, runtime watch/HMR, dashboard actions, or IDE-managed debugging | `dotnet build` against locked files |
 | Task complete | `aspire_apphost_stop` with the exact selected `appHostPath` when available; follow its result matrix | Use an unapproved CLI fallback |
 | Check running AppHosts | `aspire ps` | Manual process inspection |
@@ -145,10 +140,12 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 
 1. Confirm workspace is Aspire — identify the AppHost
 2. If the workspace is a git worktree, resolve the selected AppHost to a filesystem project path and use `aspire start --non-interactive --isolated --apphost <filesystem-path>` even when `aspire_apphost_start` is available, because the editor tool cannot request isolation. Otherwise, start with `aspire_apphost_start` in mode `run` using the exact selected `appHostPath` when available; if that tool is unavailable, resolve the selected AppHost to a filesystem project path and use `aspire start --non-interactive --apphost <filesystem-path>`
-3. `aspire wait <resource>` before interacting with any resource
-4. `aspire describe` to inspect state, then work
-5. If AppHost code changed, restart through the same lifecycle routing; if only one resource changed, prefer the resource's commands/watch/HMR/debug workflow
-6. Stop with `aspire_apphost_stop` using the exact selected `appHostPath` when available; use `aspire stop --non-interactive --apphost <filesystem-path>` only for the documented fallback outcomes
+3. Use `aspire wait --all --non-interactive --apphost <filesystem-path>` for whole-app
+   readiness, or pass only the needed resource names instead of `--all`. Use
+   `aspire describe` for unknown names or more state and endpoint details. If
+   `aspire wait --help` lacks batch support, wait for each needed resource separately.
+4. If AppHost code changed, restart through the same lifecycle routing; if only one resource changed, prefer the resource's commands/watch/HMR/debug workflow
+5. Stop with `aspire_apphost_stop` using the exact selected `appHostPath` when available; use `aspire stop --non-interactive --apphost <filesystem-path>` only for the documented fallback outcomes
 
 ## Quick Reference
 
@@ -158,6 +155,7 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 | Start app (human) | `aspire run` (foreground, dashboard) |
 | Stop app | `aspire_apphost_stop` (exact selected `appHostPath`); result-matrix fallback: `aspire stop --non-interactive --apphost <filesystem-path>` |
 | Wait for resource | `aspire wait <resource>` |
+| Wait for the whole app | `aspire wait --all` (skips hidden resources and explicit-start resources that are not starting or running) |
 | List running AppHosts | `aspire ps` |
 | Check resource status | `aspire describe` |
 | Show hidden resources (proxies, helpers, migrations) | `aspire describe --include-hidden` |
@@ -190,7 +188,6 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 | Environment issues | Missing SDK or tools | `aspire doctor` to diagnose |
 | JSON parse failure from `aspire start` | Mixed human/JSON output ([#15843](https://github.com/microsoft/aspire/issues/15843)) | Strip non-JSON lines before parsing |
 | `aspire ps` hangs | AppHost on breakpoint ([#15576](https://github.com/microsoft/aspire/issues/15576)) | Use timeout, check AppHost process |
-| `aspire agent init` fails | Non-interactive terminal ([#16264](https://github.com/microsoft/aspire/issues/16264)) | Run from standard terminal |
 | Docker daemon unavailable | Container-backed resources fail to start | Start Docker Desktop, then restart through the lifecycle routing above |
 | Multiple AppHosts detected | Wrong AppHost targeted | Use `--apphost <filesystem-path>` to specify explicitly |
 
@@ -240,7 +237,8 @@ The same rule applies to any "file in use", "cannot access the file", or
 | Lifecycle hooks (`SubscribeBeforeStart`, `SubscribeAfterResourcesCreated`, BeforeStart pipeline phase) | → `aspireify` skill |
 | Endpoint authoring (`WithEndpoint` updates, `ExcludeReferenceEndpoint` flag) | → `aspireify` skill |
 | Deploy, publish, pipeline steps, `aspire destroy` | → `aspire-deployment` skill |
-| Logs, traces, metrics, dashboard, `aspire dashboard run` | → `aspire-monitoring` skill |
+| Root-cause a running local app that is slow, failing, or unhealthy | → `aspire-diagnose` skill |
+| Telemetry export, standalone dashboard, or browser telemetry | → `aspire-monitoring` skill |
 | Deployed app diagnostics | → `azure-diagnostics` skill (azure-skills) |
 
 ## Runtime Settings And Environment
@@ -310,5 +308,7 @@ Safety guardrails from this plugin ALWAYS apply.
 - [safety-guardrails.md](references/safety-guardrails.md) — Detailed rules and recovery patterns
 - [detection.md](references/detection.md) — Project fingerprinting
 - [app-commands.md](references/app-commands.md) — App lifecycle and bootstrap commands
+- [aspire-13-3-breaking-changes.md](references/aspire-13-3-breaking-changes.md) — Aspire 13.3 migration rules
+- [aspire-13-5-breaking-changes.md](references/aspire-13-5-breaking-changes.md) — Aspire 13.5 CLI and AppHost compatibility
 - [resource-management.md](references/resource-management.md) — Resource wait, restart, and operations
 - [agent-workflows.md](references/agent-workflows.md) — Common agent investigation, integration, TypeScript, Go, and handoff workflows

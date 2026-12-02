@@ -72,7 +72,7 @@ package use the same release family. Do not mix incompatible package versions.
 | Dev tunnel region | Use normalized names such as `DevTunnelRegion.UKSouth` and `SoutheastAsia`. |
 
 For all 13.5 breaking changes and patch caveats, see
-[aspire-13-5-breaking-changes.md](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire/references/aspire-13-5-breaking-changes.md).
+[aspire-13-5-breaking-changes.md](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire-orchestration/references/aspire-13-5-breaking-changes.md).
 
 ### Check what integrations auto-manage
 

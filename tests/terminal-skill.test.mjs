@@ -122,7 +122,7 @@ test("dashboard guidance supports the discovery rubrics and separates log invest
   assert.match(repl, /separate authenticated client in the terminal dock/);
   assert.match(reference, /separate resource shell needs an\s+explicitly configured command/);
   assert.match(terminal, /navigating between\s+the dashboard Terminal and Console logs views/);
-  assert.match(terminal, /retrieving or investigating\s+console logs, traces, or browser telemetry \(aspire-monitoring\)/);
+  assert.match(terminal, /ordinary console logs, traces, or browser telemetry \(aspire-monitoring\)/);
   assert.match(monitoring, /navigating between\s+Terminal and Console logs views \(aspire-terminals\)/);
 
   const logs = spec.stimuli.find(item => item.name === "terminal-worker-logs-monitoring");
@@ -184,7 +184,7 @@ test("tape reference distinguishes upstream syntax, output formats and unsupport
 });
 
 test("terminal authoring handoffs no longer declare aspireify as the owner", () => {
-  for (const name of ["aspire", "aspireify", "aspire-orchestration", "aspire-monitoring"]) {
+  for (const name of ["aspireify", "aspire-orchestration", "aspire-monitoring"]) {
     assert.ok(read(`skills/${name}/SKILL.md`).includes("aspire-terminals"));
   }
   const wiring = parse(read("skills/aspireify/evals/eval.yaml"));
@@ -198,7 +198,7 @@ test("terminal guidance scopes feature enablement to Aspire 13.5", () => {
   for (const path of [
     "skills/aspire-terminals/SKILL.md",
     "skills/aspire-terminals/references/automation-and-cli.md",
-    "skills/aspire/references/aspire-13-5-breaking-changes.md"
+    "skills/aspire-orchestration/references/aspire-13-5-breaking-changes.md"
   ]) {
     const contents = read(path);
     assert.match(contents, /Aspire 13\.5|13\.5 CLI/);

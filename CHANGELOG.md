@@ -5,6 +5,8 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
 ### Changed
+- Removed the catch-all `aspire` skill. The focused skills are selected directly
+  for setup, wiring, lifecycle, migration, deployment, telemetry, or terminal tasks.
 - Aspireify identifies external dependencies and explains how each is handled.
   It preserves existing client behavior, supports confirmation in chat when the
   canvas is unavailable, and reports unresolved dependencies at hand-off.

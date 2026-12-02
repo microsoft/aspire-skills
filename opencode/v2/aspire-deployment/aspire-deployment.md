@@ -1,6 +1,14 @@
 ---
 name: aspire-deployment
-description: "**WORKFLOW SKILL** — Deploy Aspire apps from AppHost models to Docker Compose, Kubernetes, Azure, AWS, or preview Radius. WHEN: \"deploy Aspire app\", \"publish Aspire artifacts\", \"deploy to Azure Container Apps\", \"generate Kubernetes artifacts\", \"deploy to Radius\", \"tear down Aspire deployment\". INVOKES: aspire CLI, Aspire docs, target cloud/container CLIs. FOR SINGLE OPERATIONS: use generic Azure, Kubernetes, Docker, AWS, or Radius tools only when no Aspire AppHost exists."
+description: >-
+  **WORKFLOW SKILL** - Publish, deploy, or tear down an Aspire app from its AppHost.
+  USE FOR: `aspire publish`, `aspire deploy`, `aspire destroy`, deployment pipeline
+  steps (`aspire do`), or generating and validating production artifacts for Docker
+  Compose, Kubernetes, Azure, AWS, or Radius.
+  DO NOT USE FOR: starting an AppHost for local development (aspire-orchestration),
+  wiring its application resources (aspireify), or retrieving telemetry from an
+  already deployed app (aspire-monitoring).
+  INVOKES: Aspire CLI, Aspire docs, and target cloud/container CLIs.
 license: MIT
 metadata:
   author: Microsoft
@@ -223,7 +231,7 @@ Use `aspire secret list` for AppHost user secrets when appropriate, but do not p
 - [references/javascript.md](references/javascript.md) - JavaScript app deployment models, including Vite/static assets, Node/SSR servers, Next.js, and gateway/backend serving patterns.
 - [references/cicd.md](references/cicd.md) - CI/CD and GitHub Actions workflow guidance for Aspire publish/deploy, parameters, secrets, registry auth, and cloud auth.
 - [references/preflight.md](references/preflight.md) - Common preflight, preview, parameter, destroy, and validation checklist.
-- [aspire-13-5-breaking-changes.md](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire/references/aspire-13-5-breaking-changes.md) - 13.5 package, API, and CLI migration rules.
+- [aspire-13-5-breaking-changes.md](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire-orchestration/references/aspire-13-5-breaking-changes.md) - 13.5 package, API, and CLI migration rules.
 
 ## Agent execution
 

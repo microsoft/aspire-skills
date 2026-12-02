@@ -1,19 +1,14 @@
 ---
 name: aspire-project-v2-migration
 description: >-
-  **WORKFLOW SKILL** - Safely migrates eligible Aspire 13.6+ AppHosts from legacy
-  ProjectResource APIs to experimental DotnetProjectResource APIs after a
-  per-resource assessment and explicit approval of exact edits.
-  USE FOR: assess or migrate existing AddProject, addProject, AddCSharpApp,
-  addCSharpApp, or AddBlazorGateway resources to Project v2; migrate
-  ProjectResource to DotnetProjectResource; clean up the resulting obsolete
-  AppHost ProjectReference edges.
-  DO NOT USE FOR: upgrading Aspire versions, creating/wiring a new AppHost,
-  Azure Functions migration, generic source modernization, ordinary C# resource
-  wiring or adding a new AddProject resource (use aspireify), publishing,
-  or build/lifecycle diagnostics.
-  INVOKES: Aspire docs/API lookup, aspire add/restore/start/wait, AppHost and package edits.
-  FOR SINGLE OPERATIONS: Assess first; never edit from a generic migration request alone.
+  **WORKFLOW SKILL** - Assess and migrate existing AppHost resources to Project v2.
+  USE FOR: replace legacy `ProjectResource` APIs (`AddProject`, `addProject`,
+  `AddCSharpApp`, `addCSharpApp`, or a Blazor gateway) with `DotnetProjectResource`
+  APIs, or remove AppHost project references made obsolete by that migration.
+  Assess eligibility first and obtain explicit approval of exact edits.
+  DO NOT USE FOR: adding new resources or ordinary wiring (aspireify), upgrading
+  Aspire or migrating `apphost.ts` (aspire-orchestration), or Azure Functions migration.
+  INVOKES: Aspire API lookup, then approved AppHost and package edits and validation.
 license: MIT
 metadata:
   author: Microsoft
