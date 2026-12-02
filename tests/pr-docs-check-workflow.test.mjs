@@ -8,15 +8,15 @@ const workflowText = readFileSync(
   "utf8"
 );
 const workflow = parse(/^---\r?\n([\s\S]*?)\r?\n---/.exec(workflowText)[1]);
-const resolverStep = workflow.jobs["resolve-source-pr"].steps.find(
-  step => step.name === "Find merged source PR for the main commit"
+const resolverStep = workflow.jobs.resolve_source_pr.steps.find(
+  step => step.name === "Resolve source PR"
 );
 const notificationStep = workflow.jobs["notify-source-pr"].steps.find(
   step => step.name === "Report documentation outcome on source PR"
 );
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
-async function runSourceResolver(pullRequests, commitSha = "merge-sha") {
+async function runSourceResolver(pullRequests, commitSha = "merge-sha", dispatch) {
   const outputs = {};
   const failures = [];
   const notices = [];
@@ -28,6 +28,12 @@ async function runSourceResolver(pullRequests, commitSha = "merge-sha") {
           request = value;
           return { data: pullRequests };
         }
+      },
+      pulls: {
+        get: async value => {
+          request = value;
+          return { data: { number: value.pull_number, title: `PR ${value.pull_number}` } };
+        }
       }
     }
   };
@@ -37,7 +43,11 @@ async function runSourceResolver(pullRequests, commitSha = "merge-sha") {
     setOutput: (name, value) => { outputs[name] = value; }
   };
   const context = { repo: { owner: "microsoft", repo: "aspire-skills" } };
-  const process = { env: { COMMIT_SHA: commitSha } };
+  const process = {
+    env: dispatch
+      ? { EVENT_NAME: "workflow_dispatch", INPUT_PR_NUMBER: dispatch }
+      : { COMMIT_SHA: commitSha, EVENT_NAME: "push" }
+  };
   const execute = new AsyncFunction("github", "core", "context", "process", resolverStep.with.script);
   await execute(github, core, context, process);
   return { failures, notices, outputs, request };
@@ -47,9 +57,9 @@ test("notification handles only requested draft PRs without issue fallback", () 
   assert.deepEqual(workflow.on.push.branches, ["main"]);
   assert.ok(workflow.on.workflow_dispatch);
   assert.equal(workflow.on.pull_request, undefined);
-  assert.match(workflow.jobs.agent.if, /resolve-source-pr\.outputs\.pr_number/);
+  assert.match(workflow.jobs.agent.if, /resolve_source_pr\.outputs\.pr_number/);
   assert.match(workflow.jobs["notify-source-pr"].if, /create_pull_request/);
-  assert.deepEqual(workflow.jobs["notify-source-pr"].needs, ["agent", "resolve-source-pr", "safe_outputs"]);
+  assert.deepEqual(workflow.jobs["notify-source-pr"].needs, ["agent", "resolve_source_pr", "safe_outputs"]);
   assert.equal(workflow["safe-outputs"]["create-pull-request"]["fallback-as-issue"], false);
 });
 
@@ -89,6 +99,16 @@ test("main pushes without a matching PR skip documentation analysis", async () =
   assert.deepEqual(result.outputs, {});
   assert.deepEqual(result.failures, []);
   assert.equal(result.notices.length, 1);
+});
+
+test("manual dispatch resolves the requested PR and rejects invalid numbers", async () => {
+  const result = await runSourceResolver([], undefined, "168");
+  assert.deepEqual(result.request, { owner: "microsoft", repo: "aspire-skills", pull_number: 168 });
+  assert.deepEqual(result.outputs, { pr_number: "168", pr_title: "PR 168" });
+
+  const invalid = await runSourceResolver([], undefined, "abc");
+  assert.deepEqual(invalid.outputs, {});
+  assert.deepEqual(invalid.failures, ["Invalid PR number: abc"]);
 });
 
 test("ambiguous merged PR matches fail instead of selecting arbitrarily", async () => {
