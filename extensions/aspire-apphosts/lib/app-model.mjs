@@ -14,7 +14,7 @@ const managedChildren = new Set();
 const exitKilledChildren = new Set();
 let childCleanupRegistered = false;
 
-// Follow streams stop with the provider. Explicit operations are not intentionally killed on exit.
+// Direct follow processes stop with the provider. Explicit operations are not intentionally killed on exit.
 function trackChild(child, { killOnExit = false } = {}) {
     managedChildren.add(child);
     if (killOnExit) exitKilledChildren.add(child);
@@ -229,6 +229,12 @@ export function psRecordStatus(record) {
         return null;
     }
     return typeof record.status === "string" && record.status.trim().toLowerCase() === "stopped" ? "stopped" : "running";
+}
+
+export function psRecordPid(record) {
+    if (record?.appHostPid == null) return undefined;
+    const pid = Number(record.appHostPid);
+    return Number.isInteger(pid) ? pid : undefined;
 }
 
 export function stableId(value) {
@@ -640,6 +646,11 @@ export function projectDescribePayload(payload) {
     return { resources, summary: summarizeResources(resources) };
 }
 
+export function isResourceSnapshot(resources) {
+    return Array.isArray(resources) && resources.every((resource) =>
+        isRecord(resource) && typeof resource.name === "string" && resource.name.trim().length > 0);
+}
+
 export function redactText(value, max = 64 * 1024, sensitiveValues = []) {
     let text = String(value ?? "");
     for (const sensitiveValue of [...new Set(sensitiveValues.map((item) => String(item ?? "")).filter(Boolean))]
@@ -1008,14 +1019,14 @@ export function normalizePsPayload(payload) {
             if (!appHostPath) {
                 return undefined;
             }
-            const appHostPid = Number(raw.appHostPid);
+            const appHostPid = psRecordPid(raw);
             return {
                 id: stableId(normalizePathKey(appHostPath)),
                 appHostPath: normalize(appHostPath),
                 displayName: appHostDisplayName(appHostPath),
                 status: optionalText(raw.status, 40)?.toLowerCase() === "stopped" ? "stopped" : "running",
                 sdkVersion: optionalText(raw.sdkVersion, 120),
-                appHostPid: Number.isInteger(appHostPid) ? appHostPid : undefined,
+                appHostPid,
                 dashboardUrl: optionalText(raw.dashboardUrl, 2000),
             };
         })

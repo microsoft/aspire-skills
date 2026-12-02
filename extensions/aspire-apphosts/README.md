@@ -27,9 +27,10 @@ and one `describe --follow` stream per AppHost through a local broker. Sharing
 requires the same Aspire CLI executable and the same `PATH`,
 `HOME`/`USERPROFILE`, `DOTNET_ROOT*`, and `ASPIRE_*` values, plus the same
 resolved temporary directory outside Windows (`TMPDIR`, `TMP`, or `TEMP`).
-Other variables come from the session that started the stream. A panel in a
-different workspace falls back to polling if its CLI path depends on the working
-directory. `describe` streams also require the same hidden-resource setting. The
+Other variables come from the session that started the stream. On Unix, a panel in
+a different workspace falls back to polling for `ps` when the CLI path is relative
+or `PATH` contains a relative entry, even if an earlier entry resolves the CLI.
+`describe` streams also require the same hidden-resource setting. The
 canvas periodically reconciles running hosts with a one-shot `aspire ps`, and
 older CLIs without `--follow` fall back to polling. Opening the canvas never starts an
 AppHost; Run, Stop, Deploy, Publish, and pipeline-step operations are explicit
@@ -46,8 +47,9 @@ within about 5 minutes, or when you select Refresh.
 
 When no canvas view is connected for about 10 seconds, the panel stops polling
 and releases its shared `ps` and `describe` stream subscriptions. A shared stream
-keeps running only while another panel or session subscribes to it. The panel
-resumes and refreshes when a view reconnects.
+keeps running only while another panel or session subscribes to it. The direct CLI
+process is stopped when the last subscriber leaves; wrappers can leave their own
+child processes running. The panel resumes and refreshes when a view reconnects.
 
 Closing the canvas stops polling, releases its shared stream subscriptions, and
 closes its listener after in-flight requests finish. It does not cancel an
@@ -97,9 +99,10 @@ bounded request bodies.
 
 Shared streams authenticate connections with a secret stored in the user's
 profile on Windows or a private temporary directory on Unix. Unix sockets are
-local; on Windows, named-pipe permissions and access to the secret also govern
-remote connections. Raw CLI data stays provider-side and is never exposed by
-the renderer's HTTP server.
+local; on Windows, the secret directory inherits its profile permissions, which
+the broker does not verify. Named-pipe permissions and access to the secret also
+govern remote connections. Raw CLI data stays provider-side and is never exposed
+by the renderer's HTTP server.
 
 ## Experience
 

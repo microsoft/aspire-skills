@@ -61,7 +61,7 @@ async function worker(t, directory, identity = "same-stream") {
 
 // Mirrors the broker's endpoint derivation so tests can reach or squat a stream's endpoint.
 function streamEndpoint(directory, secret, identity) {
-    const key = createHash("sha256").update(`v2\0${secret}\0${identity}`).digest("hex").slice(0, 32);
+    const key = createHash("sha256").update(`v3\0${secret}\0${identity}`).digest("hex").slice(0, 32);
     const endpoint = process.platform === "win32" ? `\\\\.\\pipe\\aspire-canvas-${key}` : join(directory, `${key}.sock`);
     return { key, endpoint };
 }
@@ -324,6 +324,99 @@ test("provider exit cleans up a CLI stream even if its subscription was not clos
     });
 });
 
+test("the last subscriber escalates when a follow process ignores SIGTERM", {
+    timeout: 10_000, skip: process.platform === "win32",
+}, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    let childExit;
+    let ready = false;
+    const handle = shareCliStream({
+        directory, identity: "stubborn-follow", kind: "describe",
+        start(options) {
+            return streamProcess(process.execPath, ["-e", `
+                process.on("SIGTERM",()=>{});
+                console.log(JSON.stringify({name:"api"}));
+                setInterval(()=>{},1000);
+            `], { ...options, onExit(result) { childExit = result; options.onExit(result); } });
+        },
+        onLine: () => { ready = true; },
+    });
+    t.after(async () => {
+        handle.kill();
+        await waitUntil(() => childExit);
+        await rm(directory, { recursive: true, force: true });
+    });
+    await waitUntil(() => ready);
+    handle.kill();
+    await waitUntil(() => childExit, 5_000);
+    assert.equal(childExit.code, null);
+});
+
+test("SIGTERM on the provider stops its active follow process", {
+    timeout: 15_000, skip: process.platform === "win32",
+}, async (t) => {
+    const providerUrl = new URL("../extensions/aspire-apphosts/extension.mjs", import.meta.url).href;
+    const child = spawn(process.execPath, ["--experimental-vm-modules", "--input-type=module", "-e", `
+        import { readFile } from "node:fs/promises";
+        import { SourceTextModule, SyntheticModule } from "node:vm";
+        const providerUrl = ${JSON.stringify(providerUrl)};
+        const original = await import(new URL("./lib/app-model.mjs", providerUrl));
+        let canvas;
+        const runner = {
+            run: async () => ({ ok: true, code: 0, stdout: "[]", stderr: "" }),
+            stream: (_args, options) => {
+                const handle = original.streamProcess(process.execPath, [
+                    "-e", "console.log(process.pid);setInterval(()=>{},1000)"
+                ], {
+                    ...options,
+                    onLine(line) { process.send({ pid: Number(line) }); options.onLine(line); },
+                });
+                queueMicrotask(() => options.onReady?.());
+                return handle;
+            },
+        };
+        const sdk = {
+            createCanvas: (value) => value,
+            CanvasError: class extends Error {},
+            joinSession: async (value) => { canvas = value.canvases[0]; return { log() {} }; },
+        };
+        const module = new SourceTextModule(await readFile(new URL(providerUrl), "utf8"), {
+            identifier: providerUrl,
+            initializeImportMeta(meta) { meta.url = providerUrl; },
+        });
+        await module.link(async (specifier) => {
+            const exports = specifier === "@github/copilot-sdk/extension" ? sdk
+                : specifier === "./lib/app-model.mjs" ? { ...original, createAspireCliRunner: () => runner }
+                    : specifier === "./lib/shared-stream.mjs" ? { createSharedCliRunner: (value) => value }
+                        : await import(specifier.startsWith("node:") ? specifier : new URL(specifier, providerUrl));
+            return new SyntheticModule(Object.keys(exports), function () {
+                for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
+            });
+        });
+        await module.evaluate();
+        await canvas.open({ instanceId: "test", input: { viewMode: "global" }, session: { workingDirectory: process.cwd() } });
+    `], { stdio: ["ignore", "ignore", "pipe", "ipc"] });
+    let pid;
+    let stderr = "";
+    child.on("message", (value) => { pid = value.pid; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    t.after(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        if (pid) {
+            try { process.kill(pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+        }
+    });
+    await waitUntil(() => pid || child.exitCode !== null);
+    assert.ok(pid, stderr);
+    const exited = new Promise((done) => child.once("exit", done));
+    child.kill("SIGTERM");
+    await exited;
+    await waitUntil(() => {
+        try { process.kill(pid, 0); return false; } catch (error) { return error.code === "ESRCH"; }
+    });
+    pid = null;
+});
+
 test("IPC refuses unauthenticated consumers and does not expose cached resources", { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "acs-"));
     const messages = [];
@@ -392,7 +485,7 @@ test("ps replay keeps only the latest run and never resurrects stopped AppHosts"
     assert.deepEqual(lines[1].map(({ appHostPid, status }) => ({ appHostPid, status })), [
         { appHostPid: 2, status: "running" },
     ]);
-    publish({ appHostPid: 2, status: "stopped" });
+    publish({ appHostPid: "2", status: "stopped" });
     subscribe(2);
     await waitUntil(() => ready === 3);
     assert.deepEqual(lines[2], [], "the broker must not replay removed hosts to a late subscriber");
@@ -493,6 +586,7 @@ test("authoritative describe reconciliation removes stale replay for every subsc
     subscribe(1);
     await waitUntil(() => ready === 2);
     const since = await handles[0].mark();
+    assert.equal(handles[0].reconcile(since, [{ error: "bad resource" }]), false);
     assert.equal(since, 4);
     publish({ name: "db", state: "Finished" });
     await waitUntil(() => lines[0].some((line) => line.state === "Finished"));
@@ -517,6 +611,31 @@ test("authoritative describe reconciliation removes stale replay for every subsc
     await waitUntil(() => lines[0].length > count);
     assert.deepEqual(lines[0].at(-1).resources.map(({ name }) => name), ["api"],
         "a later full stream snapshot must keep its deletions");
+});
+
+test("an invalid streamed resource snapshot fails without broadcasting a reset", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    let publish;
+    let ready = false;
+    const lines = [];
+    const exits = [];
+    const handle = shareCliStream({
+        directory, identity: "invalid-describe-snapshot", kind: "describe",
+        start({ onLine }) {
+            publish = (value) => onLine(JSON.stringify(value));
+            publish({ name: "api", state: "Running" });
+            return { kill() {} };
+        },
+        onLine: (line) => lines.push(JSON.parse(line)),
+        onExit: (result) => exits.push(result),
+        onReady: () => { ready = true; },
+    });
+    t.after(async () => { handle.kill(); await rm(directory, { recursive: true, force: true }); });
+    await waitUntil(() => ready);
+    publish({ resources: [{ error: "bad resource" }] });
+    await waitUntil(() => exits.length > 0);
+    assert.match(exits[0].error, /invalid resource snapshot/);
+    assert.deepEqual(lines, [{ name: "api", state: "Running" }]);
 });
 
 test("authoritative describe reconciliation above one frame is chunked and still removes stale replay", { timeout: 20_000 }, async (t) => {
@@ -781,7 +900,39 @@ test("an authoritative snapshot started before one already applied cannot restor
     assert.equal(snapshots(1).length, 1, "a dropped snapshot is not broadcast");
 });
 
-test("the broker starts marked snapshots in order and releases a disconnected starter", { timeout: 10_000 }, async (t) => {
+test("the broker serializes marked snapshot captures", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    let ready = 0;
+    let firstStarted = false;
+    let secondStarted = false;
+    let releaseFirst;
+    const held = new Promise((resolve) => { releaseFirst = resolve; });
+    const handles = Array.from({ length: 2 }, () => shareCliStream({
+        directory, identity: "describe-mark-capture-order", kind: "describe",
+        start: () => ({ kill() {} }),
+        onReady: () => { ready++; },
+    }));
+    t.after(async () => {
+        releaseFirst();
+        for (const handle of handles) handle.kill();
+        await rm(directory, { recursive: true, force: true });
+    });
+    await waitUntil(() => ready === 2);
+    const first = handles[0].mark(() => { firstStarted = true; return held; });
+    await waitUntil(() => firstStarted);
+    const second = handles[1].mark(() => { secondStarted = true; });
+    await delay(100);
+    assert.equal(secondStarted, false, "the next capture must wait until the first completes");
+    releaseFirst();
+    const firstMark = await first;
+    const secondMark = await second;
+    assert.ok(secondMark > firstMark);
+    assert.equal(secondStarted, true);
+    await assert.rejects(handles[0].mark(async () => { throw new Error("capture failed"); }), /capture failed/);
+    assert.ok(await handles[1].mark() > secondMark, "a failed capture must release the next mark");
+});
+
+test("the broker releases a disconnected marked snapshot", { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "acs-"));
     const identity = "describe-mark-start-order";
     let ready = false;

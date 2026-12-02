@@ -34,12 +34,14 @@ import {
     discoverConfiguredAppHosts,
     extractJsonPayload,
     isPathWithin,
+    isResourceSnapshot,
     mapWithConcurrency,
     normalizeLsPayload,
     normalizePsPayload,
     optionalFlagIsUnsupported,
     parseLegacyPipelineSteps,
     pathKey,
+    psRecordPid,
     psRecordStatus,
     projectDescribePayload,
     redactAbsolutePaths,
@@ -65,6 +67,7 @@ const UI_ROOT = fileURLToPath(UI_DIR);
 const POLL_INTERVAL_MS = 30_000;
 const VIEWER_IDLE_GRACE_MS = 10_000;
 const STREAM_PUBLISH_DEBOUNCE_MS = 200;
+const MAX_RECONCILE_BUFFER_BYTES = 4 * 1024 * 1024;
 const STREAM_RESTART_DELAY_MS = 1_000;
 const STREAM_MAX_RESTART_DELAY_MS = 60_000;
 const STREAM_MAX_FAILURES = 3;
@@ -113,9 +116,9 @@ function log(message, level = "info") {
     }
 }
 
-function streamExitReason(code, error) {
+function streamExitReason(entry, code, error) {
     const message = typeof error === "string" ? error : error?.message;
-    if (message) return clampText(message, 300);
+    if (message) return clampText(entry ? privateError(entry, message) : redactAbsolutePaths(redactText(message, 4000)), 300);
     return code ?? "no exit code";
 }
 
@@ -242,6 +245,7 @@ function readJsonBody(req) {
                 fail(error);
             }
         });
+        req.once("aborted", () => fail(new Error("Request body was cancelled.")));
     });
 }
 
@@ -549,12 +553,15 @@ function publicState(entry) {
 }
 
 function isNoLogoUnsupported(result) {
-    const output = `${result.stderr ?? ""}\n${result.stdout ?? ""}`;
-    return /unrecognized command or argument ['"]?--nologo|--nologo.+(?:unknown|unrecognized)/i.test(output);
+    return optionalFlagIsUnsupported(result, "--nologo");
 }
 
 function rememberUnsupportedStreamFlags(flags, line, candidates) {
     if (!/unrecognized|unknown|unsupported|not supported|not a valid|not found/i.test(line)) return;
+    try {
+        const data = JSON.parse(line);
+        if (psRecordStatus(data) || typeof data?.name === "string" || Array.isArray(data?.resources)) return;
+    } catch { /* diagnostic text is not JSON */ }
     const result = { stdout: line };
     for (const flag of candidates) {
         if (flag === "--nologo" ? isNoLogoUnsupported(result) : optionalFlagIsUnsupported(result, flag)) {
@@ -944,7 +951,8 @@ async function describeAppHost(entry, record, previousModel, onPayload) {
         "--include-disabled-commands",
     );
 
-    if (!result.ok || (!Array.isArray(result.data) && !Array.isArray(result.data?.resources))) {
+    const resources = Array.isArray(result.data) ? result.data : result.data?.resources;
+    if (!result.ok || !isResourceSnapshot(resources)) {
         const error = privateError(
             entry,
             result.error || "The running AppHost did not return a resource model.",
@@ -1026,9 +1034,10 @@ function mergePsRecord(snapshot, record) {
     if (!status) return false;
     const key = pathKey(record.appHostPath);
     if (status === "stopped") {
-        const previousPid = snapshot.get(key)?.appHostPid;
-        return previousPid != null && record.appHostPid != null
-            && previousPid === record.appHostPid && snapshot.delete(key);
+        const previousPid = psRecordPid(snapshot.get(key));
+        const currentPid = psRecordPid(record);
+        return previousPid != null && currentPid != null
+            && previousPid === currentPid && snapshot.delete(key);
     }
     if (JSON.stringify(snapshot.get(key)) === JSON.stringify(record)) return false;
     snapshot.set(key, record);
@@ -1076,7 +1085,7 @@ async function startPsStream() {
             if (!psDiscovery.snapshot) return;
             const previous = psDiscovery.snapshot.get(pathKey(record.appHostPath));
             const ambiguousStop = psRecordStatus(record) === "stopped" && previous
-                && (previous.appHostPid == null || record.appHostPid == null);
+                && (psRecordPid(previous) == null || psRecordPid(record) == null);
             if (ambiguousStop) psDiscovery.snapshotAt = 0;
             if (!mergePsRecord(psDiscovery.snapshot, record) && !ambiguousStop) return;
             if (psDiscovery.publishTimer) return;
@@ -1117,7 +1126,7 @@ async function startPsStream() {
                     void startPsStream();
                 }, delay);
                 psDiscovery.restartTimer.unref?.();
-                log(`Aspire running-host stream disconnected (${streamExitReason(code, error)}); retrying with backoff.`, "warning");
+                log(`Aspire running-host stream disconnected (${streamExitReason(psDiscovery.entries.values().next().value, code, error)}); retrying with backoff.`, "warning");
             }
             refreshPsSubscribers();
         },
@@ -1202,7 +1211,7 @@ async function runningAppHosts(entry, authoritative) {
         && Date.now() - psDiscovery.snapshotAt < POLL_INTERVAL_MS / 2) {
         return { ok: true, data: [...psDiscovery.snapshot.values()] };
     }
-    if (shared && psDiscovery.snapshotPromise) {
+    while (shared && psDiscovery.snapshotPromise) {
         const pending = psDiscovery.snapshotPromise;
         const result = await pending;
         if (!authoritative) return result;
@@ -1210,7 +1219,7 @@ async function runningAppHosts(entry, authoritative) {
     }
 
     const pending = loadRunningAppHosts(entry, shared);
-    if (shared && !authoritative && psDiscovery.handle) psDiscovery.snapshotPromise = pending;
+    if (shared && psDiscovery.handle) psDiscovery.snapshotPromise = pending;
     try {
         return await pending;
     } finally {
@@ -1255,18 +1264,20 @@ async function loadRunningAppHosts(entry, shared) {
                 return result;
             }
             const snapshot = new Map();
-            for (const record of [...result.data, ...seed]) mergePsRecord(snapshot, record);
+            for (const record of result.data) mergePsRecord(snapshot, record);
+            let overlappingEvent = false;
+            for (const record of seed) overlappingEvent = mergePsRecord(snapshot, record) || overlappingEvent;
             const previous = psDiscovery.snapshot;
             psDiscovery.snapshot = snapshot;
             psDiscovery.snapshotAt = Date.now();
             psDiscovery.snapshotResult = null;
             const ambiguousStop = seed.some((record) => psRecordStatus(record) === "stopped"
                 && snapshot.has(pathKey(record.appHostPath))
-                && (record.appHostPid == null || snapshot.get(pathKey(record.appHostPath))?.appHostPid == null));
-            if (ambiguousStop) psDiscovery.snapshotAt = 0;
+                && (psRecordPid(record) == null || psRecordPid(snapshot.get(pathKey(record.appHostPath))) == null));
+            if (overlappingEvent || ambiguousStop) psDiscovery.snapshotAt = 0;
             if (previous && (previous.size !== snapshot.size
                 || [...snapshot].some(([key, value]) => JSON.stringify(previous.get(key)) !== JSON.stringify(value)))
-                || ambiguousStop) {
+                || overlappingEvent || ambiguousStop) {
                 refreshPsSubscribers();
             }
             return { ...result, data: [...snapshot.values()] };
@@ -1307,6 +1318,7 @@ function mergeStreamLine(state, line) {
         return false;
     }
     const snapshot = Array.isArray(payload?.resources);
+    if (snapshot && !isResourceSnapshot(payload.resources)) return false;
     return mergeStreamResources(state, snapshot ? payload.resources : [payload], snapshot);
 }
 
@@ -1418,10 +1430,15 @@ function requestInitialReplayRefresh(entry) {
 
 function reconcileInitialReplay(entry, state) {
     const initial = entry.hostModels.get(state.record.id);
-    if (!initial || initial.error || !state.resources.size) return;
+    if (!initial || initial.error) return;
     const replay = projectDescribePayload({ resources: [...state.resources.values()] });
     if (JSON.stringify(initial.resources) !== JSON.stringify(replay.resources)) {
-        requestInitialReplayRefresh(entry);
+        if (state.initialPending.size) {
+            state.needsReconciliation = true;
+            scheduleInitialStreamReconciliation(entry, state);
+        } else {
+            requestInitialReplayRefresh(entry);
+        }
     }
 }
 
@@ -1457,7 +1474,16 @@ async function startDescribeStream(entry, state) {
         onLine(line, sequence) {
             if (!isCurrent()) return;
             rememberUnsupportedStreamFlags(unsupportedOutput, line, ["--log-file", ...streamOptionalFlags]);
-            state.reconcileLines?.push({ line, sequence });
+            if (state.reconcileLines && !state.reconcileOverflow) {
+                state.reconcileBytes += Buffer.byteLength(line);
+                if (state.reconcileBytes > MAX_RECONCILE_BUFFER_BYTES) {
+                    state.reconcileLines = [];
+                    state.reconcileOverflow = true;
+                    state.needsReconciliation = true;
+                } else {
+                    state.reconcileLines.push({ line, sequence });
+                }
+            }
             if (!mergeStreamLine(state, line)) return;
             gotData = true;
             state.streamed = true;
@@ -1509,7 +1535,7 @@ async function startDescribeStream(entry, state) {
                 // Older CLIs without --follow, or a broken shared-stream broker, fall back to
                 // the polled one-shot describe.
                 state.disabled = true;
-                log(`Aspire resource stream for '${state.record.displayName ?? state.record.id}' failed ${state.failures} times (${streamExitReason(code, error)}); using periodic describe.`, "warning");
+                log(`Aspire resource stream for '${state.record.displayName ?? state.record.id}' failed ${state.failures} times (${streamExitReason(entry, code, error)}); using periodic describe.`, "warning");
                 return;
             }
             const delay = healthy
@@ -1566,7 +1592,7 @@ function syncDescribeStreams(entry, runningHosts) {
     for (const record of runningHosts) {
         let state = entry.describeStreams.get(record.id);
         if (!state) {
-            state = { record, handle: null, run: null, starting: false, resources: new Map(), raw: new Map(), model: null, streamed: false, restartTimer: null, initialSyncTimer: null, failures: 0, disabled: false };
+            state = { record, handle: null, run: null, starting: false, resources: new Map(), raw: new Map(), model: null, streamed: false, restartTimer: null, initialSyncTimer: null, failures: 0, disabled: false, needsReconciliation: false };
             entry.describeStreams.set(record.id, state);
         }
         state.record = record;
@@ -1663,7 +1689,7 @@ function reconcileCommandInputMetadata(entry) {
     });
 }
 
-async function performRefresh(entry, generation, showProgress, authoritative) {
+async function performRefresh(entry, generation, showProgress, authoritative, authoritativeAppHostId) {
     const viewMode = entry.viewMode;
     if (showProgress) {
         publishState(entry, {
@@ -1716,30 +1742,46 @@ async function performRefresh(entry, generation, showProgress, authoritative) {
             async (record) => {
                 const stream = entry.describeStreams.get(record.id);
                 const streamModel = stream?.model;
-                if (streamModel && !authoritative) return [record.id, streamModel];
+                const refreshStream = stream?.needsReconciliation || (authoritativeAppHostId
+                    ? record.id === authoritativeAppHostId
+                    : authoritative);
+                if (streamModel && !refreshStream) return [record.id, streamModel];
+                const reconcileStream = stream?.handle
+                    && (streamModel || (refreshStream && entry.hostModels.has(record.id)));
                 const describe = () => describeAppHost(
                     entry,
                     record,
                     entry.hostModels.get(record.id),
-                    streamModel ? (payload) => streamSnapshots.set(record.id, payload) : undefined,
+                    reconcileStream ? (payload) => streamSnapshots.set(record.id, payload) : undefined,
                 );
                 let modelPromise;
-                if (streamModel) {
+                if (reconcileStream) {
                     stream.reconcileLines = [];
+                    stream.reconcileBytes = 0;
+                    stream.reconcileOverflow = false;
                     reconciling.set(record.id, stream);
                     const handle = stream.handle;
+                    const capture = () => {
+                        modelPromise = describe().then((model) => {
+                            stream.reconcileMark.capturedLines = stream.reconcileLines.length;
+                            return model;
+                        });
+                        return modelPromise;
+                    };
                     const mark = handle?.mark?.((since) => {
                         stream.reconcileMark = { handle, since };
-                        modelPromise = describe();
+                        return capture();
                     }) ?? null;
                     if (mark !== null) await mark;
                     if (!modelPromise) {
                         stream.reconcileMark = { handle, since: null };
+                        capture();
                     }
                 }
                 const model = await (modelPromise ?? describe());
                 if (model.error && streamModel && entry.describeStreams.get(record.id) === stream) {
-                    stream.model = { ...streamModel, stale: true, error: model.error };
+                    stream.needsReconciliation = true;
+                    stream.model = { ...stream.model, stale: true, error: model.error };
                     return [record.id, stream.model];
                 }
                 return [record.id, model];
@@ -1748,27 +1790,37 @@ async function performRefresh(entry, generation, showProgress, authoritative) {
         if (!entry.generation.isCurrent(generation) || entry.closed || entry.viewMode !== viewMode) {
             return;
         }
+        const models = new Map(modelEntries);
         for (const [id, payload] of streamSnapshots) {
             const state = reconciling.get(id);
-            if (!state?.model || entry.describeStreams.get(id) !== state) continue;
+            if (!state || entry.describeStreams.get(id) !== state) continue;
+            if (state.reconcileOverflow) {
+                const fallback = state.model ?? entry.hostModels.get(id);
+                if (fallback) models.set(id, fallback);
+                continue;
+            }
             const resources = Array.isArray(payload) ? payload : payload?.resources ?? [];
             mergeStreamResources(state, resources, true);
-            const { handle, since } = state.reconcileMark ?? {};
-            for (const item of state.reconcileLines) {
+            const { handle, since, capturedLines } = state.reconcileMark ?? {};
+            state.needsReconciliation = false;
+            for (const [index, item] of state.reconcileLines.entries()) {
                 if (!Number.isSafeInteger(since) || !Number.isSafeInteger(item.sequence) || item.sequence > since) {
                     mergeStreamLine(state, item.line);
+                    if (index < capturedLines) state.needsReconciliation = true;
                 }
             }
             state.model = projectStreamModel(state);
-            // Shared streams replay cached resources; reconcile them so other subscribers and
-            // later replays also drop resources this snapshot no longer reports.
+            // Reconcile shared replay; overlapping events are checked again on the next poll.
             if (since !== null && since !== undefined && handle && handle === state.handle) {
                 handle.reconcile?.(since, resources);
             }
         }
+        modelEntries = models;
     } finally {
         for (const state of reconciling.values()) {
             state.reconcileLines = null;
+            state.reconcileBytes = 0;
+            state.reconcileOverflow = false;
             state.reconcileMark = null;
         }
     }
@@ -1778,7 +1830,7 @@ async function performRefresh(entry, generation, showProgress, authoritative) {
     publishModels(entry, {
         candidates,
         runningHosts,
-        models: overlayStreamModels(entry, runningHosts, new Map(modelEntries)),
+        models: overlayStreamModels(entry, runningHosts, modelEntries),
     });
     syncDescribeStreams(entry, runningHosts);
 }
@@ -1819,7 +1871,7 @@ function publishModels(entry, { candidates, runningHosts, models }) {
     });
 }
 
-async function requestRefresh(entry, { force = false, authoritative = false } = {}) {
+async function requestRefresh(entry, { force = false, authoritative = false, authoritativeAppHostId = null } = {}) {
     if (entry.closed) {
         return publicState(entry);
     }
@@ -1832,12 +1884,12 @@ async function requestRefresh(entry, { force = false, authoritative = false } = 
         while (entry.refreshPromise && !entry.closed) {
             await entry.refreshPromise;
         }
-        return requestRefresh(entry, { force, authoritative });
+        return requestRefresh(entry, { force, authoritative, authoritativeAppHostId });
     }
 
     const generation = entry.generation.next();
     const showProgress = force || entry.state.status === "loading";
-    const refreshPromise = performRefresh(entry, generation, showProgress, authoritative);
+    const refreshPromise = performRefresh(entry, generation, showProgress, authoritative, authoritativeAppHostId);
     entry.refreshPromise = refreshPromise;
     try {
         await refreshPromise;
@@ -2092,7 +2144,7 @@ async function runResourceCommand(entry, request) {
             ),
     };
     broadcast(entry, { type: "command", phase: "completed", result: response });
-    await requestRefresh(entry, { force: true });
+    await requestRefresh(entry, { force: true, authoritativeAppHostId: record.id });
     return response;
 }
 
@@ -2299,7 +2351,7 @@ async function runAppHostOperation(entry, request) {
         };
     } finally {
         rebuildTreeForOperations(entry);
-        await requestRefresh(entry, { force: true, authoritative: true });
+        await requestRefresh(entry, { force: true, authoritative: true, authoritativeAppHostId: record.id });
     }
 }
 
@@ -2567,6 +2619,7 @@ async function handleRequest(entry, req, res) {
     }
 
     let body;
+    entry.pendingBodies.add(req);
     try {
         body = await readJsonBody(req);
     } catch (error) {
@@ -2580,6 +2633,8 @@ async function handleRequest(entry, req, res) {
             });
         }
         return sendJson(res, status, { ok: false, error: error.message });
+    } finally {
+        entry.pendingBodies.delete(req);
     }
 
     if (url.pathname === "/api/refresh") {
@@ -2785,6 +2840,7 @@ async function startServer(ctx) {
         pauseTimer: null,
         paused: false,
         describeStreams: new Map(),
+        pendingBodies: new Set(),
         streamPublishTimer: null,
         discoveryWarning: null,
         closed: false,
@@ -2862,6 +2918,7 @@ async function closeEntry(entry) {
         }
     }
     entry.clients.clear();
+    for (const req of entry.pendingBodies) req.destroy();
     await new Promise((resolveClose) => entry.server.close(() => resolveClose()));
 }
 

@@ -3,11 +3,12 @@ import { constants, linkSync, lstatSync, mkdirSync, openSync, readFileSync, clos
 import { createConnection, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { assertLocalAppHostPath, defaultAspireCliCommand, pathKey, psRecordStatus } from "./app-model.mjs";
+import { assertLocalAppHostPath, defaultAspireCliCommand, isResourceSnapshot, pathKey, psRecordPid, psRecordStatus } from "./app-model.mjs";
 
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 const MAX_REPLAY_BYTES = 16 * 1024 * 1024;
 const CONNECT_TIMEOUT_MS = 5_000;
+const MARK_TIMEOUT_MS = 120_000;
 const owners = new Map();
 const writers = new WeakMap();
 // Secrets and nonces are 32 random bytes in lowercase hex.
@@ -214,15 +215,17 @@ function cacheLine(cache, line, kind, bytes, seq) {
         if (!status) return { bytes, snapshot: false };
         const key = pathKey(value.appHostPath);
         const stopped = status === "stopped";
-        const previousPid = cache.has(key) ? JSON.parse(cache.get(key).text).appHostPid : null;
+        const previousPid = cache.has(key) ? psRecordPid(JSON.parse(cache.get(key).text)) : null;
+        const currentPid = psRecordPid(value);
         if (stopped && cache.has(key)
-            && (previousPid == null || value.appHostPid == null || previousPid !== value.appHostPid)) {
+            && (previousPid == null || currentPid == null || previousPid !== currentPid)) {
             return { bytes, snapshot: false };
         }
         set(key, stopped ? null : line);
     } else {
         const resources = value?.resources;
         if (Array.isArray(resources)) {
+            if (!isResourceSnapshot(resources)) return { bytes, snapshot: false, invalidSnapshot: true };
             cache.clear();
             bytes = 0;
         }
@@ -258,7 +261,7 @@ function ownStream(endpoint, key, secret, kind, start) {
                 const next = markQueue.shift();
                 if (next.socket.destroyed || !clients.has(next.socket)) continue;
                 marking = next;
-                markTimer = setTimeout(() => next.socket.destroy(), CONNECT_TIMEOUT_MS);
+                markTimer = setTimeout(() => next.socket.destroy(), MARK_TIMEOUT_MS);
                 markTimer.unref?.();
                 send(next.socket, { marked: next.id, seq: ++seq });
                 return;
@@ -349,8 +352,8 @@ function ownStream(endpoint, key, secret, kind, start) {
                         grantMark();
                         return;
                     }
-                    if (frame.markStarted !== undefined) {
-                        if (!marking || marking.socket !== socket || marking.id !== frame.markStarted) {
+                    if (frame.markFinished !== undefined) {
+                        if (!marking || marking.socket !== socket || marking.id !== frame.markFinished) {
                             throw new Error("Invalid shared Aspire stream mark release.");
                         }
                         releaseMark();
@@ -407,6 +410,11 @@ function ownStream(endpoint, key, secret, kind, start) {
                             if (stopped) return;
                             seq += 1;
                             const update = cacheLine(cache, line, kind, cacheBytes, seq);
+                            if (update.invalidSnapshot) {
+                                finish({ code: null, error: "The Aspire stream returned an invalid resource snapshot." });
+                                handle?.kill();
+                                return;
+                            }
                             cacheBytes = update.bytes;
                             if (update.snapshot) streamedSnapshotSince = seq;
                             if (overLimit()) return;
@@ -502,7 +510,7 @@ export function shareCliStream({
         let socketInfo;
         try {
             secret = sharedSecret(directory);
-            key = createHash("sha256").update(`v2\0${secret}\0${identity}`).digest("hex").slice(0, 32);
+            key = createHash("sha256").update(`v3\0${secret}\0${identity}`).digest("hex").slice(0, 32);
             endpoint = process.platform === "win32"
                 ? `\\\\.\\pipe\\aspire-canvas-${key}`
                 : unixEndpoint(directory, key);
@@ -556,18 +564,25 @@ export function shareCliStream({
                 else onLine?.(line, frame.seq);
             } else if (frame.marked !== undefined) {
                 const pending = pendingMarks.get(frame.marked);
-                if (!pending || !Number.isSafeInteger(frame.seq) || frame.seq < 0) {
+                if (!pending || pending.started || !Number.isSafeInteger(frame.seq) || frame.seq < 0) {
                     throw new Error("Invalid shared Aspire stream mark response.");
                 }
-                pendingMarks.delete(frame.marked);
-                clearTimeout(pending.timer);
+                pending.started = true;
+                const complete = (ok, error) => {
+                    if (pendingMarks.get(frame.marked) !== pending) return;
+                    pendingMarks.delete(frame.marked);
+                    clearTimeout(pending.timer);
+                    send(current, { markFinished: frame.marked });
+                    if (ok) pending.resolve(frame.seq);
+                    else pending.reject(error);
+                };
                 try {
-                    pending.onStart?.(frame.seq);
-                    send(current, { markStarted: frame.marked });
-                    pending.resolve(frame.seq);
+                    Promise.resolve(pending.onStart?.(frame.seq)).then(
+                        () => complete(true),
+                        (error) => complete(false, error),
+                    );
                 } catch (error) {
-                    send(current, { markStarted: frame.marked });
-                    pending.reject(error);
+                    complete(false, error);
                 }
             } else if (frame.exit) {
                 finish(frame.exit);
@@ -619,14 +634,14 @@ export function shareCliStream({
             killed = true;
             finish({ code: null, cancelled: true });
         },
-        // The broker assigns a distinct position before an authoritative snapshot starts.
+        // The broker serializes marked snapshot captures before assigning the next position.
         mark(onStart) {
             if (!ready || finished || killed) return null;
             const id = ++nextMark;
             return new Promise((resolveMark, rejectMark) => {
                 const timer = setTimeout(() => {
                     finish({ code: null, error: "Timed out marking the shared Aspire stream." });
-                }, CONNECT_TIMEOUT_MS);
+                }, MARK_TIMEOUT_MS);
                 timer.unref?.();
                 pendingMarks.set(id, { resolve: resolveMark, reject: rejectMark, onStart, timer });
                 send(socket, { mark: id });
@@ -634,7 +649,7 @@ export function shareCliStream({
         },
         // Publishes an authoritative snapshot taken after `mark()` to the broker and its subscribers.
         reconcile(since, resources) {
-            if (!ready || finished || killed || !Number.isSafeInteger(since) || !Array.isArray(resources)) return false;
+            if (!ready || finished || killed || !Number.isSafeInteger(since) || !isResourceSnapshot(resources)) return false;
             const prefix = '{"reconcile":{"chunk":[';
             const suffix = "]}}";
             const frames = [];
@@ -650,7 +665,6 @@ export function shareCliStream({
                 batch = [];
             };
             for (const resource of resources) {
-                if (typeof resource?.name !== "string") continue;
                 const text = JSON.stringify(resource);
                 const bytes = Buffer.byteLength(text) + 1;
                 // A resource that cannot fit in one frame could not be replayed either.
