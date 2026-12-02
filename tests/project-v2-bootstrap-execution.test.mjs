@@ -190,7 +190,7 @@ test("execution stimuli permit controlled commands with actual workspace graders
 test("preparation guidance requires informed side-effect approval and real copy ownership", () => {
   const skill = readFileSync(new URL("../skills/aspire-project-v2-migration/SKILL.md", import.meta.url), "utf8");
   const reference = readFileSync(new URL("../skills/aspire-project-v2-migration/references/compatibility-and-validation.md", import.meta.url), "utf8");
-  assert.match(skill, /references\/compatibility-and-validation\.md#bounded-unchanged-apphost-restore\)\s+before requesting restore approval/);
+  assert.match(skill, /references\/compatibility-and-validation\.md#bounded-unchanged-apphost-restore\)\s+before checking or requesting restore approval/);
   const start = reference.indexOf("### Bounded unchanged-AppHost restore");
   const end = reference.indexOf("### Bounded polyglot capability probe");
   assert.ok(start > 0 && end > start);
