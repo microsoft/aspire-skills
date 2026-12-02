@@ -9,6 +9,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   the host does not deliver its attachment. Context cannot be retrieved from a
   different workspace, and feedback distinguishes attachment requests from
   confirmed delivery.
+- Clarified Aspireify's TypeScript AppHost guidance on fluent resource chains:
+  await the whole chain by default or, on Aspire 13.3+, chain without `await`, and
+  never parenthesize an `await` to keep chaining.
 - Aspireify identifies external dependencies and explains how each is handled.
   It preserves existing client behavior, supports confirmation in chat when the
   canvas is unavailable, and reports unresolved dependencies at hand-off.
