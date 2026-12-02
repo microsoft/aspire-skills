@@ -27,7 +27,7 @@
     },
     {
       "name": "aspire-init",
-      "version": "sha512-571a248d5e22416489b403d03523bf9efdd711e6edfa9aa2fde0d33c68db1e1a1e53844976f2ae1b9df83e09812d697e478d4432a54b0cfbe0cc04423247c714",
+      "version": "sha512-e30aa1093bf1ca73c33298ae3b33828ec0175cd40bdc85244badebe34d0f1f0bd542e9d2184c4c43498f480ff435b298716018dba9f048bad4a36970f826531c",
       "files": [
         "aspire-init.md",
         "references/init-workflow.md",
@@ -78,7 +78,7 @@
     },
     {
       "name": "aspireify",
-      "version": "sha512-c5e20d27c4e1ca583d1269133f08969296c28dcd2cd46d66218219c020c33c8b046feda2e4ec6d5ba3a01ad8f912fdf3ca6a8d72c63eb5c97341ec6fec7bf9c1",
+      "version": "sha512-2f5c4f2f9bdcb1c80a7c5e252bd8991916fd2a8adb368352f2d4e7ce2ea76f762c1ecf16516e285d255c3d4a655e9af618ef88e256ab7601b7b122cf216b89a3",
       "files": [
         "aspireify.md",
         "references/apphost-wiring.md",

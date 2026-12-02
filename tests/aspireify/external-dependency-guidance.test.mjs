@@ -117,12 +117,13 @@ test("local runnable services retain service accounting, not external treatments
 test("validation inspects external resources without requiring default health waits", () => {
     const validation = read("skills/aspireify/references/validation.md");
     const flow = validation.split("## Flow\n")[1].split("\n## ")[0];
-    assert.match(flow, /aspire describe --format Json --include-hidden/);
-    assert.match(flow, /aspire wait[^\n]*per local runnable resource/);
+    assert.match(flow, /aspire describe --format Json --apphost <path>/);
+    assert.match(flow, /wait once for all approved local runnable resources/i);
+    assert.match(flow, /`aspire wait (?:[\w-]+ ){2,}--apphost <path>`/);
     assert.match(flow, /external-service resources[\s\S]*exclude[\s\S]*default validation waits/);
     assert.match(flow, /explicit[\s\S]*user agreement/);
     const handoff = validation.split("## Hand-off Criteria\n")[1].split("\n## ")[0];
-    assert.match(handoff, /every[\s\S]*local runnable resource/);
+    assert.match(handoff, /single `aspire wait`[\s\S]*local runnable resources in scope/);
     assert.match(handoff, /explicitly agreed external readiness checks/);
     assert.doesNotMatch(validation, /every resource reaches a healthy state|All resources reached healthy state/);
 });
@@ -243,9 +244,9 @@ test("external guidance preserves SDK behavior and avoids unsafe default diagnos
 test("external wait exclusions preserve validation and ordering for local resources", () => {
     const validation = skill.split("### 4. Validate\n")[1]?.split("\n### ")[0];
     assert.ok(validation);
-    assert.match(validation, /aspire wait <resource>[^\n]*each local[^\n]*project[^\n]*container/);
-    assert.doesNotMatch(validation.split("```bash\n")[1].split("```")[0], /agreed readiness contract/);
-    assert.match(validation, /Exclude external-service resources[\s\S]*explicit agreement/);
+    assert.match(validation, /approved local resource\s+names to one `aspire wait`/);
+    assert.match(validation, /`aspire wait --all` only for deliberate\s+whole-AppHost validation/);
+    assert.match(validation, /Exclude external resources from default\s+waits[\s\S]*explicit agreement/);
 
     const ordering = wiring.split("## Dependency ordering:")[1]?.split("\n## ")[0];
     assert.ok(ordering);

@@ -92,7 +92,13 @@ For repositories that already contain services (Express API, .NET API, Python se
 and need an AppHost added alongside them:
 
 1. Verify the [Detection](#detection) table — confirm **no** AppHost is present.
-2. Run `aspire init`, choosing language explicitly for non-interactive flows:
+2. Choose the AppHost language explicitly. Before C# init, check the applicable
+   `Directory.Packages.props` for `ManagePackageVersionsCentrally=true`. If CPM
+   is enabled, warn about `NU1008` from inline versions and follow the
+   [CPM setup](references/init-workflow.md#central-package-management) instead of
+   the default C# command below. For a file-based AppHost, add `--file-based` and
+   make the scaffold's package directives versionless.
+
    ```bash
    aspire init --language csharp --non-interactive
    # or
@@ -101,7 +107,7 @@ and need an AppHost added alongside them:
    aspire init --language go --non-interactive
    ```
 3. `aspire init` drops:
-   - The AppHost skeleton (`apphost.cs` with `#:sdk` directives, **or** `apphost.mts` with the
+   - The AppHost skeleton (`apphost.cs` or a C# project, **or** `apphost.mts` with the
      generated `.aspire/modules/` folder, **or** `apphost.go` with a `go.mod` and the generated
      `.aspire/modules/` Go SDK)
    - AppHost configuration describing language + AppHost path
