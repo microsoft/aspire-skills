@@ -26,6 +26,13 @@
       ]
     },
     {
+      "name": "aspire-diagnose",
+      "version": "sha512-a96453299f7c9db3134541c2cafea8492899fe7a1e1ad7b95d5884995aa33cee3b2ad696f61c3f6443ea51b88170b43cc364883acc45e68aa4baa781c460dc41",
+      "files": [
+        "aspire-diagnose.md"
+      ]
+    },
+    {
       "name": "aspire-init",
       "version": "sha512-571a248d5e22416489b403d03523bf9efdd711e6edfa9aa2fde0d33c68db1e1a1e53844976f2ae1b9df83e09812d697e478d4432a54b0cfbe0cc04423247c714",
       "files": [

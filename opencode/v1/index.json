@@ -26,6 +26,13 @@
       ]
     },
     {
+      "name": "aspire-diagnose",
+      "version": "sha512-addca007cdf06bdc6aa243706f707aadad17f98346b5fef36fcb2920fcc97c74c81d1955fc7f3eafbb07cf5d0abe91ce8d020463287895c013ecc166575d7dca",
+      "files": [
+        "SKILL.md"
+      ]
+    },
+    {
       "name": "aspire-init",
       "version": "sha512-b1f348af7a6fb2208764569404a125c648676691b0c660ad999949a7fdc1c3f1ccae1490ae0dd77754595b90a94cbe7e1601be647bc6aa258e719fca309da062",
       "files": [
