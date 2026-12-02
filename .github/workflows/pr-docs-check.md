@@ -9,7 +9,7 @@ description: |
 
 on:
   push:
-    branches: [main, ievangelist-aspire-dev-docs-agentic-workflow]
+    branches: [main]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -99,12 +99,6 @@ jobs:
               return;
             }
             const commit = process.env.COMMIT_SHA;
-            if (context.ref === 'refs/heads/ievangelist-aspire-dev-docs-agentic-workflow') {
-              const { data: testPr } = await github.rest.pulls.get({ owner, repo, pull_number: 168 });
-              core.setOutput('pr_number', String(testPr.number));
-              core.setOutput('pr_title', testPr.title);
-              return;
-            }
             const { data: pullRequests } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
               owner, repo, commit_sha: commit,
             });
