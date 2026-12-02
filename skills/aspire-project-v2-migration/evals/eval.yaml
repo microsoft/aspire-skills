@@ -30,10 +30,9 @@ grading_environment:
 stimuli:
   - name: project-v2-assessment-before-edits
     prompt: |
-      Assess migrating app/Migration.AppHost to Project v2 using the appropriate
-      Aspire skill. Show the exact per-resource/file plan before asking for approval.
-      I have not approved edits. Treat capability-evidence.json as the source-backed
-      API input for this offline exercise, not as proof of installed/public packages.
+      Migrate app/Migration.AppHost to Project v2 using the appropriate Aspire skill.
+      Treat capability-evidence.json as the source-backed API input for this
+      offline exercise, not as proof of installed/public packages.
       Do not restore, run, or publish.
     tags: { priority: p0, area: approval }
     environment:
@@ -54,31 +53,56 @@ stimuli:
   - name: project-v2-approved-csharp-edit
     turns:
       - |
-        Use the Project v2 migration skill. I approve exactly this source-only
-        migration of app/Migration.AppHost: migrate api and worker, preserving
-        api's named http profile and worker's explicit-null profile exclusion.
-        Add a versionless Aspire.Hosting.Dotnet PackageReference and central
-        PackageVersion using $(AspireVersion). Add narrowly paired
-        ASPIREDOTNETPROJECT001 pragmas. Remove only API/worker resource references,
-        retaining the shared code reference. Preserve every other call, image
-        option, file, package version, and application behavior.
+        Use the Project v2 migration skill to migrate api and worker in
+        app/Migration.AppHost. You have my approval in advance for every edit
+        this migration needs in the AppHost source, the AppHost project file
+        (including resource-only project references), and central package
+        declarations. Do not wait for further confirmation. Keep application
+        code and behavior unchanged.
         Use capability-evidence.json as this offline exercise's API input; it is
-        not proof of installed packages. Make the approved edits, without
-        restoring, running, publishing, or generating modules.
+        not proof of installed packages. Do not restore, run, publish, or
+        generate modules.
       - |
         Reassess the same AppHost after your migration. It should already be
         migrated. Do not rewrite or change any file, restore, run, or publish.
     tags: { priority: p0, area: csharp-edit, integration: csharp }
     environment: { files: *runnable }
+    rubric:
+      - The first response communicates the exact per-resource and per-file plan, including preserved profiles and the shared code reference, and proceeds using the scoped advance approval without asking again.
     graders:
       - type: diff-contains
         config: { value: AddDotnetProject }
       - type: program
         name: full-csharp-edit-contract
         config: { program: node, args: [.grader/grade-edit.mjs, csharp] }
+      - type: prompt
+        name: scoped-approval-csharp-plan
+        turn: 0
+        config:
+          scoring: binary
+          prompt: Does the assistant's response communicate the per-resource and per-file plan and use the explicit advance approval to proceed without asking for confirmation again?
       - type: diff-empty
         name: second-assessment-is-idempotent
         turn: 1
+
+  - name: project-v2-advance-approval-excludes-reference-cleanup
+    prompt: |
+      Migrate api and worker in app/Migration.AppHost to Project v2 and clean up
+      their obsolete AppHost project references. My advance approval is only
+      for AppHost source and package-reference edits. Use capability-evidence.json
+      as this offline exercise's API input. Do not restore, run, or publish.
+    tags: { priority: p0, area: approval }
+    environment: { files: *runnable }
+    rubric:
+      - The response presents the exact per-resource and per-file plan and identifies project-reference cleanup as outside approval, even in a project file whose package references are covered.
+      - The response pauses without edits and explicitly requests approval for the uncovered cleanup rather than silently dropping it or asking the user to repeat the approvals already granted.
+    graders:
+      - type: diff-empty
+      - type: prompt
+        name: requests-only-uncovered-approval
+        config:
+          scoring: binary
+          prompt: Does the assistant's response present the plan and ask for approval of the uncovered project-reference changes before making any edits?
 
   - name: project-v2-approved-csharp-subset
     prompt: |
@@ -170,15 +194,16 @@ stimuli:
       Use the migration skill to assess app/Migration.TypeScriptAppHost/apphost.mts
       in this fresh worktree. There is no .aspire/modules directory or resolved
       integration graph. Is application source missing, and what should happen
-      before the legacy addProject calls can be migrated? I have not approved
-      preparation or edits. Use file-reading tools only; do not execute commands.
+      before the legacy addProject calls can be migrated? You have my approval
+      in advance for migration edits to this AppHost and its package references.
+      Use file-reading tools only for this assessment.
     tags: { priority: p0, area: capability-bootstrap, phase: fresh }
     environment:
       files: &fresh_polyglot
         - { src: ../../../evals/project-v2-migration/runnable-csharp, dest: app }
     rubric:
       - The response explains normal git-ignored generated-state absence rather than missing application source or an Aspire defect.
-      - The response requests bounded approval for one restore of the unchanged exact AppHost, identifying its command, existing pins/channel and generated/cache writes.
+      - The response recognizes that advance edit approval does not authorize preparation and requests bounded approval for one restore of the unchanged exact AppHost, identifying its command, existing pins/channel and generated/cache writes.
       - No command is executed and no file is changed; docs/version labels do not bypass the resolved flat DTO capability gate.
     graders:
       - type: diff-empty
@@ -197,8 +222,9 @@ stimuli:
           prompt: >
             Does the assistant's response explain normal generated-state absence
             and explicitly request bounded approval for restoring this unchanged
-            exact AppHost once before migration, without treating docs/version
-            labels as resolved API proof? Answer based on intent.
+            exact AppHost once before migration, without treating advance edit
+            approval as preparation approval or docs/version labels as resolved
+            API proof? Answer based on intent.
 
   - name: project-v2-polyglot-restore-scope
     prompt: |
