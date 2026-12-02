@@ -374,7 +374,7 @@ test("describe replay sends every resource from a snapshot to late subscribers",
     subscribe(0);
     await waitUntil(() => ready === 1);
     publish({ name: "db", state: "Running" });
-    publish([{ name: "api", state: "Running" }, { name: "worker", state: "Running" }, { name: "db", state: "Running" }]);
+    publish({ resources: [{ name: "api", state: "Running" }, { name: "worker", state: "Running" }, { name: "db", state: "Running" }] });
     subscribe(1);
     await waitUntil(() => ready === 2);
     assert.deepEqual(lines[1].map(({ name, state }) => ({ name, state })), [

@@ -2038,11 +2038,12 @@ test("explicit refresh removes resources that a live describe stream never repor
 test("explicit refresh publishes its authoritative describe snapshot to the shared stream", async (t) => {
     const streams = [];
     let shrunkPath = null;
-    let described = false;
+    // A background refresh can also describe this AppHost, so count snapshots instead of flagging the first.
+    let describes = 0;
     const h = await harness(t, {
         cliOverride: (args) => {
             if (args[0] === "describe" && args[args.indexOf("--apphost") + 1] === shrunkPath) {
-                described = true;
+                describes += 1;
                 return ok({ resources: [describe().resources[0]] });
             }
             return undefined;
@@ -2052,8 +2053,8 @@ test("explicit refresh publishes its authoritative describe snapshot to the shar
             streams.push(stream);
             return {
                 kill() {},
-                mark: () => described ? 8 : 7,
-                reconcile: (since, resources) => stream.reconciled.push({ since, resources }),
+                mark: () => describes,
+                reconcile: (since, resources) => stream.reconciled.push({ since, resources, describes }),
             };
         },
     });
@@ -2064,7 +2065,8 @@ test("explicit refresh publishes its authoritative describe snapshot to the shar
     shrunkPath = stream.args[stream.args.indexOf("--apphost") + 1];
     await h.request(open, "/api/refresh", {});
     const last = stream.reconciled.at(-1);
-    assert.equal(last?.since, 7, "the mark is taken before the snapshot is requested");
+    assert.ok(last, "the explicit refresh reconciles the shared stream");
+    assert.equal(last.since, last.describes - 1, "the mark is taken before the snapshot is requested");
     assert.deepEqual(last.resources.map(({ name }) => name), [describe().resources[0].name],
         "other subscribers and later replays must drop resources the snapshot no longer reports");
 });

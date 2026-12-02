@@ -130,7 +130,7 @@ function cacheLine(cache, line, kind, bytes, seq) {
             && JSON.parse(cache.get(key).text).appHostPid !== value.appHostPid) return bytes;
         set(key, stopped ? null : line);
     } else {
-        const resources = Array.isArray(value) ? value : value?.resources;
+        const resources = value?.resources;
         if (Array.isArray(resources)) {
             cache.clear();
             bytes = 0;
@@ -373,7 +373,6 @@ export function shareCliStream({
             return;
         }
         let authenticated = false;
-        let receivedExit = false;
         const nonce = randomBytes(32).toString("hex");
         const current = createConnection(endpoint);
         socket = current;
@@ -409,7 +408,6 @@ export function shareCliStream({
                 if (Number.isSafeInteger(frame.seq)) lastSeq = Math.max(lastSeq, frame.seq);
                 onLine?.(JSON.stringify({ resources }));
             } else if (frame.exit) {
-                receivedExit = true;
                 finish(frame.exit);
             } else if (frame.ready) {
                 current.setTimeout(0);
@@ -445,7 +443,7 @@ export function shareCliStream({
         });
         current.once("close", (hadError) => {
             clearTimeout(authenticationTimer);
-            if (killed || finished || receivedExit || hadError) return;
+            if (killed || finished || hadError) return;
             // Until `ready`, the broker has not admitted this subscriber and may have stopped.
             if (!ready) return retry();
             finish({ code: null, error: "The shared Aspire stream owner disconnected." });
