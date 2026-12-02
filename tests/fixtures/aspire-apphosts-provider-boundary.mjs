@@ -3,12 +3,13 @@ import { EventEmitter } from "node:events";
 import * as http from "node:http";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve, toNamespacedPath } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { SourceTextModule, SyntheticModule, createContext } from "node:vm";
 import { test } from "node:test";
 import * as model from "../../extensions/aspire-apphosts/lib/app-model.mjs";
 import * as browser from "../../extensions/aspire-apphosts/lib/browser.mjs";
+import * as workspaceDiscovery from "../../extensions/aspire-apphosts/lib/workspace-discovery.mjs";
 
 const providerUrl = new URL("../../extensions/aspire-apphosts/extension.mjs", import.meta.url);
 const source = await readFile(providerUrl, "utf8");
@@ -182,6 +183,233 @@ test("workspace discovery rejects explicit network candidates with a visible war
     assert.doesNotMatch(JSON.stringify(state.roots), /server|share/);
 });
 
+test("workspace discovery reuses cached ls until AppHost files change or the user refreshes", async (t) => {
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ls" ? ok([{ path: paths[0], status: "buildable" }]) : undefined,
+    });
+    const lsCount = () => h.calls.filter(({ args }) => args[0] === "ls").length;
+    const opened = await h.open("cached-workspace", { viewMode: "workspace" });
+    await h.request(opened, "/api/state");
+    assert.equal(lsCount(), 1);
+
+    // `/api/state` either joins the tick's refresh or runs its own, so every refresh in the loop must hit the cache.
+    for (let i = 0; i < 3; i++) {
+        await h.tick();
+        await h.request(opened, "/api/state");
+    }
+    assert.equal(lsCount(), 1, "polling must not rerun ls");
+
+    h.controls.changeWorkspaceFiles("bin/Debug/output.dll");
+    await nextTurn();
+    await h.tick();
+    await h.request(opened, "/api/state");
+    assert.equal(lsCount(), 1, "unrelated file changes must not rerun ls");
+
+    h.controls.changeWorkspaceFiles("src/AppHost/AppHost.csproj");
+    await waitUntil(() => lsCount() === 2);
+
+    await h.request(opened, "/api/refresh", {});
+    assert.equal(lsCount(), 3, "explicit refresh reruns ls");
+});
+
+for (const [name, respond] of [
+    ["a queued ls", (cwd) => ok([{ path: join(cwd, "apphost.ts"), status: "buildable" }])],
+    ["a queued fallback scan", () => fail("Unrecognized command or argument 'ls'.")],
+]) {
+    test(`${name} keeps its workspace when the panel that queued it moves`, async (t) => {
+        const root = await mkdtemp(join(tmpdir(), "aspire-queued-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const [one, two] = [join(root, "one"), join(root, "two")];
+        for (const directory of [one, two]) {
+            await mkdir(directory);
+            await writeFile(join(directory, "apphost.ts"), "// Synthetic AppHost fixture.\n");
+        }
+        const started = deferred();
+        const gate = deferred();
+        let gated = true;
+        const h = await harness(t, {
+            workingDirectory: one,
+            cliOverride: async (args, options) => {
+                if (args[0] === "ps") return ok([]);
+                if (args[0] !== "ls") return undefined;
+                if (gated) {
+                    gated = false;
+                    started.resolve();
+                    await gate.promise;
+                }
+                return respond(options.cwd);
+            },
+        });
+        const lsDirectories = () => h.calls.filter(({ args }) => args[0] === "ls").map(({ options }) => options.cwd);
+        const b = await h.open("b", { viewMode: "workspace" });
+        await started.promise;
+        // The running ls is now stale, so the next panel queues a replacement behind it.
+        h.controls.changeWorkspaceFiles("apphost.ts");
+        const a = await h.open("a", { viewMode: "workspace" });
+        const moved = h.open("a", { viewMode: "workspace" }, two);
+        gate.resolve();
+        await moved;
+        assert.deepEqual(lsDirectories().slice(0, 2), [one, one], "the queued ls must run in the workspace that queued it");
+        const appHostId = (directory) => model.createStoppedAppHost(join(directory, "apphost.ts")).id;
+        const shared = (await h.request(b, "/api/state")).state.roots;
+        assert.deepEqual(shared.map((node) => node.appHostId), [appHostId(one)]);
+        assert.equal(shared[0].workspaceLocation, "apphost.ts", "locations are relative to the scanned workspace");
+        assert.ok(shared[0].actions.includes("source"));
+        assert.deepEqual((await h.request(a, "/api/state")).state.roots.map((node) => node.appHostId), [appHostId(two)]);
+    });
+}
+
+test("a queued ls that fails after its panel moves keeps the scanned workspace private", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-redact-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    // Generic path redaction stops at a space in the last segment, so only known-path redaction hides this one.
+    const [one, two] = [join(root, "Contoso Payroll"), join(root, "two")];
+    for (const directory of [one, two]) await mkdir(directory);
+    const started = deferred();
+    const gate = deferred();
+    let lsCalls = 0;
+    const h = await harness(t, {
+        workingDirectory: one,
+        cliOverride: async (args, options) => {
+            if (args[0] === "ps") return ok([]);
+            if (args[0] !== "ls") return undefined;
+            const call = ++lsCalls;
+            if (call === 1) {
+                started.resolve();
+                await gate.promise;
+            }
+            if (call !== 2) return ok([]);
+            // Only the queued ls fails, so any scan error must come from it. Its output also has a
+            // complete line and a partial line, which is published when the command ends.
+            options.onOutput("stderr", `Scanning ${options.cwd}\n`);
+            options.onOutput("stderr", `Still scanning ${options.cwd}`);
+            return fail(`Failed to scan ${options.cwd}`);
+        },
+    });
+    await h.open("b", { viewMode: "workspace" });
+    await started.promise;
+    h.controls.changeWorkspaceFiles("apphost.ts");
+    const a = await h.open("a", { viewMode: "workspace" });
+    // Panel c opens after panel a queued the replacement ls, so c shares its result.
+    const c = await h.open("c", { viewMode: "workspace" });
+    const events = await sse(h, c);
+    t.after(() => events.close());
+    const moved = h.open("a", { viewMode: "workspace" }, two);
+    gate.resolve();
+    await moved;
+    const { state } = await events.waitFor((event) => event.type === "state" && event.state.error);
+    assert.match(state.error, /Failed to scan/);
+    assert.doesNotMatch(state.error, /Payroll/);
+    const log = await sse(h, a);
+    t.after(() => log.close());
+    const { commands } = await log.waitFor((event) => event.type === "command-log-snapshot");
+    const failed = commands.filter((command) => command.label === "Find AppHosts" && command.status === "failed");
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].output, "Scanning .\nStill scanning .", "output is relative to the scanned workspace");
+    assert.doesNotMatch(JSON.stringify(failed), /Payroll/);
+});
+
+test("switching a workspace panel to an explicit AppHost releases its workspace watcher", async (t) => {
+    const workspace = await mkdtemp(join(tmpdir(), "aspire-explicit-"));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const target = join(workspace, "AppHost.cs");
+    await writeFile(target, "// Synthetic AppHost fixture.\n");
+    const h = await harness(t, {
+        workingDirectory: workspace,
+        cliOverride: (args) => args[0] === "ls" ? ok([{ path: target, status: "buildable" }])
+            : args[0] === "ps" ? ok([{ appHostPath: target, status: "running" }]) : undefined,
+    });
+    const lsCount = () => h.calls.filter(({ args }) => args[0] === "ls").length;
+    await h.open("test", { viewMode: "workspace" });
+    await waitUntil(() => lsCount() === 1 && h.controls.workspaceWatchers() > 0);
+    await h.open("test", { appHostPath: target });
+    assert.equal(h.controls.workspaceWatchers(), 0, "explicit AppHost panels must not keep the workspace watcher");
+    h.controls.changeWorkspaceFiles("apphost.ts");
+    await nextTurn();
+    assert.equal(lsCount(), 1);
+});
+
+test("switching a workspace panel to Global mode releases its workspace watcher", async (t) => {
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ls" ? ok([{ path: paths[0], status: "buildable" }]) : undefined,
+    });
+    const opened = await h.open("global-switch", { viewMode: "workspace" });
+    await waitUntil(() => h.controls.workspaceWatchers() > 0);
+    await h.request(opened, "/api/mode", { viewMode: "global" });
+    assert.equal(h.controls.workspaceWatchers(), 0, "Global panels must not keep the workspace watcher");
+});
+
+for (const [name, broken] of [
+    ["invalid ls output", { ok: true, code: 0, stdout: "not JSON", stderr: "" }],
+    ["a failed ls", fail("ls unavailable")],
+]) {
+    test(`${name} is reported and retried on the next poll instead of cached`, async (t) => {
+        const workspace = await mkdtemp(join(tmpdir(), "aspire-retry-"));
+        t.after(() => rm(workspace, { recursive: true, force: true }));
+        // Nested two levels so the fallback scan cannot hide the failed ls.
+        const target = join(workspace, "src", "Demo", "AppHost.cs");
+        await mkdir(join(workspace, "src", "Demo"), { recursive: true });
+        await writeFile(target, "// Synthetic AppHost fixture.\n");
+        let healthy = false;
+        const h = await harness(t, {
+            workingDirectory: workspace,
+            cliOverride: (args) => args[0] !== "ls" ? undefined
+                : healthy ? ok([{ path: target, status: "buildable" }]) : clone(broken),
+        });
+        const lsCount = () => h.calls.filter(({ args }) => args[0] === "ls").length;
+        const opened = await h.open("retry-workspace", { viewMode: "workspace" });
+        const failed = (await h.request(opened, "/api/state")).state;
+        assert.ok(failed.error, `${name} must be reported`);
+        const failedCalls = lsCount();
+
+        healthy = true;
+        await h.tick();
+        const { state } = await h.request(opened, "/api/state");
+        assert.ok(lsCount() > failedCalls, `${name} must not be cached`);
+        assert.equal(state.error, null);
+    });
+}
+
+for (const [name, broken, cached] of [
+    ["invalid ls output", { ok: true, code: 0, stdout: "not JSON", stderr: "" }, false],
+    ["an unsupported ls", fail("Unrecognized command or argument 'ls'."), true],
+]) {
+    test(`${name} falls back to root AppHosts without a warning`, async (t) => {
+        const workspace = await mkdtemp(join(tmpdir(), "aspire-fallback-"));
+        t.after(() => rm(workspace, { recursive: true, force: true }));
+        const target = join(workspace, "apphost.ts");
+        await writeFile(target, "// Synthetic AppHost fixture.\n");
+        const h = await harness(t, {
+            workingDirectory: workspace,
+            cliOverride: (args) => args[0] === "ps" ? ok([]) : args[0] === "ls" ? clone(broken) : undefined,
+        });
+        const lsCount = () => h.calls.filter(({ args }) => args[0] === "ls").length;
+        const opened = await h.open("fallback-workspace", { viewMode: "workspace" });
+        const { state } = await h.request(opened, "/api/state");
+        assert.equal(state.error, null);
+        assert.deepEqual(state.roots.map((node) => node.appHostId), [model.createStoppedAppHost(target).id]);
+
+        const calls = lsCount();
+        await h.tick();
+        await h.request(opened, "/api/state");
+        assert.equal(lsCount() > calls, !cached, cached ? "an unsupported ls is cached" : "invalid output is retried");
+    });
+}
+
+test("an unsupported ls in a workspace without AppHosts shows no warning", async (t) => {
+    const workspace = await mkdtemp(join(tmpdir(), "aspire-unsupported-"));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const h = await harness(t, {
+        workingDirectory: workspace,
+        cliOverride: (args) => args[0] === "ps" ? ok([])
+            : args[0] === "ls" ? fail("Unrecognized command or argument 'ls'.") : undefined,
+    });
+    const opened = await h.open("unsupported-workspace", { viewMode: "workspace" });
+    const { state } = await h.request(opened, "/api/state");
+    assert.equal(state.error, null);
+    assert.deepEqual(state.roots, []);
+});
+
 test("AppHosts rejects network targets before stat, readdir, or target-file reads", async () => {
     const url = new URL("../../extensions/aspire-apphosts/lib/app-model.mjs", import.meta.url);
     const context = createContext({ Buffer, process, URL, setTimeout, clearTimeout });
@@ -346,6 +574,21 @@ async function harness(t, {
     await module.link(async (specifier) => {
         const exports = specifier === "@github/copilot-sdk/extension" ? sdk
             : specifier === "./lib/app-model.mjs" ? { ...model, createAspireCliRunner: () => (stream ? { run, stream } : { run }) }
+                : specifier === "./lib/workspace-discovery.mjs" ? (() => {
+                    const watchers = new Set();
+                    controls.changeWorkspaceFiles = (filename = "apphost.ts") => {
+                        for (const listener of [...watchers]) listener("change", filename);
+                    };
+                    controls.workspaceWatchers = () => watchers.size;
+                    return { createWorkspaceDiscoveryCache: (options) => workspaceDiscovery.createWorkspaceDiscoveryCache({
+                        ...options,
+                        debounceMs: 0,
+                        watch: (_directory, _options, listener) => {
+                            watchers.add(listener);
+                            return { close() { watchers.delete(listener); }, on() {} };
+                        },
+                    }) };
+                })()
                 : specifier === "./lib/browser.mjs" ? { ...browser, openSystemBrowser: async (url, options) => {
                     if (systemBrowserError) throw systemBrowserError;
                     systemBrowserUrls.push(url);
@@ -367,9 +610,10 @@ async function harness(t, {
             idleTimers.clear();
             for (const timer of due) timer.callback();
         },
-        async open(instanceId = "test", input = { viewMode: "global" }) {
+        tick: () => Promise.all([...intervals].map((timer) => timer.callback())),
+        async open(instanceId = "test", input = { viewMode: "global" }, directory = workingDirectory) {
             opened.add(instanceId);
-            return declaration.open({ instanceId, input, session: { workingDirectory } });
+            return declaration.open({ instanceId, input, session: { workingDirectory: directory } });
         },
         close: (instanceId = "test") => declaration.onClose({ instanceId }),
         action: (name, input = {}, instanceId = "test") =>
@@ -394,6 +638,7 @@ async function harness(t, {
             if (server.listening) await new Promise((done) => server.close(done));
         }
         assert.equal(intervals.size, 0, "provider timers must be disposed");
+        assert.equal(controls.workspaceWatchers(), 0, "workspace watchers must be released");
         assert.ok(servers.every((server) => !server.listening), "provider listeners must be disposed");
     });
     return h;
@@ -444,6 +689,47 @@ test("dot-prefixed workspace AppHosts remain visible and open source without adm
     assert.match(rejected.error, /outside the current workspace/);
     assert.equal(h.canvasOpens.length, 1, "outside source must not open an editor");
 });
+
+for (const target of ["discovered", "requested", "runtime-file"]) {
+    test(`Windows long-path workspace keeps running resources for ${target} AppHosts`, { skip: process.platform !== "win32" }, async (t) => {
+        const root = await mkdtemp(join(tmpdir(), "aspire-long-path-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const workingDirectory = join(root, "workspace");
+        const appHostPath = join(workingDirectory, "Demo.AppHost", "AppHost.cs");
+        const outside = join(root, "workspace-other", "AppHost.cs");
+        await mkdir(dirname(appHostPath), { recursive: true });
+        await writeFile(appHostPath, "// Synthetic AppHost");
+        const runningPath = target === "runtime-file" ? join(dirname(appHostPath), "Demo.AppHost.csproj") : appHostPath;
+        const h = await harness(t, {
+            workingDirectory: toNamespacedPath(workingDirectory),
+            cliOverride: async (args) => {
+                if (args[0] === "ls") return ok([{ path: appHostPath, status: "buildable" }]);
+                if (args[0] === "ps") return ok([runningPath, outside].map((path) => ({
+                    appHostPath: path, status: "running",
+                })));
+            },
+        });
+        const input = {
+            viewMode: "workspace",
+            ...(target !== "discovered" ? { appHostPath: join("Demo.AppHost", "AppHost.cs") } : {}),
+        };
+        const open = await h.open("long-path", input);
+        const assertRunning = (state) => {
+            assert.equal(state.roots.length, 1, "outside hosts and duplicate idle candidates stay hidden");
+            assert.equal(state.roots[0].kind, "apphost-running");
+            assert.equal(state.roots[0].workspaceLocation, "Demo.AppHost");
+            assert.ok(allNodes(state.roots).some((node) => node.resourceName === "api"));
+        };
+        assertRunning((await h.request(open, "/api/state")).state);
+        const { state } = await h.request(open, "/api/state");
+        assert.equal((await h.request(open, "/api/open-source", { appHostId: state.roots[0].appHostId })).ok, true);
+        assert.equal(h.canvasOpens[0].input.path, "Demo.AppHost/AppHost.cs");
+        await h.request(open, "/api/mode", { viewMode: "global" });
+        await h.request(open, "/api/mode", { viewMode: "workspace" });
+        assertRunning((await h.request(open, "/api/state")).state);
+        assert.equal(h.calls.some(({ args }) => args[0] === "start"), false);
+    });
+}
 
 test("switching view mode publishes an empty tree before the new mode loads", async (t) => {
     const workspaceRefresh = deferred();
@@ -1095,6 +1381,8 @@ test("background polling pauses without a connected view and resumes when one re
     const h = await harness(t);
     const open = await h.open();
     assert.equal(h.intervals.size, 1);
+    // Settle the opening refresh; resuming joins a refresh that is still in flight.
+    await h.request(open, "/api/state");
     const stream = await sse(h, open);
     assert.equal(h.idleTimers.size, 0, "a connected view cancels the idle pause");
     stream.close();
@@ -1234,6 +1522,68 @@ test("initial describe stream reconciliation removes resources missing from a fr
             && node.resource?.state === "Starting");
     });
     assert.equal(allNodes(state.roots).filter((node) => node.resourceName === "db").length, paths.length - 1);
+});
+
+test("an idle workspace panel releases its workspace watcher until a view reconnects", async (t) => {
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ls" ? ok([{ path: paths[0], status: "buildable" }]) : undefined,
+    });
+    const opened = await h.open("idle-workspace", { viewMode: "workspace" });
+    await waitUntil(() => h.controls.workspaceWatchers() > 0);
+    const roots = (await h.request(opened, "/api/state")).state.roots.map((node) => node.appHostId);
+    assert.ok(roots.length > 0);
+    h.fireIdleTimers();
+    assert.equal(h.controls.workspaceWatchers(), 0, "an idle panel must not keep watching AppHost files");
+    // Without a watched workspace, discovery still runs ls in the panel's own directory.
+    const paused = await h.request(opened, "/api/state");
+    const refreshed = await h.request(opened, "/api/refresh", {});
+    for (const { status, state } of [paused, refreshed]) {
+        assert.equal(status, 200);
+        assert.equal(state.error, null);
+        assert.deepEqual(state.roots.map((node) => node.appHostId), roots);
+    }
+    assert.equal(h.controls.workspaceWatchers(), 0, "requests while paused must not reacquire the watcher");
+    const events = await sse(h, opened);
+    t.after(() => events.close());
+    await waitUntil(() => h.controls.workspaceWatchers() > 0);
+});
+
+test("a workspace panel that resumes during a refresh reacquires its watcher without a second discovery", async (t) => {
+    const started = deferred();
+    const gate = deferred();
+    let gateNextLs = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] !== "ls") return undefined;
+            if (gateNextLs) {
+                gateNextLs = false;
+                started.resolve();
+                await gate.promise;
+            }
+            return ok([{ path: paths[0], status: "buildable" }]);
+        },
+    });
+    const opened = await h.open("resume-during-refresh", { viewMode: "workspace" });
+    await waitUntil(() => h.controls.workspaceWatchers() > 0);
+    await h.request(opened, "/api/state");
+    h.fireIdleTimers();
+    assert.equal(h.controls.workspaceWatchers(), 0);
+    // This refresh starts while the panel is paused, so it skips the watcher.
+    const callsBefore = h.calls.length;
+    gateNextLs = true;
+    const pending = h.request(opened, "/api/state");
+    await started.promise;
+    const events = await sse(h, opened);
+    t.after(() => events.close());
+    assert.ok(h.controls.workspaceWatchers() > 0, "the resumed panel must watch its workspace again");
+    gate.resolve();
+    assert.equal((await pending).status, 200);
+    const resumedCalls = h.calls.slice(callsBefore);
+    for (const command of ["ls", "ps"]) {
+        assert.equal(resumedCalls.filter(({ args }) => args[0] === command).length, 1,
+            `resuming must not queue a second ${command}`);
+    }
+    assert.ok(h.controls.workspaceWatchers() > 0, "the resumed panel must keep watching its workspace");
 });
 
 test("explicit refresh removes resources that a live describe stream never reports as gone", async (t) => {

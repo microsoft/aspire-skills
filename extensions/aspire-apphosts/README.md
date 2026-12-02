@@ -27,6 +27,18 @@ changes appear without reopening the panel. Opening the canvas never starts an
 AppHost; Run, Stop, Deploy, Publish, and pipeline-step operations are explicit
 and serialized per AppHost.
 
+Workspace `aspire ls` results are cached per workspace. They refresh when AppHost
+files change, when you select Refresh, and after about 15 minutes. Changes to an
+AppHost outside the workspace, such as one that a parent `aspire.config.json`
+points to, appear within about 5 minutes, or when you select Refresh. On
+platforms other than Windows and macOS, where Node has no native recursive
+watching, the canvas watches only the workspace root and parent
+`aspire.config.json` files. AppHosts added or changed in subfolders there appear
+within about 5 minutes, or when you select Refresh.
+
+When no canvas view is connected for about 10 seconds, the panel pauses polling
+and resource streams. It resumes and refreshes when a view reconnects.
+
 Closing the canvas stops polling and closes its listener after in-flight
 requests finish. It does not cancel an operation that has already started.
 
@@ -107,6 +119,10 @@ bounded request bodies.
 - Sanitized AppHost or resource context can be added to the Copilot composer as
   an attachment; the user writes and sends the actual question.
 - AppHost-defined command forms with validation and command-result feedback.
+- Live refreshes preserve the focused command input and cursor. Typed secret
+  dependencies stay in the form until you leave the field or run the command;
+  secret choices load when the selection changes. Dependent
+  inputs load before execution; if they change, review them before running.
 - Provider-owned dynamic command metadata remains authoritative through
   validation and execution. Loads for one command are serialized and stale
   renderer responses are ignored. Metadata is bound to its dependency values;

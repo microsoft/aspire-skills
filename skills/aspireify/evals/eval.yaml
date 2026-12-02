@@ -3,7 +3,7 @@ description: "Evaluates the aspireify skill for correct agentic AppHost wiring g
   language-aware authoring (C#, file-based C#, TypeScript, Go), TypeScript AppHost package-manager
   resolution, current Aspire features (unified withEnvironment, AddNextJsApp, WithBrowserLogs,
   ExcludeReferenceEndpoint), ServiceDefaults wiring, validation flow, and proper hand-off to
-  other Aspire skills."
+  other Aspire skills, including evidence-backed external dependency modeling."
 version: "1.0"
 type: capability
 tags:

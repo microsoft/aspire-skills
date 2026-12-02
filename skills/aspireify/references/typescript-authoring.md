@@ -90,13 +90,14 @@ Default to awaiting the whole chain, as in the skeleton above. Never parenthesiz
 always unnecessary. Either put `await` in front of the complete chain or omit it.
 
 The un-awaited form relies on SDK support added in Aspire 13.3: generated code tracks
-each pending call (`trackPromise`) and resolves promise-valued arguments. Its costs:
+each pending call (`trackPromise`) and resolves promise-valued resource and endpoint
+arguments. Its costs:
 
 - `build()` implicitly flushes pending calls (`flushPendingPromises`) and logs
   `Consider awaiting fluent calls to avoid implicit flushing.` when any remain.
-- Failures from un-awaited calls are reported together at `build()` as an
+- By default, failures from un-awaited calls are reported together at `build()` as an
   `AggregateError` (`One or more unawaited fluent calls failed`), not at the line that
-  declared the resource.
+  declared the resource. Awaiting a dependent call can surface a failure earlier.
 
 Generated SDKs before 13.3 have neither mechanism: they reject promise-like arguments
 with `AppHostUsageError` ("Did you forget 'await'…"), and methods such as
@@ -182,18 +183,20 @@ Nonterminal Interaction Service prompts remain in this skill.
 
 A **single** method handles every value kind — string, `ReferenceExpression`,
 `EndpointReference`, parameter builder, connection-string resource builder, or
-any `IExpressionValue`:
+any `IExpressionValue`. For older SDKs, check the generated API reference for
+the available value types and helpers.
 
 ```ts
-const apiKey = builder.addParameter('apiKey', { secret: true });
-const cache = builder.addRedis('cache');
-const db = builder.addPostgres('pg').addDatabase('appdb');
+const apiKey = await builder.addParameter('apiKey', { secret: true });
+const cache = await builder.addRedis('cache');
+const db = await builder.addPostgres('pg').addDatabase('appdb');
+const cacheEndpoint = await cache.getEndpoint('tcp');
 
 const api = await builder.addProject('api', '../Api/Api.csproj');
 await api
-    .withEnvironment('SERVICE_URL', cache.primaryEndpoint()) // endpoint
-    .withEnvironment('API_KEY', apiKey)                       // parameter
-    .withEnvironment('DB', db);                               // connection string
+    .withEnvironment('SERVICE_URL', cacheEndpoint) // endpoint
+    .withEnvironment('API_KEY', apiKey)             // parameter
+    .withEnvironment('DB', db);                     // connection string
 ```
 
 > **❌ DO NOT USE** the per-kind helpers — they are deprecated:
@@ -205,16 +208,22 @@ await api
 
 ## Endpoint Property Expressions
 
-Endpoints expose `url`, `host`, and `port` properties usable inside expressions:
+In current SDKs, use `EndpointProperty` for deferred endpoint expressions rather
+than reading values before the endpoint is allocated:
 
 ```ts
+import { EndpointProperty } from './.aspire/modules/aspire.mjs';
+
 const api = await builder.addProject('api', '../Api/Api.csproj');
-const httpEndpoint = api.getEndpoint('http');
+const httpEndpoint = await api.getEndpoint('http');
+const httpUrl = await httpEndpoint.property(EndpointProperty.Url);
+const httpHost = await httpEndpoint.property(EndpointProperty.Host);
+const httpPort = await httpEndpoint.property(EndpointProperty.Port);
 
 await builder.addNodeApp('worker', './worker', 'worker.js')
-    .withEnvironment('API_BASE', httpEndpoint.url)
-    .withEnvironment('API_HOST', httpEndpoint.host)
-    .withEnvironment('API_PORT', httpEndpoint.port);
+    .withEnvironment('API_BASE', httpUrl)
+    .withEnvironment('API_HOST', httpHost)
+    .withEnvironment('API_PORT', httpPort);
 ```
 
 ## Endpoint Update Behavior
@@ -354,16 +363,16 @@ const api = await builder.addProject('api', '../Api/Api.csproj');
 const web = await builder.addViteApp('web', '../web');
 const yarp = await builder.addYarp('gateway')
     .withConfiguration(async (yarp) => {
-        await yarp.addRoute('/api/{**catch-all}', api.getEndpoint('http'));
-        await yarp.addCatchAllRoute(web.getEndpoint('http'));
+        await yarp.addRoute('/api/{**catch-all}', await api.getEndpoint('http'));
+        await yarp.addCatchAllRoute(await web.getEndpoint('http'));
     });
 ```
 
 ## Compute Environments
 
 ```ts
-const aca = builder.addAzureContainerAppEnvironment('aca');
-const aks = builder.addAzureKubernetesEnvironment('aks');
+const aca = await builder.addAzureContainerAppEnvironment('aca');
+const aks = await builder.addAzureKubernetesEnvironment('aks');
 
 await builder.addProject('api', '../Api/Api.csproj')
     .withComputeEnvironment(aca);
