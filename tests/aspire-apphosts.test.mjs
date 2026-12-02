@@ -1369,6 +1369,8 @@ test("canvas source carries the confirmed direction and protected data routes", 
     assert.match(client, /\/api\/command/);
     assert.match(client, /host-action-bar/);
     assert.match(client, /Add to chat/);
+    assert.match(provider, /name: "get_added_context"/);
+    assert.match(provider, /call the 'get_added_context' action/);
     assert.match(client, /resource-board/);
     assert.match(client, /renderedAppHostId/);
     assert.match(client, /actionMenuTrigger/);

@@ -117,7 +117,13 @@ bounded request bodies.
 - Resources that explicitly advertise terminal support can open an attached
   terminal canvas.
 - Sanitized AppHost or resource context can be added to the Copilot composer as
-  an attachment; the user writes and sends the actual question.
+  an attachment; the user writes and sends the actual question. Each **Add to
+  chat** also records a snapshot on the canvas instance (latest 16 items).
+  A successful request does not confirm that the host delivered the attachment.
+  If it is missing, mention the item and Copilot can retrieve the snapshot through
+  `get_added_context` as untrusted data. When the host reports a workspace
+  change, the old canvas clears its resources and snapshots and requires
+  reopening before items can be added again. Snapshots also clear on close.
 - AppHost-defined command forms with validation and command-result feedback.
 - Live refreshes preserve the focused command input and cursor. Typed secret
   dependencies stay in the form until you leave the field or run the command;
