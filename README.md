@@ -17,6 +17,7 @@ It helps agents recognize Aspire workspaces, use the Aspire CLI correctly, route
 | `aspire-orchestration` | Starts, stops, waits for, and manages Aspire resources |
 | `aspire-deployment` | Publishes, deploys, and tears down Aspire apps |
 | `aspire-monitoring` | Routes logs, traces, dashboard, telemetry, and diagnostics work |
+| `aspire-diagnose` | Diagnoses slow, failing, or unhealthy running local apps and verifies fixes |
 | `aspire-terminals` | Authors resource/dock/dialog/headless terminals, reuses REPLs, and automates terminal input and VHS-subset tapes |
 
 `aspire-terminals` covers Aspire 13.5 resource terminals and capability-gated

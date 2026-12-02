@@ -238,9 +238,10 @@ Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher co
 | `aspire-orchestration` | 36 | 24 | Lifecycle tools, Go toolchain doctor checks, file lock recovery, `--include-hidden`, `aspire update --self` |
 | `aspire-deployment` | 11 | 22 | Multi-target deploy, `aspire destroy`, JS publishing, pipeline previews |
 | `aspire-monitoring` | 8 | 23 | Diagnostics bridge, standalone dashboard, browser logs, `--include-hidden` |
+| `aspire-diagnose` | 2 | 0 | Bounded trace diagnosis and read-only dependency confirmation |
 | `aspire-project-v2-migration` | 16 | 6 | Approval/capability stops, bounded actual edits, idempotence, and explicit migration intent |
 | `aspire-terminals` | 10 | 2 | Resource PTYs, headless prompts, output contracts, and session lifetime |
-| **Total** | **120** | **137** | **257 stimuli** |
+| **Total** | **122** | **137** | **259 stimuli** |
 
 Routing counts include `routing` in either a scalar or array `area` tag.
 
