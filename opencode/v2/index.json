@@ -2,7 +2,7 @@
   "skills": [
     {
       "name": "aspire",
-      "version": "sha512-e35f2ab430414370d4d31ceff5e8a6a412d7cb47344294f4328830b8f7f3c62adbef5fe454be12ceb645962f7c662a21f5664ed29ef8a78f35682284c38e19bf",
+      "version": "sha512-568053890a2553db86aadc0d1e84e052837d8a4e336ead54a2f3ddc5254b37824c9f71606eed1f4a3d7997d001fe6c8ffb61a0c6df53cccc3ebbc5029f71b212",
       "files": [
         "aspire.md",
         "references/aspire-13-3-breaking-changes.md",
@@ -11,7 +11,7 @@
     },
     {
       "name": "aspire-deployment",
-      "version": "sha512-2b32051cb1856579b24ff57c6d7a58e579f614c1557928b65b1d75536876723a7c8202c709ed083e2d110eb8c44d7f2e1d33cdc2de59d75b3a5ef47417a4c5ba",
+      "version": "sha512-52db7e76dbe8c748bd0baea377bd2a1c193293bd8a9987af26ec1685a5aa6519bb43fbbb9c72ca87002e0c67bd0f62abb8dfd677f10154888ca3bb613b05261f",
       "files": [
         "aspire-deployment.md",
         "references/aws.md",
@@ -27,7 +27,7 @@
     },
     {
       "name": "aspire-init",
-      "version": "sha512-48d2dcfe6c1b9154f2c1d3384e04f8a7905b83dd625d12aca635755ee8453f419c9efc328c5a444f27b0fd3b8c448700ad2eb80a89d3011185b4c55e5794b478",
+      "version": "sha512-571a248d5e22416489b403d03523bf9efdd711e6edfa9aa2fde0d33c68db1e1a1e53844976f2ae1b9df83e09812d697e478d4432a54b0cfbe0cc04423247c714",
       "files": [
         "aspire-init.md",
         "references/init-workflow.md",
@@ -36,7 +36,7 @@
     },
     {
       "name": "aspire-monitoring",
-      "version": "sha512-eedd983512cf2ff46a0aafe9df570f8422cefbb1fc2395afb605cd663a65585d71e3d3b1a9f520a99323f0654abf4be43f697032f4849599d8854a94c93ac270",
+      "version": "sha512-fcbc2aac4fef6bc55deda92ddddec89ff32a315077579f6165b46c8f45da59a305c29857aeed0ab0e6284e4b6ac3eb67ad9bbdc806f4828924a525e67460f665",
       "files": [
         "aspire-monitoring.md",
         "references/diagnostics-bridge.md",
@@ -46,7 +46,7 @@
     },
     {
       "name": "aspire-orchestration",
-      "version": "sha512-154dc17a5202579b05c94e66e7f41363f7c58191614abb45b0254d09a584bcb9308d1149878882f2466871575c13b6b67f7982fe33024ddc50eb45874e8fb80d",
+      "version": "sha512-1de39a5940928d251bf0b4b01b7288de1c02d9f2a36cd28fc4c6cc71a852f3f750db1a3ac86d9600d9ad06d8f3fe935d2c4e267f5bba9dcbf0faad2ffd81654b",
       "files": [
         "aspire-orchestration.md",
         "references/agent-workflows.md",
@@ -58,7 +58,7 @@
     },
     {
       "name": "aspire-project-v2-migration",
-      "version": "sha512-6bd9cb22eca8eee31deb4d5f366c097a413e97903f2a626f273945fdd240ab1bc70d32ebfac5ff7f8da7aeae23872ccd1201f29f1550ac44074b4edcdd3b0d9e",
+      "version": "sha512-03c9da6a0bce383b10f944b4f1e095a3eb0445f4dcec939ed0d8440b2b5df050292f2e8546a6696d562624b6007b05a70123fc53129d6a877286fb8fb86b40f5",
       "files": [
         "aspire-project-v2-migration.md",
         "references/compatibility-and-validation.md",
@@ -67,7 +67,7 @@
     },
     {
       "name": "aspire-terminals",
-      "version": "sha512-92705ce60632e0954fa27ba9e0316fc8e807eefd78488a071da45e6956f59079dd56c20458fab2dfc7153c072e2c8e519456235e6a647105991b995f9681a50d",
+      "version": "sha512-4e755a818390bf4c74df7541a6c06b870ac709007ec1887c89859b064b4ae09bff21cd1c023d70d380eafa5439ddd31811cd358ce844db4f1cb700c403ae96ee",
       "files": [
         "aspire-terminals.md",
         "references/apphost-terminals.md",
@@ -78,13 +78,14 @@
     },
     {
       "name": "aspireify",
-      "version": "sha512-5557698e473b6e8936cfcf0a347511478aee759975af5369d7ff7bc4644240082e3e96c785598bf50ae1572b92515d4bbcf836ee9e94f8fe3f5e03f2379f9e33",
+      "version": "sha512-685cdd3a63c1c99bd4a163fbc53feb3910d329bcf2e9b668b578e78e800c78363853c0951bee73722c7bf16296ccc814dd313baefd5c7b09789954f05e7407e6",
       "files": [
         "aspireify.md",
         "references/apphost-wiring.md",
         "references/csharp-authoring.md",
         "references/docker-compose.md",
         "references/full-solution-apphosts.md",
+        "references/go-authoring.md",
         "references/javascript-apps.md",
         "references/opentelemetry.md",
         "references/scan-and-propose.md",

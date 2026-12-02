@@ -2,7 +2,7 @@
 
 Use this reference when writing Step 5 (Wire up the AppHost) or when you need to look up Aspire APIs, integration packages, or wiring patterns.
 
-> **⚠️ Always look up APIs before writing code.** Do not guess builder method names or parameter shapes. Use `aspire docs search "<topic>"` and `aspire docs get "<slug>"` for documented patterns, then `aspire docs api search "<query>" --language csharp|typescript` and `aspire docs api get "<id>"` to confirm the exact reference entry for the API you are about to call.
+> **⚠️ Always look up APIs before writing code.** Do not guess builder method names or parameter shapes. Use `aspire docs search "<topic>"` and `aspire docs get "<slug>"` for documented patterns, then `aspire docs api search "<query>" --language csharp|typescript|go` (`go` needs the 17.0 CLI) and `aspire docs api get "<id>"` to confirm the exact reference entry for the API you are about to call.
 
 ## Looking up APIs and integrations
 
@@ -18,24 +18,15 @@ Packages named `Aspire.Hosting.*` — maintained by the Aspire team and ship wit
 |---------|---------|
 | `Aspire.Hosting.Python` | `AddPythonApp()`, `AddUvicornApp()` |
 | `Aspire.Hosting.JavaScript` | `AddJavaScriptApp()`, `AddNodeApp()`, `AddViteApp()`, `.WithYarn()`, `.WithPnpm()` |
+| `Aspire.Hosting.Go` | `AddGoApp()`, `.WithModTidy()` |
 | `Aspire.Hosting.PostgreSQL` | `AddPostgres()`, `AddDatabase()` |
 | `Aspire.Hosting.Redis` | `AddRedis()` |
 
-#### Tier 2: Community Toolkit packages (use when no first-party exists)
+**Go apps:** use first-party `Aspire.Hosting.Go` (`AddGoApp`). It was introduced as preview in 13.4; its first stable package ships with 17.0. On 13.x, discover a compatible preview and get approval before `aspire add go --version <compatible-preview-version>`; do not imply that `Aspire.Hosting.Go` has a stable 13.x version.
 
-Packages named `CommunityToolkit.Aspire.Hosting.*` — maintained by the community, documented on aspire.dev, and installable via `aspire add`. Examples:
+#### Tier 2: Raw fallbacks (last resort)
 
-| Package | Unlocks |
-|---------|---------|
-| `CommunityToolkit.Aspire.Hosting.Golang` | `AddGolangApp()` — handles `go run .`, working dir, PORT env |
-| `CommunityToolkit.Aspire.Hosting.Rust` | `AddRustApp()` |
-| `CommunityToolkit.Aspire.Hosting.Java` | Java hosting support |
-
-These provide typed APIs with proper endpoint handling, health checks, and dashboard integration — significantly better than raw executables.
-
-#### Tier 3: Raw fallbacks (last resort)
-
-`AddExecutable()`, `AddDockerfile()`, `AddContainer()` — use only when no Tier 1 or Tier 2 package exists for the technology, or when the user's setup is too custom for a typed integration.
+`AddExecutable()`, `AddDockerfile()`, `AddContainer()` — use only when no Tier 1 package exists for the technology, or when the user's setup is too custom for a typed integration.
 
 ### How to discover available packages
 
@@ -46,8 +37,8 @@ aspire docs search "golang"
 aspire docs search "python uvicorn"
 
 # Get a specific doc page by slug (returned from search results)
-aspire docs get "redis-integration"
-aspire docs get "go-integration"
+aspire docs get "set-up-redis-in-the-apphost"
+aspire docs get "set-up-go-apps-in-the-apphost"
 
 # Find the exact C# / TypeScript API reference entry for a builder method
 aspire docs api search "AddRedis" --language csharp
@@ -61,7 +52,7 @@ aspire integration search postgres --format Json
 
 Use `aspire docs search` / `aspire docs get` to find the right builder methods, configuration options, and patterns. Use `aspire docs api search` / `aspire docs api get` when you need the exact reference entry (parameter shapes, return types, overloads) for the API you are about to call. Use `aspire integration list` and `aspire integration search <query>` to discover packages you might not have known about.
 
-**Don't invent APIs** — if docs search and integration list don't return it, it doesn't exist. Fall back to Tier 3 and note the limitation to the user. **API shapes differ between C# and TypeScript** — always check the correct language docs.
+**Don't invent APIs** — if docs search and integration list don't return it, it doesn't exist. Fall back to Tier 2 and note the limitation to the user. **API shapes differ between C#, TypeScript, and Go** — always check the correct language docs. For Go, if the API search finds nothing, check the generated SDK (see `go-authoring.md`) before concluding an API is missing.
 
 ## Package compatibility and interaction rules
 
@@ -89,10 +80,10 @@ Before modeling environment variables, passwords, ports, or volumes for a typed 
 
 ```bash
 # Check what AddPostgres manages automatically
-aspire docs get "postgresql-hosting-integration" --section "Connection properties"
+aspire docs get "connect-to-postgresql" --section "Connection properties"
 
 # Check what AddSqlServer manages
-aspire docs get "sql-server-integration" --section "Hosting integration"
+aspire docs get "connect-to-sql-server" --section "Connection properties"
 ```
 
 Look for the **"Connection properties"** section — it lists what the integration injects into consuming services. If it lists `Password`, `Host`, `Port` — the integration manages those. Do not create `AddParameter()` for values the integration already handles.
@@ -114,14 +105,11 @@ To add an integration package (which unlocks typed builder methods):
 # First-party
 aspire add redis
 aspire add python
-aspire add nodejs
-
-# Community Toolkit
-aspire add communitytoolkit-golang
-aspire add communitytoolkit-rust
+aspire add javascript
+aspire add go
 ```
 
-After adding, run `aspire restore` (TypeScript) or `dotnet restore` (C#) to update available APIs, then check what methods are now available.
+After adding, run `aspire restore` (TypeScript or Go) or `dotnet restore` (C#) to update available APIs, then check what methods are now available.
 
 **Always prefer a typed integration over raw `AddExecutable`/`AddContainer`.** Typed integrations handle working directories, port injection, health checks, and dashboard integration automatically.
 
@@ -154,6 +142,12 @@ const api = await builder.addCSharpApp("api", "./src/Api")
 - Connection strings: `ConnectionStrings__<resourceName>` (e.g., `ConnectionStrings__mydb=Host=...`)
 - Service URLs: `services__<resourceName>__<endpointName>__0` (e.g., `services__api__http__0=http://localhost:5123`)
 
+`WithReference` does not automatically configure arbitrary SDK options or make a
+client consume service discovery. Check the actual consumer: it may require its
+existing configuration key via `WithEnvironment`, a supported client integration,
+or no AppHost wiring at all. Do not replace SDK clients or their HTTP transports
+just to consume a reference.
+
 **`WithEnvironment()`** injects raw environment variables. Use this for custom config that isn't a service reference:
 
 ```csharp
@@ -166,6 +160,101 @@ var api = builder.AddCSharpApp("api", "../src/Api")
 - Connecting service A to service B or a database/cache/queue → `WithReference()`
 - Passing configuration values, feature flags, API keys → `WithEnvironment()`
 - Never manually construct connection strings with `WithEnvironment()` when `WithReference()` would work
+
+## External dependency modeling
+
+Use the [significant dependency inventory](scan-and-propose.md#significant-dependency-inventory)
+before choosing a resource. An external HTTPS API, WebSocket stream, or SDK-selected
+service remains significant even when Aspire does not own its lifecycle.
+
+### When `AddExternalService` adds value
+
+`AddExternalService` represents a separately operated service; it does not launch,
+provision, authenticate to, or take ownership of that service. Propose it when there
+is an evidence-backed benefit:
+
+- **Descriptive-only visibility:** a useful named dashboard entry for an explicit,
+  safe endpoint. Consumers may retain their existing configuration and SDKs; no
+  `WithReference`, configuration migration, probe, or startup wait is required.
+  Say clearly that this is a description, not verified reachability or health.
+- **Endpoint wiring:** a consumer already understands Aspire service discovery, or
+  an agreed `WithEnvironment` mapping supplies the exact key the client reads.
+  Preserve the existing client and establish that the address is compatible.
+- **Meaningful diagnostics:** an actual supported health contract exists and the
+  user opts in; a dashboard URL by itself is not a diagnostic check.
+
+Retain configuration/SDK ownership when the SDK discovers endpoints dynamically,
+or a single resource URL would misrepresent account/region selection, failover,
+authentication or transport behavior. Do not invent a representative endpoint.
+An explicit WebSocket URL is a candidate for descriptive-only visibility only
+after API lookup confirms that the installed version accepts its URI scheme.
+It is not an HTTP probe target. Importance alone is not a reason to add or reject a resource.
+
+### Endpoint parameters are not service resources
+
+`AddParameter` can hold an endpoint value; it does not describe the service itself.
+Creating a URL parameter, or a secret parameter for a token, does not create an
+`ExternalServiceResource`. Likewise, adding an external resource does not require
+moving existing configuration or credentials into AppHost parameters.
+
+C# alternatives below assume the application already reads `Catalog:BaseUrl` and
+`api` is its existing AppHost resource. Choose one after agreement; do not combine
+all three:
+
+```csharp
+// Configuration only; no external service resource.
+var catalogUrl = builder.AddParameter("catalog-url");
+api.WithEnvironment("Catalog__BaseUrl", catalogUrl);
+```
+
+```csharp
+// Descriptive-only; the application keeps its existing configuration and SDK.
+var catalogUrl = builder.AddParameter("catalog-url");
+builder.AddExternalService("catalog", catalogUrl);
+```
+
+```csharp
+// Deliberate wiring to an existing configuration key, not arbitrary SDK options.
+var catalogUrl = builder.AddParameter("catalog-url");
+var catalog = builder.AddExternalService("catalog", catalogUrl);
+api.WithEnvironment("Catalog__BaseUrl", catalog);
+```
+
+`AddParameter("catalog-url")` reads AppHost configuration, not the
+application's existing `Catalog:BaseUrl`. In the descriptive-only example the
+application keeps its setting, so supplying the parameter creates a second URL
+setting that can drift. Explain this duplication and obtain agreement to maintain
+it, or use an existing shared configuration source that both hosts can consume.
+Do not claim the parameter automatically reuses the application's setting.
+
+Only use credential-free URLs for external resources: dashboard
+URLs are visible, and making a parameter secret does not make a rendered URL safe.
+Use API lookup to verify URL/parameter overloads and URI restrictions for the
+installed version and language, including `ws://`/`wss://` support and the
+`WithEnvironment(name, externalService)` value type. Do not strip required signed query parameters to
+force a fit; retain the client's configuration instead. Do not assume identical
+overloads when translating examples to TypeScript or Go.
+
+### Preserve client behavior and opt in to diagnostics
+
+Preserve SDK-owned authentication, credential providers, endpoint discovery,
+protected HTTP transports (TLS, certificates, proxies and signing), retry policies,
+stream reconnect/resubscription, failover and recovery semantics. Do not replace
+them with a generic client, hardcoded URL, or plain transport for easier wiring.
+Resolve any material behavior change with the user in chat before confirmation.
+
+Do not add `WithHttpHealthCheck` to `ws://` or `wss://` URLs, invent `/health` paths,
+or treat the WebSocket handshake as HTTP readiness. An HTTP(S) probe must use an
+evidence-backed, safe, authorized endpoint with known status semantics; account
+for authentication, rate limits, side effects, and reachability from the AppHost.
+The built-in external HTTP probe is a separate HTTP client, not the SDK's protected
+transport or auth pipeline. Retain SDK diagnostics or defer checks if those
+requirements cannot be met accurately.
+
+External-service startup gates are **off by default**. Do not add `WaitFor` merely
+because a dependency is important or referenced. Only propose a gate after
+establishing a meaningful readiness contract and explicit agreement; a
+descriptive-only resource's state does not prove availability.
 
 ## Endpoints and ports
 
@@ -225,9 +314,13 @@ var grpcService = builder.AddCSharpApp("grpc", "../src/GrpcService")
     .WithEndpoint("grpc", endpoint =>
     {
         endpoint.Port = 5050;
-        endpoint.Protocol = "grpc";
+        endpoint.UriScheme = "http";  // gRPC runs over HTTP/2; use "https" for TLS
+        endpoint.Transport = "http2";
     });
 ```
+
+`EndpointAnnotation.Protocol` is the socket protocol (`ProtocolType.Tcp` or `Udp`), not an
+application protocol name; set the scheme and transport instead.
 
 **`WithExternalHttpEndpoints()`** — mark a resource's HTTP endpoints as externally visible. Use this for user-facing frontends so the URL appears prominently in the dashboard:
 
@@ -241,6 +334,7 @@ var frontend = builder.AddViteApp("frontend", "../frontend")
 **Port injection**: Many frameworks (Express, Vite, Flask) need to know which port to listen on. Use the `env:` parameter:
 - `withHttpsEndpoint({ env: "PORT" })` (TypeScript)
 - `.WithHttpsEndpoint(env: "PORT")` (C#)
+- `.WithHttpsEndpoint(aspire.HttpsEndpointEnv("PORT"))` (Go)
 
 Aspire assigns a port and injects it as the specified environment variable. The service should read it and listen on that port.
 
@@ -301,7 +395,10 @@ var api = builder.AddCSharpApp("api", "../src/Api")
     .WaitFor(db);  // Don't start api until db is healthy
 ```
 
-Always pair `WithReference()` with `WaitFor()` for infrastructure dependencies (databases, caches, queues). Services that depend on other services should generally also wait for them.
+Always pair `WithReference()` with `WaitFor()` for local infrastructure dependencies
+(databases, caches, queues). Local services that depend on other local services should
+generally also wait for them. External dependencies are the exception: they are not
+startup gates by default; follow the [external modeling policy](#external-dependency-modeling).
 
 **`WaitForCompletion()`** — wait for a resource to run to completion (exit successfully). Use for init containers, database migrations, or seed data scripts:
 
@@ -349,7 +446,7 @@ This prevents data loss when restarting the AppHost — the container stays runn
 **TypeScript equivalent:**
 
 ```typescript
-import { ContainerLifetime } from './.aspire/modules/aspire.mjs';
+import { ContainerLifetime } from "./.aspire/modules/aspire.mjs";
 
 const db = await builder.addPostgres("pg")
     .withLifetime(ContainerLifetime.Persistent);
@@ -375,6 +472,11 @@ To fix it, choose the least destructive option the user approves:
      mounted host directory is dedicated to this one resource and get explicit approval
      naming that exact path before removing the container and resetting only that
      directory's data. Do not remove or clear a parent directory.
+   - If the bind-mounted directory is shared with other data, do not clear it and do not
+     propose a replacement path inside it or next to it as safe, because you have not
+     verified its contents. Recommend restoring the previous password, or ask the user to
+     choose a new empty directory dedicated to this resource and confirm it before
+     changing the mount.
 3. **Reset all Aspire-owned volume data for the AppHost.**
    `aspire stop --force --volumes --apphost <filesystem-path>` removes the AppHost's
    persistent resources and every named volume Aspire created for it. In an AppHost with
@@ -441,5 +543,5 @@ var db = builder.AddPostgres("pg")
 
 ```typescript
 const db = await builder.addPostgres("pg")
-    .withDataVolume("pg-data");
+    .withDataVolume({ name: "pg-data" });
 ```

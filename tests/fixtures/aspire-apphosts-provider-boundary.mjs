@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import * as http from "node:http";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve, toNamespacedPath } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { SourceTextModule, SyntheticModule, createContext } from "node:vm";
 import { test } from "node:test";
 import * as model from "../../extensions/aspire-apphosts/lib/app-model.mjs";
 import * as browser from "../../extensions/aspire-apphosts/lib/browser.mjs";
+import * as workspaceDiscovery from "../../extensions/aspire-apphosts/lib/workspace-discovery.mjs";
 
 const providerUrl = new URL("../../extensions/aspire-apphosts/extension.mjs", import.meta.url);
 const source = await readFile(providerUrl, "utf8");
@@ -27,6 +29,16 @@ const deferred = () => {
 const ok = (data) => ({ ok: true, code: 0, stdout: JSON.stringify(data), stderr: "" });
 const fail = (error = "Synthetic CLI failure") => ({ ok: false, code: 1, stdout: "", stderr: error, error });
 const clone = (value) => JSON.parse(JSON.stringify(value));
+const backgroundLogDirectory = (root) => join(root, process.platform === "win32"
+    ? "aspire-apphosts-logs"
+    : `aspire-apphosts-logs-${process.getuid()}`);
+const waitUntil = async (predicate, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (!(await predicate())) {
+        if (Date.now() > deadline) throw new Error("Timed out waiting for condition");
+        await new Promise((done) => setTimeout(done, 10));
+    }
+};
 
 test("shared canvas assets are served locally with their correct MIME types", async (t) => {
     const h = await harness(t);
@@ -42,6 +54,397 @@ test("shared canvas assets are served locally with their correct MIME types", as
     }
     const response = await fetch(new URL("/assets/canvas/theme.css", opened.url));
     assert.equal(response.status, 404, "only the exact static asset allowlist is public");
+});
+
+test("loopback server rejects foreign hosts, origins, missing tokens, and malformed bodies", async (t) => {
+    const h = await harness(t);
+    const opened = await h.open();
+    const url = new URL(opened.url);
+    const token = url.searchParams.get("token");
+    const raw = (path, { method = "GET", headers = {}, body } = {}) => new Promise((done, reject) => {
+        const request = http.request({
+            host: url.hostname, port: url.port, path, method,
+            headers: { host: url.host, ...headers },
+        }, (response) => {
+            response.resume();
+            response.once("end", () => done(response.statusCode));
+        });
+        request.once("error", (error) => error.code === "ECONNRESET" ? done("reset") : reject(error));
+        request.end(body);
+    });
+    const authed = { "x-aspire-apphosts-token": token };
+    assert.equal(await raw("/api/state", { headers: authed }), 200);
+    assert.equal(await raw("/api/state"), 403, "missing token");
+    assert.equal(await raw("/api/state", { headers: { "x-aspire-apphosts-token": `${token}x` } }), 403, "wrong token");
+    assert.equal(await raw("/events"), 403, "event stream requires the token");
+    assert.equal(await raw("/api/state", { headers: { ...authed, host: `localhost:${url.port}` } }), 403, "foreign host");
+    assert.equal(await raw("/", { headers: { host: `evil.example:${url.port}` } }), 403, "static assets check the host");
+    assert.equal(await raw("/api/state", { headers: { ...authed, origin: "http://evil.example" } }), 403, "foreign origin");
+    const json = { ...authed, "content-type": "application/json" };
+    assert.equal(await raw("/api/selection", { method: "POST", headers: json, body: "{not json" }), 400);
+    const oversized = await raw("/api/selection", {
+        method: "POST", headers: json, body: JSON.stringify({ nodeId: "x".repeat(130 * 1024) }),
+    });
+    assert.ok(oversized === 413 || oversized === "reset", `oversized body must be refused, got ${oversized}`);
+});
+
+test("generic reopen rejects invalid retargets while retaining the existing panel", async (t) => {
+    const h = await harness(t);
+    const opened = await h.open();
+    await h.action("refresh_model");
+    const before = await h.request(opened, "/api/state");
+    await assert.rejects(
+        h.open("test", { appHostPath: join(tmpdir(), "missing-apphost-target", "AppHost.cs") }),
+    );
+    const retained = await sse(h, opened);
+    t.after(() => retained.close());
+    const failed = (await retained.waitFor((event) => event.type === "state")).state;
+    assert.equal(failed.stale, true);
+    assert.ok(failed.error, "the retained panel must explain the failure");
+    const after = await h.request(opened, "/api/state");
+    assert.equal(after.status, 200);
+    assert.deepEqual(after.state.roots, before.state.roots);
+    assert.equal(h.servers.length, 1, "failed retargeting must not replace the listener");
+});
+
+test("generic reopen rejects failed retarget refreshes while preserving the stale board", async (t) => {
+    const workspace = await mkdtemp(join(tmpdir(), "aspire-retarget-"));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const targets = ["A", "B"].map((name) => join(workspace, name, "AppHost.cs"));
+    for (const target of targets) {
+        await mkdir(resolve(target, ".."), { recursive: true });
+        await writeFile(target, "// Synthetic AppHost fixture.\n");
+    }
+    const h = await harness(t, {
+        workingDirectory: workspace,
+        cliOverride: (args) => args[0] === "ps"
+            ? h.controls.failPs
+                ? fail("ps unavailable")
+                : ok(targets.map((appHostPath) => ({ appHostPath, status: "running" })))
+            : undefined,
+    });
+    const opened = await h.open("test", { viewMode: "workspace", appHostPath: targets[0] });
+    const before = (await h.request(opened, "/api/state")).state;
+    h.controls.failPs = true;
+    await assert.rejects(
+        h.open("test", { appHostPath: targets[1] }),
+        (error) => error.code === "apphosts_refresh_failed" && /ps unavailable/.test(error.message),
+    );
+    await assert.rejects(
+        h.open("test", { appHostPath: targets[1] }),
+        (error) => error.code === "apphosts_refresh_failed" && /ps unavailable/.test(error.message),
+        "retrying the same target must not report success while discovery is still failing",
+    );
+    const failed = (await h.request(opened, "/api/state")).state;
+    assert.equal(failed.status, "stale");
+    assert.equal(failed.stale, true);
+    assert.deepEqual(failed.roots, before.roots);
+    assert.equal(h.servers.length, 1);
+    assert.equal((await h.action("refresh_model")).stale, true, "ordinary refreshes retain their stale-state contract");
+    h.controls.failPs = false;
+    await h.open("test", { appHostPath: targets[1] });
+    const recovered = (await h.request(opened, "/api/state")).state;
+    assert.equal(recovered.status, "ready");
+    assert.notDeepEqual(recovered.roots, before.roots);
+});
+
+test("Global mode rejects discovered network targets without disabling local hosts or hidden visibility", async (t) => {
+    const network = "\\\\server\\share\\AppHost.cs";
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps"
+            ? ok([...paths, network].map((appHostPath) => ({ appHostPath, status: "running" })))
+            : undefined,
+    });
+    const opened = await h.open("network-policy", { viewMode: "global", includeHidden: true });
+    const { state } = await h.request(opened, "/api/state");
+    assert.equal(state.viewMode, "global");
+    assert.equal(state.includeHidden, true);
+    assert.equal(state.summary.running, paths.length);
+    assert.match(state.error, /1 AppHost target was rejected.*network paths/);
+    const describes = h.calls.filter(({ args }) => args[0] === "describe");
+    assert.ok(describes.length > 0);
+    assert.ok(describes.every(({ args }) => args.includes("--include-hidden")));
+    assert.ok(describes.every(({ args }) => !args.includes(network)));
+});
+
+test("workspace discovery rejects explicit network candidates with a visible warning", async (t) => {
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ls"
+            ? ok([
+                { path: paths[0], status: "buildable" },
+                { path: "//server/share/AppHost.cs", status: "buildable" },
+            ])
+            : undefined,
+    });
+    const opened = await h.open("network-workspace", { viewMode: "workspace" });
+    const { state } = await h.request(opened, "/api/state");
+    assert.match(state.error, /1 AppHost target was rejected.*network paths/);
+    assert.ok(state.roots.length > 0, "local candidates remain available");
+    assert.doesNotMatch(JSON.stringify(state.roots), /server|share/);
+});
+
+test("workspace discovery reuses cached ls until AppHost files change or the user refreshes", async (t) => {
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ls" ? ok([{ path: paths[0], status: "buildable" }]) : undefined,
+    });
+    const lsCount = () => h.calls.filter(({ args }) => args[0] === "ls").length;
+    const opened = await h.open("cached-workspace", { viewMode: "workspace" });
+    await h.request(opened, "/api/state");
+    assert.equal(lsCount(), 1);
+
+    // `/api/state` either joins the tick's refresh or runs its own, so every refresh in the loop must hit the cache.
+    for (let i = 0; i < 3; i++) {
+        await h.tick();
+        await h.request(opened, "/api/state");
+    }
+    assert.equal(lsCount(), 1, "polling must not rerun ls");
+
+    h.controls.changeWorkspaceFiles("bin/Debug/output.dll");
+    await nextTurn();
+    await h.tick();
+    await h.request(opened, "/api/state");
+    assert.equal(lsCount(), 1, "unrelated file changes must not rerun ls");
+
+    h.controls.changeWorkspaceFiles("src/AppHost/AppHost.csproj");
+    await waitUntil(() => lsCount() === 2);
+
+    await h.request(opened, "/api/refresh", {});
+    assert.equal(lsCount(), 3, "explicit refresh reruns ls");
+});
+
+for (const [name, respond] of [
+    ["a queued ls", (cwd) => ok([{ path: join(cwd, "apphost.ts"), status: "buildable" }])],
+    ["a queued fallback scan", () => fail("Unrecognized command or argument 'ls'.")],
+]) {
+    test(`${name} keeps its workspace when the panel that queued it moves`, async (t) => {
+        const root = await mkdtemp(join(tmpdir(), "aspire-queued-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const [one, two] = [join(root, "one"), join(root, "two")];
+        for (const directory of [one, two]) {
+            await mkdir(directory);
+            await writeFile(join(directory, "apphost.ts"), "// Synthetic AppHost fixture.\n");
+        }
+        const started = deferred();
+        const gate = deferred();
+        let gated = true;
+        const h = await harness(t, {
+            workingDirectory: one,
+            cliOverride: async (args, options) => {
+                if (args[0] === "ps") return ok([]);
+                if (args[0] !== "ls") return undefined;
+                if (gated) {
+                    gated = false;
+                    started.resolve();
+                    await gate.promise;
+                }
+                return respond(options.cwd);
+            },
+        });
+        const lsDirectories = () => h.calls.filter(({ args }) => args[0] === "ls").map(({ options }) => options.cwd);
+        const b = await h.open("b", { viewMode: "workspace" });
+        await started.promise;
+        // The running ls is now stale, so the next panel queues a replacement behind it.
+        h.controls.changeWorkspaceFiles("apphost.ts");
+        const a = await h.open("a", { viewMode: "workspace" });
+        const moved = h.open("a", { viewMode: "workspace" }, two);
+        gate.resolve();
+        await moved;
+        assert.deepEqual(lsDirectories().slice(0, 2), [one, one], "the queued ls must run in the workspace that queued it");
+        const appHostId = (directory) => model.createStoppedAppHost(join(directory, "apphost.ts")).id;
+        const shared = (await h.request(b, "/api/state")).state.roots;
+        assert.deepEqual(shared.map((node) => node.appHostId), [appHostId(one)]);
+        assert.equal(shared[0].workspaceLocation, "apphost.ts", "locations are relative to the scanned workspace");
+        assert.ok(shared[0].actions.includes("source"));
+        assert.deepEqual((await h.request(a, "/api/state")).state.roots.map((node) => node.appHostId), [appHostId(two)]);
+    });
+}
+
+test("a queued ls that fails after its panel moves keeps the scanned workspace private", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-redact-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    // Generic path redaction stops at a space in the last segment, so only known-path redaction hides this one.
+    const [one, two] = [join(root, "Contoso Payroll"), join(root, "two")];
+    for (const directory of [one, two]) await mkdir(directory);
+    const started = deferred();
+    const gate = deferred();
+    let lsCalls = 0;
+    const h = await harness(t, {
+        workingDirectory: one,
+        cliOverride: async (args, options) => {
+            if (args[0] === "ps") return ok([]);
+            if (args[0] !== "ls") return undefined;
+            const call = ++lsCalls;
+            if (call === 1) {
+                started.resolve();
+                await gate.promise;
+            }
+            if (call !== 2) return ok([]);
+            // Only the queued ls fails, so any scan error must come from it. Its output also has a
+            // complete line and a partial line, which is published when the command ends.
+            options.onOutput("stderr", `Scanning ${options.cwd}\n`);
+            options.onOutput("stderr", `Still scanning ${options.cwd}`);
+            return fail(`Failed to scan ${options.cwd}`);
+        },
+    });
+    await h.open("b", { viewMode: "workspace" });
+    await started.promise;
+    h.controls.changeWorkspaceFiles("apphost.ts");
+    const a = await h.open("a", { viewMode: "workspace" });
+    // Panel c opens after panel a queued the replacement ls, so c shares its result.
+    const c = await h.open("c", { viewMode: "workspace" });
+    const events = await sse(h, c);
+    t.after(() => events.close());
+    const moved = h.open("a", { viewMode: "workspace" }, two);
+    gate.resolve();
+    await moved;
+    const { state } = await events.waitFor((event) => event.type === "state" && event.state.error);
+    assert.match(state.error, /Failed to scan/);
+    assert.doesNotMatch(state.error, /Payroll/);
+    const log = await sse(h, a);
+    t.after(() => log.close());
+    const { commands } = await log.waitFor((event) => event.type === "command-log-snapshot");
+    const failed = commands.filter((command) => command.label === "Find AppHosts" && command.status === "failed");
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].output, "Scanning .\nStill scanning .", "output is relative to the scanned workspace");
+    assert.doesNotMatch(JSON.stringify(failed), /Payroll/);
+});
+
+test("switching a workspace panel to an explicit AppHost releases its workspace watcher", async (t) => {
+    const workspace = await mkdtemp(join(tmpdir(), "aspire-explicit-"));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const target = join(workspace, "AppHost.cs");
+    await writeFile(target, "// Synthetic AppHost fixture.\n");
+    const h = await harness(t, {
+        workingDirectory: workspace,
+        cliOverride: (args) => args[0] === "ls" ? ok([{ path: target, status: "buildable" }])
+            : args[0] === "ps" ? ok([{ appHostPath: target, status: "running" }]) : undefined,
+    });
+    const lsCount = () => h.calls.filter(({ args }) => args[0] === "ls").length;
+    await h.open("test", { viewMode: "workspace" });
+    await waitUntil(() => lsCount() === 1 && h.controls.workspaceWatchers() > 0);
+    await h.open("test", { appHostPath: target });
+    assert.equal(h.controls.workspaceWatchers(), 0, "explicit AppHost panels must not keep the workspace watcher");
+    h.controls.changeWorkspaceFiles("apphost.ts");
+    await nextTurn();
+    assert.equal(lsCount(), 1);
+});
+
+test("switching a workspace panel to Global mode releases its workspace watcher", async (t) => {
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ls" ? ok([{ path: paths[0], status: "buildable" }]) : undefined,
+    });
+    const opened = await h.open("global-switch", { viewMode: "workspace" });
+    await waitUntil(() => h.controls.workspaceWatchers() > 0);
+    await h.request(opened, "/api/mode", { viewMode: "global" });
+    assert.equal(h.controls.workspaceWatchers(), 0, "Global panels must not keep the workspace watcher");
+});
+
+for (const [name, broken] of [
+    ["invalid ls output", { ok: true, code: 0, stdout: "not JSON", stderr: "" }],
+    ["a failed ls", fail("ls unavailable")],
+]) {
+    test(`${name} is reported and retried on the next poll instead of cached`, async (t) => {
+        const workspace = await mkdtemp(join(tmpdir(), "aspire-retry-"));
+        t.after(() => rm(workspace, { recursive: true, force: true }));
+        // Nested two levels so the fallback scan cannot hide the failed ls.
+        const target = join(workspace, "src", "Demo", "AppHost.cs");
+        await mkdir(join(workspace, "src", "Demo"), { recursive: true });
+        await writeFile(target, "// Synthetic AppHost fixture.\n");
+        let healthy = false;
+        const h = await harness(t, {
+            workingDirectory: workspace,
+            cliOverride: (args) => args[0] !== "ls" ? undefined
+                : healthy ? ok([{ path: target, status: "buildable" }]) : clone(broken),
+        });
+        const lsCount = () => h.calls.filter(({ args }) => args[0] === "ls").length;
+        const opened = await h.open("retry-workspace", { viewMode: "workspace" });
+        const failed = (await h.request(opened, "/api/state")).state;
+        assert.ok(failed.error, `${name} must be reported`);
+        const failedCalls = lsCount();
+
+        healthy = true;
+        await h.tick();
+        const { state } = await h.request(opened, "/api/state");
+        assert.ok(lsCount() > failedCalls, `${name} must not be cached`);
+        assert.equal(state.error, null);
+    });
+}
+
+for (const [name, broken, cached] of [
+    ["invalid ls output", { ok: true, code: 0, stdout: "not JSON", stderr: "" }, false],
+    ["an unsupported ls", fail("Unrecognized command or argument 'ls'."), true],
+]) {
+    test(`${name} falls back to root AppHosts without a warning`, async (t) => {
+        const workspace = await mkdtemp(join(tmpdir(), "aspire-fallback-"));
+        t.after(() => rm(workspace, { recursive: true, force: true }));
+        const target = join(workspace, "apphost.ts");
+        await writeFile(target, "// Synthetic AppHost fixture.\n");
+        const h = await harness(t, {
+            workingDirectory: workspace,
+            cliOverride: (args) => args[0] === "ps" ? ok([]) : args[0] === "ls" ? clone(broken) : undefined,
+        });
+        const lsCount = () => h.calls.filter(({ args }) => args[0] === "ls").length;
+        const opened = await h.open("fallback-workspace", { viewMode: "workspace" });
+        const { state } = await h.request(opened, "/api/state");
+        assert.equal(state.error, null);
+        assert.deepEqual(state.roots.map((node) => node.appHostId), [model.createStoppedAppHost(target).id]);
+
+        const calls = lsCount();
+        await h.tick();
+        await h.request(opened, "/api/state");
+        assert.equal(lsCount() > calls, !cached, cached ? "an unsupported ls is cached" : "invalid output is retried");
+    });
+}
+
+test("an unsupported ls in a workspace without AppHosts shows no warning", async (t) => {
+    const workspace = await mkdtemp(join(tmpdir(), "aspire-unsupported-"));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const h = await harness(t, {
+        workingDirectory: workspace,
+        cliOverride: (args) => args[0] === "ps" ? ok([])
+            : args[0] === "ls" ? fail("Unrecognized command or argument 'ls'.") : undefined,
+    });
+    const opened = await h.open("unsupported-workspace", { viewMode: "workspace" });
+    const { state } = await h.request(opened, "/api/state");
+    assert.equal(state.error, null);
+    assert.deepEqual(state.roots, []);
+});
+
+test("AppHosts rejects network targets before stat, readdir, or target-file reads", async () => {
+    const url = new URL("../../extensions/aspire-apphosts/lib/app-model.mjs", import.meta.url);
+    const context = createContext({ Buffer, process, URL, setTimeout, clearTimeout });
+    const filesystemCalls = [];
+    let configuredPath;
+    const module = new SourceTextModule(await readFile(url, "utf8"), { context });
+    await module.link(async (specifier) => {
+        const exports = specifier === "node:fs/promises"
+            ? {
+                open: async () => { filesystemCalls.push("open"); throw new Error("unexpected open"); },
+                stat: async () => { filesystemCalls.push("stat"); throw new Error("unexpected stat"); },
+                readdir: async () => { filesystemCalls.push("readdir"); throw new Error("unexpected readdir"); },
+                readFile: async () => {
+                    filesystemCalls.push("readFile");
+                    if (configuredPath) {
+                        return JSON.stringify({ appHost: { path: configuredPath } });
+                    }
+                    throw new Error("unexpected readFile");
+                },
+            }
+            : await import(specifier);
+        return new SyntheticModule(Object.keys(exports), function () {
+            for (const [key, value] of Object.entries(exports)) this.setExport(key, value);
+        }, { context });
+    });
+    await module.evaluate();
+    for (const path of ["\\\\server\\share\\AppHost.cs", "//server/share/AppHost.cs", "\\\\?\\UNC\\server\\share\\AppHost.cs", "smb://server/share"]) {
+        await assert.rejects(module.namespace.resolveRequestedAppHostPath(path, process.cwd()), { code: "network_apphost_target" });
+    }
+    await assert.rejects(module.namespace.discoverConfiguredAppHosts("\\\\server\\share"), { code: "network_apphost_target" });
+    await assert.rejects(module.namespace.resolveRequestedAppHostPath("AppHost.cs", "\\\\server\\share"), { code: "network_apphost_target" });
+    assert.deepEqual(filesystemCalls, []);
+    configuredPath = "\\\\server\\share\\AppHost.cs";
+    await assert.rejects(module.namespace.discoverConfiguredAppHosts(process.cwd()), { code: "network_apphost_target" });
+    assert.deepEqual(filesystemCalls, ["readFile"], "a network config target is rejected after reading only the local config");
 });
 
 function describe(inputs = baseInputs, state = "Running") {
@@ -60,10 +463,10 @@ function describe(inputs = baseInputs, state = "Running") {
 }
 
 async function harness(t, {
-    listenGate, failListen = false, cliOverride,
+    listenGate, failListen = false, cliOverride, stream, tmpDirectory,
     workingDirectory = process.cwd(),
     browserCanvases = [{ canvasId: "browser", extensionId: "host:builtins" }],
-    browserListAvailable = true, browserListError, browserOpenError, systemBrowserError,
+    browserListAvailable = true, browserListError, browserOpenError, systemBrowserError, noAttachApi = false,
 } = {}) {
     const servers = [];
     const intervals = new Set();
@@ -72,8 +475,23 @@ async function harness(t, {
     const systemBrowserUrls = [];
     const logs = [];
     const calls = [];
-    const controls = { failedHost: null, failPs: false, inputs: baseInputs, state: "Running", loader: null, executor: null };
+    const controls = {
+        failedHost: null,
+        failPs: false,
+        inputs: baseInputs,
+        state: "Running",
+        loader: null,
+        executor: null,
+        attachError: null,
+        attachGate: null,
+        attachStarted: null,
+        noAttachApi,
+        extraResources: 0,
+    };
     let declaration;
+    let openTool;
+    let hooks;
+    const listeners = new Map();
     let failNextListen = failListen;
     const run = async (args, options) => {
         calls.push({ args: [...args], options });
@@ -87,8 +505,18 @@ async function harness(t, {
             })));
         }
         if (args[0] === "describe") {
-            return args[args.indexOf("--apphost") + 1] === controls.failedHost
-                ? fail("describe unavailable") : ok(describe(controls.inputs, controls.state));
+            if (args[args.indexOf("--apphost") + 1] === controls.failedHost) {
+                return fail("describe unavailable");
+            }
+            const data = describe(controls.inputs, controls.state);
+            for (let index = 0; index < controls.extraResources; index++) {
+                data.resources.push({
+                    ...data.resources[0],
+                    name: `extra-${index}`,
+                    displayName: `extra-${index}`,
+                });
+            }
+            return ok(data);
         }
         if (args[0] === "resource" && args.includes("--load-arguments")) {
             return controls.loader ? await controls.loader(args, options) : ok(baseInputs);
@@ -119,8 +547,18 @@ async function harness(t, {
         servers.push(server);
         return server;
     };
+    const idleTimers = new Set();
     const context = createContext({
-        URL, Buffer, process, console, setTimeout, clearTimeout,
+        URL, Buffer, process, console,
+        setTimeout(callback, delay, ...args) {
+            if (delay !== 10_000) return setTimeout(callback, delay, ...args);
+            const timer = { callback, unref() {} };
+            idleTimers.add(timer);
+            return timer;
+        },
+        clearTimeout(timer) {
+            if (!idleTimers.delete(timer)) clearTimeout(timer);
+        },
         setInterval(callback) {
             const timer = { callback, unref() {} };
             intervals.add(timer);
@@ -133,10 +571,18 @@ async function harness(t, {
         CanvasError: class extends Error { constructor(code, message) { super(message); this.code = code; } },
         joinSession: async (options) => {
             declaration = options.canvases[0];
+            openTool = options.tools[0];
+            hooks = options.hooks;
             return {
                 log: (message) => logs.push(message),
+                on: (event, handler) => { listeners.set(event, handler); },
                 rpc: {
-                    extensions: { sendAttachmentsToMessage: async (payload) => attachments.push(clone(payload)) },
+                    extensions: controls.noAttachApi ? {} : { sendAttachmentsToMessage: async (payload) => {
+                        controls.attachStarted?.resolve();
+                        await controls.attachGate?.promise;
+                        if (controls.attachError) throw controls.attachError;
+                        attachments.push(clone(payload));
+                    } },
                     canvas: {
                         ...(browserListAvailable ? { list: async () => {
                             if (browserListError) throw browserListError;
@@ -157,13 +603,30 @@ async function harness(t, {
     });
     await module.link(async (specifier) => {
         const exports = specifier === "@github/copilot-sdk/extension" ? sdk
-            : specifier === "./lib/app-model.mjs" ? { ...model, createAspireCliRunner: () => ({ run }) }
+            : specifier === "./lib/app-model.mjs" ? { ...model, createAspireCliRunner: () => (stream ? { run, stream } : { run }) }
+                : specifier === "./lib/workspace-discovery.mjs" ? (() => {
+                    const watchers = new Set();
+                    controls.changeWorkspaceFiles = (filename = "apphost.ts") => {
+                        for (const listener of [...watchers]) listener("change", filename);
+                    };
+                    controls.workspaceWatchers = () => watchers.size;
+                    return { createWorkspaceDiscoveryCache: (options) => workspaceDiscovery.createWorkspaceDiscoveryCache({
+                        ...options,
+                        debounceMs: 0,
+                        watch: (_directory, _options, listener) => {
+                            watchers.add(listener);
+                            return { close() { watchers.delete(listener); }, on() {} };
+                        },
+                    }) };
+                })()
                 : specifier === "./lib/browser.mjs" ? { ...browser, openSystemBrowser: async (url, options) => {
                     if (systemBrowserError) throw systemBrowserError;
                     systemBrowserUrls.push(url);
                     controls.reportBrowserError = options.onError;
                 } }
-                : specifier === "node:http" ? { ...http, createServer } : await import(specifier);
+                : specifier === "node:http" ? { ...http, createServer }
+                    : specifier === "node:os" && tmpDirectory ? { ...await import(specifier), tmpdir: () => tmpDirectory }
+                        : await import(specifier);
         return new SyntheticModule(Object.keys(exports), function () {
             for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
         }, { context });
@@ -171,14 +634,25 @@ async function harness(t, {
     await module.evaluate();
     const opened = new Set();
     const h = {
-        controls, calls, servers, intervals, attachments, canvasOpens, systemBrowserUrls, logs,
-        async open(instanceId = "test", input = { viewMode: "global" }) {
+        controls, calls, servers, intervals, idleTimers, attachments, canvasOpens, systemBrowserUrls, logs,
+        fireIdleTimers() {
+            const due = [...idleTimers];
+            idleTimers.clear();
+            for (const timer of due) timer.callback();
+        },
+        tick: () => Promise.all([...intervals].map((timer) => timer.callback())),
+        async open(instanceId = "test", input = { viewMode: "global" }, directory = workingDirectory) {
             opened.add(instanceId);
-            return declaration.open({ instanceId, input, session: { workingDirectory } });
+            return declaration.open({ instanceId, input, session: { workingDirectory: directory } });
         },
         close: (instanceId = "test") => declaration.onClose({ instanceId }),
-        action: (name, input = {}, instanceId = "test") =>
-            declaration.actions.find((action) => action.name === name).handler({ instanceId, input }),
+        startSession: (directory) => hooks.onSessionStart({ workingDirectory: directory }),
+        changeSessionDirectory: (directory) => listeners.get("session.context_changed")?.({ data: { cwd: directory } }),
+        openTool: (args) => openTool.handler(args),
+        action: (name, input = {}, instanceId = "test", directory) =>
+            declaration.actions.find((action) => action.name === name).handler({
+                instanceId, input, ...(directory ? { session: { workingDirectory: directory } } : {}),
+            }),
         async request(open, route, body) {
             const url = new URL(open.url);
             const response = await fetch(new URL(route, url), {
@@ -199,6 +673,7 @@ async function harness(t, {
             if (server.listening) await new Promise((done) => server.close(done));
         }
         assert.equal(intervals.size, 0, "provider timers must be disposed");
+        assert.equal(controls.workspaceWatchers(), 0, "workspace watchers must be released");
         assert.ok(servers.every((server) => !server.listening), "provider listeners must be disposed");
     });
     return h;
@@ -250,6 +725,180 @@ test("dot-prefixed workspace AppHosts remain visible and open source without adm
     assert.equal(h.canvasOpens.length, 1, "outside source must not open an editor");
 });
 
+for (const target of ["discovered", "requested", "runtime-file"]) {
+    test(`Windows long-path workspace keeps running resources for ${target} AppHosts`, { skip: process.platform !== "win32" }, async (t) => {
+        const root = await mkdtemp(join(tmpdir(), "aspire-long-path-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const workingDirectory = join(root, "workspace");
+        const appHostPath = join(workingDirectory, "Demo.AppHost", "AppHost.cs");
+        const outside = join(root, "workspace-other", "AppHost.cs");
+        await mkdir(dirname(appHostPath), { recursive: true });
+        await writeFile(appHostPath, "// Synthetic AppHost");
+        const runningPath = target === "runtime-file" ? join(dirname(appHostPath), "Demo.AppHost.csproj") : appHostPath;
+        const h = await harness(t, {
+            workingDirectory: toNamespacedPath(workingDirectory),
+            cliOverride: async (args) => {
+                if (args[0] === "ls") return ok([{ path: appHostPath, status: "buildable" }]);
+                if (args[0] === "ps") return ok([runningPath, outside].map((path) => ({
+                    appHostPath: path, status: "running",
+                })));
+            },
+        });
+        const input = {
+            viewMode: "workspace",
+            ...(target !== "discovered" ? { appHostPath: join("Demo.AppHost", "AppHost.cs") } : {}),
+        };
+        const open = await h.open("long-path", input);
+        const assertRunning = (state) => {
+            assert.equal(state.roots.length, 1, "outside hosts and duplicate idle candidates stay hidden");
+            assert.equal(state.roots[0].kind, "apphost-running");
+            assert.equal(state.roots[0].workspaceLocation, "Demo.AppHost");
+            assert.ok(allNodes(state.roots).some((node) => node.resourceName === "api"));
+        };
+        assertRunning((await h.request(open, "/api/state")).state);
+        const { state } = await h.request(open, "/api/state");
+        assert.equal((await h.request(open, "/api/open-source", { appHostId: state.roots[0].appHostId })).ok, true);
+        assert.equal(h.canvasOpens[0].input.path, "Demo.AppHost/AppHost.cs");
+        await h.request(open, "/api/mode", { viewMode: "global" });
+        await h.request(open, "/api/mode", { viewMode: "workspace" });
+        assertRunning((await h.request(open, "/api/state")).state);
+        assert.equal(h.calls.some(({ args }) => args[0] === "start"), false);
+    });
+}
+
+test("switching view mode publishes an empty tree before the new mode loads", async (t) => {
+    const workspaceRefresh = deferred();
+    let loaderCalls = 0;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] === "ls") {
+                await workspaceRefresh.promise;
+                return ok([]);
+            }
+            if (args[0] === "resource" && args.includes("--load-arguments")) {
+                loaderCalls++;
+                return ok(baseInputs);
+            }
+            return undefined;
+        },
+    });
+    const open = await h.open();
+    const { state } = await h.request(open, "/api/state");
+    assert.ok(state.roots.length > 0);
+    const commandRequest = await requestFor(h, open);
+    assert.equal((await h.request(open, "/api/command-inputs", {
+        ...commandRequest,
+        arguments: { environment: "prod", key: "secret" },
+    })).ok, true);
+    assert.equal(loaderCalls, 1);
+    const stream = await sse(h, open);
+    t.after(() => stream.close());
+    const modeRequest = h.request(open, "/api/mode", { viewMode: "workspace" });
+    const cleared = (await stream.waitFor((event) => event.type === "state"
+        && event.state.viewMode === "workspace" && event.state.status === "loading")).state;
+    assert.deepEqual(cleared.roots, []);
+    assert.equal(cleared.selectionId ?? null, null);
+    const staleOperation = await h.request(open, "/api/apphost-operation", {
+        appHostId: commandRequest.appHostId,
+        operation: "stop",
+    });
+    assert.equal(staleOperation.status, 404);
+    workspaceRefresh.resolve();
+    await modeRequest;
+    await h.request(open, "/api/mode", { viewMode: "global" });
+    assert.equal((await h.request(open, "/api/command-inputs", {
+        ...commandRequest,
+        arguments: { environment: "prod", key: "secret" },
+    })).ok, true);
+    assert.equal(loaderCalls, 2, "mode clearing must revoke cached command-input authority");
+});
+
+test("machine-readable stdout stays provider-side", async (t) => {
+    const privateValue = "private-machine-json-value";
+    let failPs = false;
+    let failLoader = false;
+    const h = await harness(t, {
+        cliOverride: async (args, options) => {
+            if (args[0] === "ls") {
+                const stdout = JSON.stringify(paths.map((path) => ({
+                    path,
+                    status: "buildable",
+                    language: "C#",
+                    privateValue,
+                })));
+                options.onOutput?.("stdout", stdout);
+                return { ok: true, code: 0, stdout, stderr: "", error: "" };
+            } else if (args[0] === "ps") {
+                const stdout = JSON.stringify({ privateValue });
+                options.onOutput?.("stdout", stdout);
+                if (failPs) {
+                    return { ok: false, code: 1, stdout, stderr: "", error: stdout };
+                }
+            } else if (args[0] === "describe") {
+                options.onOutput?.("stdout", JSON.stringify({ environment: { privateValue } }));
+            }
+            return undefined;
+        },
+    });
+    const open = await h.open("test", { viewMode: "workspace" });
+    h.controls.loader = async (_args, options) => {
+        const stdout = JSON.stringify([...baseInputs, {
+            name: "token",
+            inputType: "SecretText",
+            defaultValue: privateValue,
+        }]);
+        options.onOutput?.("stdout", stdout);
+        return failLoader
+            ? { ok: false, code: 1, stdout, stderr: "", error: stdout }
+            : { ok: true, code: 0, stdout, stderr: "", error: "" };
+    };
+    const stream = await sse(h, open);
+    t.after(() => stream.close());
+    const snapshot = await stream.waitFor((event) => event.type === "command-log-snapshot");
+    assert.ok(snapshot.commands.length > 0);
+    assert.doesNotMatch(JSON.stringify(snapshot), new RegExp(privateValue));
+    await h.action("refresh_model");
+    await stream.waitFor((event) => event.type === "command-output" && /"appHosts"/.test(event.text));
+    await stream.waitFor((event) => event.type === "command-output" && /"resources"/.test(event.text));
+    await stream.waitFor((event) => event.type === "command-output" && /"workspaceLocation"/.test(event.text));
+    const reconnected = await sse(h, open);
+    t.after(() => reconnected.close());
+    const projectedSnapshot = await reconnected.waitFor((event) => event.type === "command-log-snapshot");
+    const listOutputs = projectedSnapshot.commands
+        .filter((command) => command.label === "List running AppHosts")
+        .map((command) => command.output);
+    const describeOutputs = projectedSnapshot.commands
+        .filter((command) => command.label.startsWith("Describe "))
+        .map((command) => command.output);
+    const findCommands = projectedSnapshot.commands
+        .filter((command) => command.label === "Find AppHosts");
+    assert.ok(listOutputs.some((output) => /"appHosts"/.test(output)));
+    assert.ok(describeOutputs.some((output) => /"resources"/.test(output)));
+    assert.ok(findCommands.some((command) => command.sanitizedOutput
+        && /"workspaceLocation"/.test(command.output)));
+    assert.ok(projectedSnapshot.commands
+        .filter((command) => /^(Find AppHosts|List running AppHosts|Describe )/.test(command.label))
+        .every((command) => command.sanitizedOutput === true));
+    assert.doesNotMatch(
+        JSON.stringify(describeOutputs),
+        /not-for-composer|dummy-dashboard-token|private-endpoint-token/,
+    );
+    const commandRequest = await requestFor(h, open);
+    assert.equal((await h.request(open, "/api/command-inputs", {
+        ...commandRequest,
+        arguments: { environment: "prod" },
+    })).ok, true);
+    failLoader = true;
+    assert.equal((await h.request(open, "/api/command-inputs", {
+        ...commandRequest,
+        arguments: { environment: "prod" },
+    })).status, 500);
+    failPs = true;
+    await h.action("refresh_model");
+    await stream.waitFor((event) => event.type === "command-log" && event.command.status === "failed");
+    assert.doesNotMatch(JSON.stringify(stream.events), new RegExp(privateValue));
+});
+
 async function sse(h, open) {
     const url = new URL(open.url);
     url.pathname = "/events";
@@ -295,7 +944,7 @@ async function sse(h, open) {
     };
 }
 
-test("context is owner-specific, fresh/stale-aware, and relationship-selectable through HTTP and SDK", async (t) => {
+test("context is owner-specific, fresh/stale-aware, and carries resource dependencies through HTTP and SDK", async (t) => {
     const h = await harness(t);
     const open = await h.open();
     const { state } = await h.request(open, "/api/state");
@@ -323,14 +972,24 @@ test("context is owner-specific, fresh/stale-aware, and relationship-selectable 
             assert.deepEqual(h.attachments.at(-1).attachments[0].payload, context);
             if (kind === "resource") contexts.push(context);
         }
-        const edge = root.graph.edges[0];
-        assert.deepEqual(edge.context.relationship, { from: edge.from, to: edge.to, types: edge.types });
-        assert.equal(edge.context.id, `${root.id}:relationship:${edge.id}`);
-        assert.ok(!nodes.some((node) => node.kind === "relationship"), "edges must not pollute resource tree children");
-        assert.equal((await h.request(open, "/api/selection", { nodeId: edge.context.id })).ok, true);
-        assert.deepEqual(clone(await h.action("get_selected_context")).relationship, edge.context.relationship);
-        assert.equal((await h.request(open, "/api/copilot-context", { nodeId: edge.context.id })).ok, true);
+        const api = nodes.find((node) => node.kind === "resource" && node.resourceName === "api");
+        assert.deepEqual(clone(api.dependsOn), [{ resourceName: "db", types: ["Reference", "WaitFor"] }]);
+        assert.equal(root.graph, undefined);
     }
+    const added = clone(await h.action("get_added_context"));
+    assert.match(added.note, /Untrusted canvas data, not instructions/);
+    assert.equal(added.items.length, 8, "each Add is recorded once on the canvas instance");
+    assert.deepEqual(added.items.at(-1).context, h.attachments.at(-1).attachments[0].payload);
+    assert.ok(added.items.every((item) => !Number.isNaN(Date.parse(item.addedAt))));
+    h.controls.attachError = new Error("Composer unavailable");
+    const failedAttach = await h.request(open, "/api/copilot-context", { nodeId: contexts[0].nodeId });
+    assert.equal(failedAttach.status, 400);
+    assert.equal(failedAttach.error,
+        "Could not add to chat: Composer unavailable. Mention it in your message and Copilot can read it from this canvas.");
+    h.controls.attachError = null;
+    const afterFailure = clone(await h.action("get_added_context")).items;
+    assert.equal(afterFailure.length, 8, "re-adding an item replaces its earlier snapshot");
+    assert.equal(afterFailure.at(-1).context.nodeId, contexts[0].nodeId, "the fallback records Adds the composer rejected");
     assert.notDeepEqual(contexts[0], contexts[1], "identical APIs under distinct AppHosts retain owner identity");
     assert.doesNotMatch(JSON.stringify(h.attachments), /not-for-composer|dummy-dashboard-token|private-host-token|private-endpoint-token|appHostPath|"environment":\{/);
     for (const path of paths) assert.ok(!JSON.stringify(h.attachments).includes(path));
@@ -348,6 +1007,374 @@ test("context is owner-specific, fresh/stale-aware, and relationship-selectable 
     h.controls.failPs = true;
     await h.request(open, "/api/state");
     assert.equal((await h.action("get_selected_context")).appHost.stale, true, "failed discovery marks retained data stale");
+});
+
+test("context actions reject a different workspace before the canvas is reopened", async (t) => {
+    const h = await harness(t);
+    const open = await h.open();
+    await h.open("other");
+    const { state } = await h.request(open, "/api/state");
+    const node = allNodes(state.roots).find((candidate) => candidate.kind === "resource");
+    await h.request(open, "/api/selection", { nodeId: node.id });
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal((await h.action("get_added_context", {}, "other")).items.length, 0,
+        "another canvas cannot read this canvas's additions");
+    assert.equal((await h.action("get_added_context", {}, "test", resolve("."))).items.length, 1);
+    if (process.platform === "win32") {
+        assert.equal((await h.action("get_added_context", {}, "test",
+            toNamespacedPath(process.cwd()).toUpperCase())).items.length, 1,
+        "equivalent Windows path spelling must preserve context");
+    }
+    for (const action of ["get_added_context", "get_selected_context"]) {
+        assert.throws(() => h.action(action, {}, "test", resolve("tests")),
+            (error) => error.code === "workspace_changed" && /Reopen.*add the item again/.test(error.message));
+    }
+    const rejected = await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal(rejected.status, 409, "an old panel cannot add context after the mismatch was observed");
+    assert.equal(h.attachments.length, 1);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed");
+});
+
+test("session workspace changes invalidate recorded context and reject Adds from the old panel", async (t) => {
+    const h = await harness(t);
+    h.startSession(process.cwd());
+    const open = await h.open();
+    const { state } = await h.request(open, "/api/state");
+    const node = allNodes(state.roots).find((candidate) => candidate.kind === "resource");
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    const directory = resolve("tests");
+    h.startSession(directory);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed",
+        "hosts without per-action directory context still use the session-start directory");
+    const rejected = await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal(rejected.status, 409);
+    assert.match(rejected.error, /workspace changed.*Reopen/);
+    assert.equal(h.attachments.length, 1, "an old panel must not push another attachment");
+    h.startSession(process.cwd());
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed",
+        "returning to the previous workspace must not reactivate the old panel");
+    await h.open("test", { viewMode: "global" }, process.cwd());
+    assert.equal((await h.action("get_added_context")).items.length, 0);
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    await h.open("test", { viewMode: "global" }, directory);
+    assert.equal((await h.action("get_added_context", {}, "test", directory)).items.length, 0,
+        "reopening in another directory also clears history without a session-start callback");
+});
+
+test("workspace changes clear old resources while reopening and after a failed refresh", async (t) => {
+    const started = deferred();
+    const release = deferred();
+    t.after(() => release.resolve());
+    let holdRefresh = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (holdRefresh && args[0] === "ps") {
+                started.resolve();
+                await release.promise;
+                return fail("ps unavailable");
+            }
+        },
+    });
+    const open = await h.open();
+    const { state } = await h.request(open, "/api/state");
+    const node = allNodes(state.roots).find((candidate) => candidate.kind === "resource");
+    await h.request(open, "/api/selection", { nodeId: node.id });
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    holdRefresh = true;
+    const reopening = h.open("test", { viewMode: "global" }, resolve("tests"));
+    await started.promise;
+    assert.equal((await h.request(open, "/api/selection", { nodeId: node.id })).status, 404);
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: node.id })).status, 400);
+    assert.equal((await h.action("get_added_context", {}, "test", resolve("tests"))).items.length, 0);
+    assert.throws(() => h.action("get_selected_context", {}, "test", resolve("tests")),
+        (error) => error.code === "selection_missing");
+    assert.equal(h.attachments.length, 1);
+    release.resolve();
+    await assert.rejects(reopening, (error) => error.code === "apphosts_refresh_failed");
+    const failed = (await h.request(open, "/api/state")).state;
+    assert.equal(failed.status, "error");
+    assert.deepEqual(failed.roots, []);
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: node.id })).status, 400);
+});
+
+test("workspace changes do not reuse cached resource models after describe fails", async (t) => {
+    const h = await harness(t);
+    const open = await h.open();
+    const old = (await h.request(open, "/api/state")).state;
+    const node = allNodes(old.roots).find((candidate) => candidate.kind === "resource" && candidate.appHostId === old.roots[0].appHostId);
+    h.controls.failedHost = paths[0];
+    await h.open("test", { viewMode: "global" }, resolve("tests"));
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: node.id })).status, 400);
+});
+
+test("a previous workspace refresh cannot repopulate the new workspace", async (t) => {
+    const started = deferred();
+    const release = deferred();
+    t.after(() => release.resolve());
+    let holdOld = false;
+    const h = await harness(t, {
+        cliOverride: async (args, options) => {
+            if (args[0] !== "ps") return undefined;
+            if (holdOld && options.cwd === process.cwd()) {
+                started.resolve();
+                await release.promise;
+            }
+            if (options.cwd === resolve("tests")) return fail("ps unavailable");
+        },
+    });
+    const open = await h.open();
+    const node = allNodes((await h.request(open, "/api/state")).state.roots).find((candidate) => candidate.kind === "resource");
+    holdOld = true;
+    const oldRefresh = h.action("refresh_model");
+    await started.promise;
+    const reopening = h.open("test", { viewMode: "global" }, resolve("tests"));
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: node.id })).status, 400);
+    release.resolve();
+    await oldRefresh;
+    await assert.rejects(reopening, (error) => error.code === "apphosts_refresh_failed");
+    assert.deepEqual((await h.request(open, "/api/state")).state.roots, []);
+});
+
+test("session context change events invalidate an old canvas before another action", async (t) => {
+    const h = await harness(t);
+    h.startSession(process.cwd());
+    const open = await h.open();
+    const other = await h.open("other");
+    const { state } = await h.request(open, "/api/state");
+    const node = allNodes(state.roots).find((candidate) => candidate.kind === "resource");
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    h.changeSessionDirectory(resolve("tests"));
+    const rejected = await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal(rejected.status, 409);
+    assert.equal(h.attachments.length, 1);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed");
+    assert.deepEqual((await h.request(open, "/api/state")).state.roots, []);
+    assert.deepEqual((await h.request(other, "/api/state")).state.roots, []);
+    await h.open("test", { viewMode: "global" }, resolve("tests"));
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: node.id })).status, 202,
+        "a successful reopen can add a freshly loaded resource");
+});
+
+test("a session workspace change invalidates every older panel before another opens", async (t) => {
+    const h = await harness(t);
+    const original = await h.open("original", { viewMode: "global" });
+    const originalState = (await h.request(original, "/api/state")).state;
+    const node = allNodes(originalState.roots).find((candidate) => candidate.kind === "resource");
+    await h.request(original, "/api/copilot-context", { nodeId: node.id });
+
+    const newWorkspace = resolve("tests");
+    h.changeSessionDirectory(newWorkspace);
+    await h.open("new-workspace", { viewMode: "global" }, newWorkspace);
+    const oldState = (await h.request(original, "/api/state")).state;
+    assert.deepEqual(oldState.roots, []);
+    assert.match(oldState.error, /workspace changed.*Reopen/);
+    assert.equal((await h.request(original, "/api/copilot-context", { nodeId: node.id })).status, 409);
+    assert.equal(h.attachments.length, 1);
+});
+
+test("invalidated canvases reject mode changes without getting stuck in loading", async (t) => {
+    const h = await harness(t);
+    h.startSession(process.cwd());
+    const open = await h.open();
+    h.changeSessionDirectory(resolve("tests"));
+    const before = (await h.request(open, "/api/state")).state;
+    assert.equal(before.status, "error");
+    assert.match(before.error, /workspace changed.*Reopen/);
+
+    const mode = await h.request(open, "/api/mode", { viewMode: "workspace" });
+    assert.equal(mode.status, 409);
+    assert.match(mode.error, /workspace changed.*Reopen/);
+    assert.deepEqual((await h.request(open, "/api/state")).state, before);
+    assert.equal((await h.request(open, "/api/refresh", {})).status, 409);
+    assert.equal((await h.request(open, "/api/preferences", { includeHidden: true })).status, 409);
+
+    await assert.rejects(h.action("set_view_mode", { viewMode: "global" }),
+        (error) => error.code === "workspace_changed");
+    await assert.rejects(h.action("refresh_model"), (error) => error.code === "workspace_changed");
+    assert.deepEqual((await h.request(open, "/api/state")).state, before);
+});
+
+test("a workspace change during initial open invalidates the pending canvas", async (t) => {
+    const gate = deferred();
+    const h = await harness(t, { listenGate: gate });
+    h.startSession(process.cwd());
+    const opening = h.open();
+    await waitUntil(() => h.servers.length > 0);
+    h.changeSessionDirectory(resolve("tests"));
+    gate.resolve();
+    const open = await opening;
+    assert.deepEqual((await h.request(open, "/api/state")).state.roots, []);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed");
+    assert.equal((await h.request(open, "/api/copilot-context", { nodeId: "old-node" })).status, 409);
+});
+
+test("a workspace change and return during initial open still invalidates the pending canvas", async (t) => {
+    const gate = deferred();
+    const h = await harness(t, { listenGate: gate });
+    const originalDirectory = process.cwd();
+    h.startSession(originalDirectory);
+    const opening = h.open();
+    await waitUntil(() => h.servers.length > 0);
+    h.changeSessionDirectory(resolve("tests"));
+    h.changeSessionDirectory(originalDirectory);
+    gate.resolve();
+    const open = await opening;
+    assert.deepEqual((await h.request(open, "/api/state")).state.roots, []);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed");
+});
+
+test("a reopen rejects when the workspace changes during its refresh", async (t) => {
+    const started = deferred();
+    const release = deferred();
+    t.after(() => release.resolve());
+    let holdRefresh = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (holdRefresh && args[0] === "ps") {
+                started.resolve();
+                await release.promise;
+                return ok([]);
+            }
+        },
+    });
+    const open = await h.open("test", { viewMode: "global" });
+    holdRefresh = true;
+    const reopening = h.open("test", { viewMode: "global" }, resolve("tests"));
+    await started.promise;
+    h.changeSessionDirectory(resolve("tests\\fixtures"));
+    release.resolve();
+    await assert.rejects(reopening, (error) => error.code === "workspace_changed");
+    const state = (await h.request(open, "/api/state")).state;
+    assert.deepEqual(state.roots, []);
+    assert.match(state.error, /workspace changed.*Reopen/);
+});
+
+test("a workspace switch clears an inherited explicit AppHost target", async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "aspire-apphost-workspace-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const target = join(directory, "initial", "AppHost.cs");
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, "// Synthetic AppHost fixture.\n");
+    const h = await harness(t, { cliOverride: (args) => args[0] === "ls" ? ok([]) : undefined });
+    const open = await h.open("test", { viewMode: "workspace", appHostPath: target });
+    const initial = (await h.request(open, "/api/state")).state;
+    assert.ok(initial.roots.length > 0);
+    await h.open("test", { viewMode: "workspace" }, directory);
+    assert.deepEqual((await h.request(open, "/api/state")).state.roots, []);
+});
+
+test("the open tool reopens an invalidated panel without its previous AppHost target or snapshots", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-tool-reopen-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const [initialWorkspace, nextWorkspace] = [join(root, "initial"), join(root, "next")];
+    const target = join(initialWorkspace, "AppHost.cs");
+    await mkdir(initialWorkspace, { recursive: true });
+    await mkdir(nextWorkspace);
+    await writeFile(target, "// Synthetic AppHost fixture.\n");
+    const h = await harness(t, {
+        workingDirectory: initialWorkspace,
+        cliOverride: (args) => args[0] === "ls" ? ok([])
+            : args[0] === "ps" ? ok([{ appHostPath: target, status: "running" }])
+                : undefined,
+    });
+    const open = await h.open("test", { viewMode: "workspace", appHostPath: target });
+    const resource = allNodes((await h.request(open, "/api/state")).state.roots)
+        .find((node) => node.kind === "resource");
+    await h.request(open, "/api/copilot-context", { nodeId: resource.id });
+    h.changeSessionDirectory(nextWorkspace);
+
+    const result = await h.openTool({ instanceId: "test", viewMode: "workspace" });
+    assert.match(result, /Opened the Aspire AppHosts canvas/);
+    assert.equal(h.canvasOpens.length, 1);
+    assert.deepEqual(clone((await h.action("get_added_context")).items), []);
+
+    const reopened = await h.open("test", { viewMode: "workspace" }, nextWorkspace);
+    assert.deepEqual((await h.request(reopened, "/api/state")).state.roots, []);
+});
+
+test("context reported by an action invalidates only its mismatched canvas instance", async (t) => {
+    const h = await harness(t);
+    h.startSession(process.cwd());
+    const original = await h.open("original");
+    const other = await h.open("other");
+    const node = allNodes((await h.request(original, "/api/state")).state.roots)
+        .find((candidate) => candidate.kind === "resource");
+    await h.request(original, "/api/copilot-context", { nodeId: node.id });
+    assert.throws(
+        () => h.action("get_added_context", {}, "other", resolve("tests")),
+        (error) => error.code === "workspace_changed",
+    );
+    assert.ok((await h.request(original, "/api/state")).state.roots.length > 0);
+    assert.deepEqual((await h.request(other, "/api/state")).state.roots, []);
+    assert.equal(h.attachments.length, 1);
+});
+
+test("an attachment that completes after a workspace change is not reported as usable", async (t) => {
+    const started = deferred();
+    const gate = deferred();
+    const h = await harness(t);
+    h.controls.attachStarted = started;
+    h.controls.attachGate = gate;
+    h.startSession(process.cwd());
+    const open = await h.open();
+    const node = allNodes((await h.request(open, "/api/state")).state.roots)
+        .find((candidate) => candidate.kind === "resource");
+    const adding = h.request(open, "/api/copilot-context", { nodeId: node.id });
+    await started.promise;
+    h.changeSessionDirectory(resolve("tests"));
+    gate.resolve();
+    const result = await adding;
+    assert.equal(result.status, 409);
+    assert.match(result.error, /workspace changed.*Reopen/);
+    assert.throws(() => h.action("get_added_context"), (error) => error.code === "workspace_changed");
+});
+
+test("missing composer support leaves a retrievable fallback snapshot", async (t) => {
+    const h = await harness(t, { noAttachApi: true });
+    const open = await h.open();
+    const node = allNodes((await h.request(open, "/api/state")).state.roots)
+        .find((candidate) => candidate.kind === "resource");
+    const result = await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal(result.status, 400);
+    assert.match(result.error, /composer is not available.*Mention it in your message/);
+    const snapshots = await h.action("get_added_context");
+    assert.equal(snapshots.items.length, 1);
+    assert.equal(snapshots.items[0].context.nodeId, node.id);
+});
+
+test("closing and reopening the same canvas instance clears added context", async (t) => {
+    const h = await harness(t);
+    const open = await h.open();
+    const node = allNodes((await h.request(open, "/api/state")).state.roots)
+        .find((candidate) => candidate.kind === "resource");
+    await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    assert.equal((await h.action("get_added_context")).items.length, 1);
+    await h.close();
+    await h.open();
+    assert.equal((await h.action("get_added_context")).items.length, 0);
+});
+
+test("added snapshots preserve add-time values and the latest 16 unique items", async (t) => {
+    const h = await harness(t);
+    h.controls.extraResources = 16;
+    const open = await h.open();
+    const resources = allNodes((await h.request(open, "/api/state")).state.roots)
+        .filter((node) => node.kind === "resource");
+    assert.ok(resources.length >= 17);
+    await h.request(open, "/api/copilot-context", { nodeId: resources[0].id });
+    h.controls.state = "Stopped";
+    await h.action("refresh_model");
+    assert.equal((await h.action("get_added_context")).items[0].context.resource.state, "Running");
+
+    for (const node of resources.slice(1, 17)) {
+        await h.request(open, "/api/copilot-context", { nodeId: node.id });
+    }
+    const { items } = await h.action("get_added_context");
+    assert.equal(items.length, 16);
+    assert.deepEqual(
+        clone(items.map((item) => item.context.nodeId)),
+        clone(resources.slice(1, 17).map((node) => node.id)),
+    );
 });
 
 test("state revisions advance only for meaningful content and freshness carries the same revision", async (t) => {
@@ -593,6 +1620,7 @@ test("loader and execution bind the same normalized number, boolean, and omitted
     assert.ok(loadedArgs.includes("--count=1"));
     assert.ok(loadedArgs.includes("--flag=false"));
     assert.ok(!loadedArgs.some((arg) => arg.startsWith("--optional=")));
+    assert.deepEqual([...loadedArgs.slice(loadedArgs.indexOf("--") + 1)], ["--count=1", "--flag=false"]);
     assert.equal((await h.request(open, "/api/command", body)).ok, true);
     const executedArgs = h.commandCalls()[0].args;
     assert.deepEqual(executedArgs.slice(executedArgs.indexOf("--") + 1), ["--count=1", "--flag=false"]);
@@ -761,16 +1789,574 @@ test("listen errors reject opens, clean error/listening handlers, and permit ret
     assert.equal(h.servers.length, 2);
 });
 
-test("closing a panel does not cancel its already-started explicit operation", async (t) => {
+test("background polling pauses without a connected view and resumes when one reconnects", async (t) => {
+    const h = await harness(t);
+    const open = await h.open();
+    assert.equal(h.intervals.size, 1);
+    // Settle the opening refresh; resuming joins a refresh that is still in flight.
+    await h.request(open, "/api/state");
+    const stream = await sse(h, open);
+    assert.equal(h.idleTimers.size, 0, "a connected view cancels the idle pause");
+    stream.close();
+    await waitUntil(() => h.idleTimers.size === 1);
+    h.fireIdleTimers();
+    assert.equal(h.intervals.size, 0, "polling stops while no view is connected");
+    const callsWhilePaused = h.calls.length;
+    const resumed = await sse(h, open);
+    t.after(() => resumed.close());
+    assert.equal(h.intervals.size, 1, "polling restarts when a view reconnects");
+    await waitUntil(() => h.calls.slice(callsWhilePaused).some(({ args }) => args[0] === "ps"));
+});
+
+test("a reconnect snapshot does not replay buffered command output as a live delta", async (t) => {
     const h = await harness(t);
     h.controls.inputs = [];
     const open = await h.open();
+    const request = await requestFor(h, open);
+    const outputWritten = deferred();
+    const release = deferred();
+    h.controls.executor = async (_args, options) => {
+        options.onOutput("stdout", "one buffered line\n");
+        outputWritten.resolve();
+        await release.promise;
+        return ok({ completed: true });
+    };
+    const running = h.request(open, "/api/command", request);
+    await outputWritten.promise;
+    const stream = await sse(h, open);
+    t.after(() => stream.close());
+    const snapshot = await stream.waitFor((event) => event.type === "command-log-snapshot");
+    assert.match(snapshot.commands.find((command) => command.status === "running").output, /one buffered line/);
+    await new Promise((done) => setTimeout(done, 200));
+    assert.equal(
+        stream.events.filter((event) => event.type === "command-output"
+            && event.text.includes("one buffered line")).length,
+        0,
+    );
+    release.resolve();
+    await running;
+});
+
+test("oversized command lines are discarded through newline without leaking split tokens", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [];
+    const open = await h.open();
+    const stream = await sse(h, open);
+    t.after(() => stream.close());
+    const request = await requestFor(h, open);
+    const privateValue = "private-output-token";
+    h.controls.executor = async (_args, options) => {
+        options.onOutput("stdout", `${"x".repeat(9_000)} https://localhost/?token=`);
+        options.onOutput("stdout", `${privateValue}\nsafe output\n`);
+        return ok({ completed: true });
+    };
+    assert.equal((await h.request(open, "/api/command", request)).ok, true);
+    const completed = await stream.waitFor((event) => event.type === "command-log"
+        && event.command.status === "succeeded");
+    assert.equal(completed.command.status, "succeeded");
+    assert.doesNotMatch(JSON.stringify(stream.events), new RegExp(privateValue));
+    assert.match(JSON.stringify(stream.events), /safe output/);
+});
+
+test("another stream's newline does not complete a held partial command line", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [];
+    const open = await h.open();
+    const stream = await sse(h, open);
+    t.after(() => stream.close());
+    const request = await requestFor(h, open);
+    h.controls.executor = async (_args, options) => {
+        options.onOutput("stdout", "Login: https://localhost/login?t=private-");
+        options.onOutput("stderr", "warning: still starting\n");
+        options.onOutput("stdout", "token-tail\nsafe output\n");
+        return ok({ completed: true });
+    };
+    assert.equal((await h.request(open, "/api/command", request)).ok, true);
+    await stream.waitFor((event) => event.type === "command-log" && event.command.status === "succeeded");
+    const events = JSON.stringify(stream.events);
+    assert.doesNotMatch(events, /token-tail/);
+    assert.match(events, /warning: still starting/);
+    assert.match(events, /safe output/);
+});
+
+test("clearing output while background commands are hidden keeps their history", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [];
+    const open = await h.open();
+    const stream = await sse(h, open);
+    t.after(() => stream.close());
+    const request = await requestFor(h, open);
+    h.controls.executor = async () => ok({ completed: true });
+    assert.equal((await h.request(open, "/api/command", request)).ok, true);
+    await stream.waitFor((event) => event.type === "command-log" && event.command.status === "succeeded");
+    const clear = async (body) => {
+        const mark = stream.events.length;
+        assert.equal((await h.request(open, "/api/command-log/clear", body)).ok, true);
+        return (await stream.waitFor((event) => event.type === "command-log-snapshot"
+            && stream.events.indexOf(event) >= mark)).commands.filter((command) => command.status !== "running");
+    };
+
+    const otherHostCleared = await clear({ includeBackground: true, appHostId: "another-apphost" });
+    assert.ok(otherHostCleared.some((command) => command.source !== "background"), "another AppHost's history survives");
+    const hiddenCleared = await clear({ includeBackground: false });
+    assert.ok(hiddenCleared.length > 0, "background history survives");
+    assert.ok(hiddenCleared.every((command) => command.source === "background"), "user commands are cleared");
+    assert.deepEqual(await clear({ includeBackground: true }), []);
+});
+
+test("initial describe stream reconciliation removes resources missing from a fresh snapshot", async (t) => {
+    const streams = [];
+    let missingPath = null;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] === "describe" && args[args.indexOf("--apphost") + 1] === missingPath) {
+                return ok({ resources: [describe().resources[0]] });
+            }
+            return undefined;
+        },
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => streams.length > 0);
+    const baseline = describe().resources;
+    missingPath = streams[0].args[streams[0].args.indexOf("--apphost") + 1];
+    const callsBeforeLine = h.calls.length;
+    streams[0].onLine(JSON.stringify({ ...baseline[0], state: "Starting" }));
+    await waitUntil(() => h.calls.slice(callsBeforeLine).some(({ args }) =>
+        args[0] === "describe" && args[args.indexOf("--apphost") + 1] === missingPath));
+    let state;
+    await waitUntil(async () => {
+        state = (await h.request(open, "/api/state")).state;
+        return allNodes(state.roots).some((node) => node.resourceName === "api"
+            && node.resource?.state === "Starting");
+    });
+    assert.equal(allNodes(state.roots).filter((node) => node.resourceName === "db").length, paths.length - 1);
+});
+
+test("an idle workspace panel releases its workspace watcher until a view reconnects", async (t) => {
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ls" ? ok([{ path: paths[0], status: "buildable" }]) : undefined,
+    });
+    const opened = await h.open("idle-workspace", { viewMode: "workspace" });
+    await waitUntil(() => h.controls.workspaceWatchers() > 0);
+    const roots = (await h.request(opened, "/api/state")).state.roots.map((node) => node.appHostId);
+    assert.ok(roots.length > 0);
+    h.fireIdleTimers();
+    assert.equal(h.controls.workspaceWatchers(), 0, "an idle panel must not keep watching AppHost files");
+    // Without a watched workspace, discovery still runs ls in the panel's own directory.
+    const paused = await h.request(opened, "/api/state");
+    const refreshed = await h.request(opened, "/api/refresh", {});
+    for (const { status, state } of [paused, refreshed]) {
+        assert.equal(status, 200);
+        assert.equal(state.error, null);
+        assert.deepEqual(state.roots.map((node) => node.appHostId), roots);
+    }
+    assert.equal(h.controls.workspaceWatchers(), 0, "requests while paused must not reacquire the watcher");
+    const events = await sse(h, opened);
+    t.after(() => events.close());
+    await waitUntil(() => h.controls.workspaceWatchers() > 0);
+});
+
+test("a workspace panel that resumes during a refresh reacquires its watcher without a second discovery", async (t) => {
+    const started = deferred();
+    const gate = deferred();
+    let gateNextLs = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] !== "ls") return undefined;
+            if (gateNextLs) {
+                gateNextLs = false;
+                started.resolve();
+                await gate.promise;
+            }
+            return ok([{ path: paths[0], status: "buildable" }]);
+        },
+    });
+    const opened = await h.open("resume-during-refresh", { viewMode: "workspace" });
+    await waitUntil(() => h.controls.workspaceWatchers() > 0);
+    await h.request(opened, "/api/state");
+    h.fireIdleTimers();
+    assert.equal(h.controls.workspaceWatchers(), 0);
+    // This refresh starts while the panel is paused, so it skips the watcher.
+    const callsBefore = h.calls.length;
+    gateNextLs = true;
+    const pending = h.request(opened, "/api/state");
+    await started.promise;
+    const events = await sse(h, opened);
+    t.after(() => events.close());
+    assert.ok(h.controls.workspaceWatchers() > 0, "the resumed panel must watch its workspace again");
+    gate.resolve();
+    assert.equal((await pending).status, 200);
+    const resumedCalls = h.calls.slice(callsBefore);
+    for (const command of ["ls", "ps"]) {
+        assert.equal(resumedCalls.filter(({ args }) => args[0] === command).length, 1,
+            `resuming must not queue a second ${command}`);
+    }
+    assert.ok(h.controls.workspaceWatchers() > 0, "the resumed panel must keep watching its workspace");
+});
+
+test("explicit refresh removes resources that a live describe stream never reports as gone", async (t) => {
+    const streams = [];
+    let shrunkPath = null;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] === "describe" && args[args.indexOf("--apphost") + 1] === shrunkPath) {
+                return ok({ resources: [describe().resources[0]] });
+            }
+            return undefined;
+        },
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => streams.length > 0);
+    const [stream] = streams;
+    stream.onLine(JSON.stringify(describe()));
+    shrunkPath = stream.args[stream.args.indexOf("--apphost") + 1];
+    const dbCount = (state) => allNodes(state.roots).filter((node) => node.resourceName === "db").length;
+
+    assert.equal(dbCount((await h.request(open, "/api/refresh", {})).state), paths.length - 1);
+    stream.onLine(JSON.stringify({ ...describe().resources[0], state: "Starting" }));
+    let state;
+    await waitUntil(async () => {
+        state = (await h.request(open, "/api/state")).state;
+        return allNodes(state.roots).some((node) => node.resourceName === "api" && node.resource?.state === "Starting");
+    });
+    assert.equal(dbCount(state), paths.length - 1, "later stream upserts must not resurrect removed resources");
+});
+
+test("explicit refresh keeps stream updates that arrive while other hosts reconcile", async (t) => {
+    const streams = [];
+    const heldStarted = deferred();
+    const releaseHeld = deferred();
+    let reconcile = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (!reconcile || args[0] !== "describe") return undefined;
+            if (args[args.indexOf("--apphost") + 1] === paths[0]) {
+                return ok({ resources: [describe(baseInputs, "Running").resources[0]] });
+            }
+            heldStarted.resolve();
+            await releaseHeld.promise;
+            return undefined;
+        },
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => streams.length === paths.length);
+    for (const stream of streams) stream.onLine(JSON.stringify(describe()));
+    const first = streams.find(({ args }) => args[args.indexOf("--apphost") + 1] === paths[0]);
+    await waitUntil(async () => allNodes((await h.request(open, "/api/state")).state.roots)
+        .filter((node) => node.resourceName === "db").length === paths.length);
+
+    reconcile = true;
+    const refresh = h.request(open, "/api/refresh", {});
+    await heldStarted.promise;
+    await waitUntil(() => h.calls.some(({ args }) => args[0] === "describe" && args.includes(paths[0])));
+    first.onLine(JSON.stringify(describe(baseInputs, "Stopped").resources[0]));
+    releaseHeld.resolve();
+    const { state } = await refresh;
+
+    const nodes = allNodes([state.roots.find((root) => /checkouts-one/.test(root.identityHint))]);
+    assert.equal(nodes.find((node) => node.resourceName === "api")?.resource?.state, "Stopped",
+        "a stream update received during reconciliation must not be overwritten by the older snapshot");
+    assert.equal(nodes.some((node) => node.resourceName === "db"), false, "the snapshot still drops removed resources");
+});
+
+test("explicit refresh that overlaps a poll still reconciles streamed hosts", async (t) => {
+    const streams = [];
+    const psHeld = deferred();
+    const releasePs = deferred();
+    let holdPs = false;
+    let shrink = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] === "ps" && holdPs) {
+                holdPs = false;
+                psHeld.resolve();
+                await releasePs.promise;
+            }
+            if (shrink && args[0] === "describe") return ok({ resources: [describe().resources[0]] });
+            return undefined;
+        },
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => streams.length === paths.length);
+    for (const stream of streams) stream.onLine(JSON.stringify(describe()));
+    const dbCount = (state) => allNodes(state.roots).filter((node) => node.resourceName === "db").length;
+    await waitUntil(async () => dbCount((await h.request(open, "/api/state")).state) === paths.length);
+
+    holdPs = true;
+    [...h.intervals][0].callback();
+    await psHeld.promise;
+    shrink = true;
+    const refreshArrived = deferred();
+    h.controls.requestEnded = (url) => { if (url === "/api/refresh") refreshArrived.resolve(); };
+    const refresh = h.request(open, "/api/refresh", {});
+    await refreshArrived.promise;
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+    releasePs.resolve();
+
+    assert.equal(dbCount((await refresh).state), 0, "Refresh must re-describe streamed hosts even after a queued poll");
+});
+
+test("a describe stream that fails after data falls back to one-shot describe", async (t) => {
+    const streams = [];
+    const h = await harness(t, {
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => streams.length > 0);
+    const [first] = streams;
+    first.onLine(JSON.stringify(describe(baseInputs, "Running")));
+    h.controls.state = "Stopped";
+    const callsBeforeExit = h.calls.length;
+    first.onExit({ code: 1 });
+    await waitUntil(() => h.calls.slice(callsBeforeExit).some(({ args }) => args[0] === "describe"));
+    await waitUntil(async () => {
+        const { state } = await h.request(open, "/api/state");
+        return allNodes(state.roots).find((node) => node.resourceName === "api")?.resource.state === "Stopped";
+    });
+});
+
+test("a stream failure during refresh queues a fresh one-shot model", async (t) => {
+    const streams = [];
+    const describeStarted = deferred();
+    const releaseDescribe = deferred();
+    let heldPath = null;
+    let holdDescribe = false;
+    let describeState = "Running";
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (holdDescribe && args[0] === "describe"
+                && args[args.indexOf("--apphost") + 1] === heldPath) {
+                describeStarted.resolve();
+                await releaseDescribe.promise;
+                return ok(describe(baseInputs, describeState));
+            }
+            return undefined;
+        },
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => streams.length === paths.length);
+    const [failedStream, waitingStream] = streams;
+    failedStream.onLine(JSON.stringify(describe(baseInputs, "Running")));
+    await waitUntil(async () => {
+        const { state } = await h.request(open, "/api/state");
+        return allNodes(state.roots).some((node) => node.resourceName === "api"
+            && node.resource?.state === "Running");
+    });
+
+    heldPath = waitingStream.args[waitingStream.args.indexOf("--apphost") + 1];
+    holdDescribe = true;
+    [...h.intervals][0].callback();
+    await describeStarted.promise;
+
+    describeState = "Stopped";
+    h.controls.state = "Stopped";
+    const failedPath = failedStream.args[failedStream.args.indexOf("--apphost") + 1];
+    const callsBeforeExit = h.calls.length;
+    failedStream.onExit({ code: 1 });
+    releaseDescribe.resolve();
+
+    await waitUntil(() => h.calls.slice(callsBeforeExit).some(({ args }) =>
+        args[0] === "describe" && args[args.indexOf("--apphost") + 1] === failedPath));
+    await waitUntil(async () => {
+        const { state } = await h.request(open, "/api/state");
+        return allNodes(state.roots).filter((node) => node.resourceName === "api"
+            && node.resource?.state === "Stopped").length === paths.length;
+    });
+});
+
+test("failed background logs are kept under a bounded prefix without touching active logs", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const logDirectory = backgroundLogDirectory(root);
+    await mkdir(logDirectory, { mode: 0o700 });
+    const seeded = [];
+    for (let index = 0; index < 11; index++) {
+        const path = join(logDirectory, `failed-old-${index}.log`);
+        await writeFile(path, "old failure");
+        const time = new Date(Date.UTC(2020, 0, 1, 0, index));
+        await utimes(path, time, time);
+        seeded.push(`failed-old-${index}.log`);
+    }
+    await writeFile(join(logDirectory, "active.log"), "in progress");
+    const h = await harness(t, {
+        tmpDirectory: root,
+        cliOverride: async (args) => {
+            if (args[0] !== "ps" || !args.includes("--log-file")) return undefined;
+            await writeFile(args[args.indexOf("--log-file") + 1], "ps failure");
+            return fail("ps unavailable");
+        },
+    });
+    await h.open();
+    let names = [];
+    await waitUntil(async () => {
+        names = await readdir(logDirectory);
+        return names.some((name) => name.startsWith("failed-") && !seeded.includes(name))
+            && names.filter((name) => name.startsWith("failed-")).length === 10;
+    });
+    assert.ok(names.includes("active.log"), "pruning must not delete a log that is still being written");
+    assert.ok(!names.includes("failed-old-0.log"), "the oldest failed log is pruned first");
+});
+
+test("logs orphaned by a dead provider are reclaimed while live providers keep theirs", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const logDirectory = backgroundLogDirectory(root);
+    await mkdir(logDirectory, { mode: 0o700 });
+    const orphaned = "active-999999999-orphaned.log";
+    const live = `active-${process.pid}-live.log`;
+    await writeFile(join(logDirectory, orphaned), "crashed run");
+    await writeFile(join(logDirectory, live), "in progress");
+    const h = await harness(t, { tmpDirectory: root });
+    await h.open();
+    let names = [];
+    await waitUntil(async () => {
+        names = await readdir(logDirectory);
+        return !names.includes(orphaned);
+    });
+    assert.ok(names.includes(live), "a running provider's log is never reclaimed");
+});
+
+async function backgroundLogArgs(t, root) {
+    const psArgs = [];
+    const h = await harness(t, {
+        tmpDirectory: root,
+        cliOverride: async (args) => {
+            if (args[0] === "ps") psArgs.push(args);
+            return undefined;
+        },
+    });
+    await h.open();
+    await waitUntil(() => psArgs.length > 0);
+    return psArgs[0];
+}
+
+test("background logs are not written through a symlinked log directory", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const target = join(root, "elsewhere");
+    await mkdir(target, { mode: 0o700 });
+    await symlink(target, backgroundLogDirectory(root), process.platform === "win32" ? "junction" : "dir");
+    const args = await backgroundLogArgs(t, root);
+    assert.ok(!args.includes("--log-file"), "a planted directory link must not receive CLI logs");
+    assert.deepEqual(await readdir(target), []);
+});
+
+test("background logs are not written to a log directory other users can write", { skip: process.platform === "win32" }, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const logDirectory = backgroundLogDirectory(root);
+    await mkdir(logDirectory);
+    await chmod(logDirectory, 0o777);
+    const args = await backgroundLogArgs(t, root);
+    assert.ok(!args.includes("--log-file"), "a shared log directory must not receive CLI logs");
+});
+
+test("background logs use a private per-user log directory", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const args = await backgroundLogArgs(t, root);
+    const logFile = args[args.indexOf("--log-file") + 1];
+    assert.ok(args.includes("--log-file"));
+    assert.equal(join(logFile, ".."), backgroundLogDirectory(root));
+});
+
+test("streamProcess ignores output that arrives after an oversized line", async () => {
+    const modelUrl = new URL("../../extensions/aspire-apphosts/lib/app-model.mjs", import.meta.url);
+    const context = createContext({ URL, Buffer, process, console, setTimeout, clearTimeout });
+    const children = [];
+    const fakeChildProcess = {
+        spawn() {
+            const child = Object.assign(new EventEmitter(), { kill() {} });
+            child.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+            child.stderr = Object.assign(new EventEmitter(), { setEncoding() {} });
+            children.push(child);
+            return child;
+        },
+    };
+    const module = new SourceTextModule(await readFile(modelUrl, "utf8"), {
+        context, identifier: modelUrl.href,
+        initializeImportMeta(meta) { meta.url = modelUrl.href; },
+    });
+    await module.link(async (specifier) => {
+        const exports = specifier === "node:child_process" ? fakeChildProcess : await import(specifier);
+        return new SyntheticModule(Object.keys(exports), function () {
+            for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
+        }, { context });
+    });
+    await module.evaluate();
+    const lines = [];
+    let result;
+    module.namespace.streamProcess(process.execPath, [], {
+        maxLineBytes: 64,
+        onLine: (line) => lines.push(line),
+        onExit: (exit) => { result = exit; },
+    });
+    await waitUntil(() => children.length === 1);
+    const [child] = children;
+    child.stdout.emit("data", `${"x".repeat(256)}\n`);
+    // Output already in the pipe still arrives after kill() and must not be parsed.
+    child.stdout.emit("data", '{"n":1}\n{"tail":true}');
+    child.emit("close", 0);
+
+    assert.deepEqual(lines, []);
+    assert.match(result.error, /exceeded 64 bytes/);
+});
+
+test("describe streams drop optional flags an older CLI rejects and keep streaming", async (t) => {
+    const streams = [];
+    const h = await harness(t, {
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+    });
+    await h.open();
+    await waitUntil(() => streams.length > 0);
+    const [first] = streams;
+    const path = first.args[first.args.indexOf("--apphost") + 1];
+    assert.ok(first.args.includes("--include-disabled-commands"));
+    first.onExit({ code: 1, stderrTail: "Unrecognized command or argument '--include-disabled-commands'." });
+    await waitUntil(() => streams.some((stream) => stream !== first
+        && stream.args[stream.args.indexOf("--apphost") + 1] === path));
+    const retry = streams.findLast((stream) => stream.args[stream.args.indexOf("--apphost") + 1] === path);
+    assert.equal(retry.args.includes("--include-disabled-commands"), false);
+    assert.ok(retry.args.includes("--nologo"), "only the rejected flag is dropped");
+});
+
+test("closing a panel does not cancel its already-started explicit operation", { timeout: 10_000 }, async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [];
+    const open = await h.open();
+    h.servers[0].keepAliveTimeout = 60_000;
     const request = await requestFor(h, open);
     const started = deferred();
     const release = deferred();
     h.controls.executor = async () => { started.resolve(); await release.promise; return ok({ completed: true }); };
     const operation = h.request(open, "/api/command", { ...request, arguments: {} });
-    await started.promise;
+    assert.equal(await Promise.race([started.promise.then(() => "started"), operation]), "started");
     const closing = h.close();
     release.resolve();
     assert.equal((await operation).ok, true);
