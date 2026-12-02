@@ -103,7 +103,7 @@ To add an integration package (which unlocks typed builder methods):
 
 ```bash
 # First-party
-aspire add redis
+aspire add Aspire.Hosting.Redis
 aspire add python
 aspire add javascript
 aspire add go
