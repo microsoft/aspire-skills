@@ -5,6 +5,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
 ### Changed
+- Clarified Aspireify's TypeScript AppHost guidance on fluent resource chains:
+  await the whole chain by default or, on Aspire 13.3+, chain without `await`, and
+  never parenthesize an `await` to keep chaining.
 - Aspireify identifies external dependencies and explains how each is handled.
   It preserves existing client behavior, supports confirmation in chat when the
   canvas is unavailable, and reports unresolved dependencies at hand-off.
