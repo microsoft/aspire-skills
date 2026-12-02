@@ -27,6 +27,7 @@ aspire init [options]
 | Option | Purpose |
 |--------|---------|
 | `--language` | `csharp`, `typescript`, or `go` (Aspire 17.0 or later). Required in `--non-interactive` mode if more than one path is available |
+| `--file-based` | C# only: scaffold `apphost.cs` instead of adding an AppHost project to a solution |
 | `--channel` | `stable` (default), `staging`, `daily` |
 | `--skill-locations` | Aspire 13.6 and earlier. Comma-separated agent skill locations, `all`, or `none` |
 | `--skills` | Comma-separated skills, `all`, or `none` |
@@ -46,14 +47,33 @@ aspire init [options]
 
 ### C# Path (`--language csharp`)
 
-- **`apphost.cs`** — single-file AppHost using `#:sdk Aspire.AppHost.Sdk` and `#:package`
-  directives. No `.csproj` is created in the file-based mode.
+- **`apphost.cs`** — single-file AppHost using `#:package Aspire.Hosting.AppHost`
+  (older scaffolds may use `#:sdk Aspire.AppHost.Sdk`). No `.csproj` is created
+  in file-based mode.
 - The generated AppHost opts into the 13.5 CLI bundle with
   `#:property AspireUseCliBundle=true`.
 - **`aspire.config.json`** at repo root.
 
 When a `.sln` or `.slnx` exists, `aspire init` can create a project-based AppHost and add it
 to the solution instead of creating a single-file AppHost.
+
+#### Central Package Management
+
+Before init, check which `Directory.Packages.props` applies at the intended
+AppHost location and whether it enables `ManagePackageVersionsCentrally`. Warn
+that inline package versions conflict with CPM (`NU1008`).
+
+- For file-based C#, run `aspire init --language csharp --file-based --non-interactive`.
+  The flag selects the scaffold; it does not convert it to CPM. Use versionless
+  directives such as `#:package Aspire.Hosting.AppHost` and supply the version
+  through the applicable `Directory.Packages.props`.
+- If a solution project is required, use `aspire init --language csharp --non-interactive`.
+  The template's restore can report `NU1008`. Remove inline `Version` values from
+  the generated project's `PackageReference` items, put missing `PackageVersion`
+  items in the applicable `Directory.Packages.props`, then retry restore.
+
+Reuse existing compatible central versions in either case. Do not disable CPM
+or change the repository's versions for unrelated projects.
 
 ### TypeScript Path (`--language typescript`)
 
@@ -106,15 +126,16 @@ instead of at the repo root.
 
 C# has two sub-modes the agent may encounter:
 
-- **Single-file** — `appHost.path` points at `apphost.cs` (uses `#:sdk` directive).
+- **Single-file** — `appHost.path` points at `apphost.cs`.
 - **Full project** — `appHost.path` points at a directory containing a `.csproj` plus
   `Program.cs`. In solution-backed repos, full project mode lets the AppHost participate in IDE and solution workflows.
 
 ## End-to-End Sequence
 
 1. **Pre-flight** — verify no AppHost already exists. If one does, stop and route to
-   `aspireify` or `aspire-orchestration`.
-2. **Run init**:
+   `aspireify` or `aspire-orchestration`. For C#, check for
+   [central package management](#central-package-management) before choosing the init command.
+2. **Run init** (use the CPM variant above if applicable):
    ```bash
    aspire init --language <csharp|typescript|go> --non-interactive
    ```
