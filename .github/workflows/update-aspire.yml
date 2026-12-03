@@ -115,6 +115,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           TELEMETRY_SOURCE: ${{ steps.retry-source.outputs.source }}
+          TELEMETRY_CREATED: ${{ steps.sync.outputs.created }}
           SOURCE_TOKEN: ${{ github.token }}
         with:
           github-token: ${{ steps.token.outputs.token || github.token }}
@@ -125,5 +126,6 @@ jobs:
               sourceGithub: getOctokit(process.env.SOURCE_TOKEN),
               directory: `${process.env.GITHUB_WORKSPACE}/_source-retry`,
               source: JSON.parse(process.env.TELEMETRY_SOURCE),
-              final: true
+              final: true,
+              created: process.env.TELEMETRY_CREATED === "true"
             });

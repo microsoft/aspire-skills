@@ -71,7 +71,8 @@ function validateValues(catalog, property) {
   return unique;
 }
 
-// Mirrors Aspire's AgentTelemetryCatalog.Parse so invalid inventories fail before publication.
+// Mirrors Aspire's AgentTelemetryCatalog.Parse plus the CLI telemetry consumer's length and character
+// limits, so entries Aspire would reject or drop fail before publication.
 export function validateTelemetryCatalog(catalog) {
   const keys = Object.keys(catalog ?? {});
   if (keys.length !== 2 || !keys.includes("skills") || !keys.includes("references")) {
@@ -180,11 +181,15 @@ async function reportToSourcePr(github, source, result) {
 }
 
 // Superseded results are retried once against newer main; a final superseded attempt fails the run.
-export async function runTelemetrySync({ github, sourceGithub, core, directory, source, final }) {
-  const result = await syncTelemetryCatalog({ github, sourceGithub, directory, source });
+// `created` carries a proposal opened by the superseded attempt so the retry reports it as opened.
+export async function runTelemetrySync({ github, sourceGithub, core, directory, source, final, created = false }) {
+  const result = await syncTelemetryCatalog({ github, sourceGithub, directory, source, created });
   core.setOutput("status", result.status);
   core.info(`Telemetry catalog: ${result.status}`);
-  if (result.status === "superseded" && !final) return result;
+  if (result.status === "superseded" && !final) {
+    core.setOutput("created", String(Boolean(result.created)));
+    return result;
+  }
   await core.summary.addRaw(telemetrySummary(result), true).write();
   if (result.status === "superseded") throw new Error(supersededGuidance);
   if (!source.dryRun) await reportToSourcePr(sourceGithub, source, result);
@@ -382,18 +387,17 @@ async function publishAgainstBase({ github, content, source, base, unchanged }) 
   return { status, content, url: proposal.html_url };
 }
 
-export async function syncTelemetryCatalog({ github, sourceGithub, directory, source }) {
+export async function syncTelemetryCatalog({ github, sourceGithub, directory, source, created = false }) {
   const content = `${JSON.stringify(generateTelemetryCatalog(directory), null, 2)}\n`;
   if (!source.dryRun && source.snapshot !== "main") throw new Error("Only current main snapshots can be published.");
   if (source.dryRun) {
     const unchanged = await readTargetCatalog(github, await targetMain(github)) === content;
     return { status: unchanged ? "unchanged" : "preview", content };
   }
-  let created = false;
   for (let attempt = 0; attempt < maxTargetAttempts; attempt++) {
     const base = await targetMain(github);
     const unchanged = await readTargetCatalog(github, base) === content;
-    if (await mainCommit(sourceGithub) !== source.commit) return { status: "superseded", content };
+    if (await mainCommit(sourceGithub) !== source.commit) return { status: "superseded", content, created };
     const result = await publishAgainstBase({ github, content, source, base, unchanged });
     if (!result) continue;
     created ||= result.status === "created";
@@ -402,10 +406,10 @@ export async function syncTelemetryCatalog({ github, sourceGithub, directory, so
     if (created && result.status === "updated") result.status = "created";
     // Source main moved during publication, so the retry republishes the newer inventory.
     if (await mainCommit(sourceGithub) !== source.commit) {
-      return { ...result, status: "superseded" };
+      return { ...result, status: "superseded", created };
     }
     return result;
   }
-  if (await mainCommit(sourceGithub) !== source.commit) return { status: "superseded", content };
+  if (await mainCommit(sourceGithub) !== source.commit) return { status: "superseded", content, created };
   throw new Error(`Aspire main moved during ${maxTargetAttempts} synchronization attempts; rerun the workflow.`);
 }

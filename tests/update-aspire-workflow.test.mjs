@@ -294,7 +294,7 @@ test("superseded first attempts defer reporting, and final attempts fail with ma
     } else {
       assert.equal((await run).status, "superseded");
     }
-    assert.deepEqual(outputs, { status: "superseded" });
+    assert.deepEqual(outputs, final ? { status: "superseded" } : { status: "superseded", created: "false" });
     assert.deepEqual(f.calls.map(call => call.name), ["git.getRef", "repos.getContent"]);
     assert.equal(summaries.length, final ? 1 : 0);
     assert.equal(f.sourceGithub.calls.length, 0);
@@ -445,7 +445,7 @@ test("a superseded run publishes the newly resolved main inventory on retry", as
     skills: ["alpha", "beta", "zeta"],
     references: [...expected.references, "beta/references/new.md"]
   });
-  assert.deepEqual(outputs, [["status", "superseded"], ["status", "created"]]);
+  assert.deepEqual(outputs, [["status", "superseded"], ["created", "false"], ["status", "created"]]);
   assert.equal(summaries.length, 1);
   assert.equal(sourceGithub.calls.filter(call => call.name === "createComment").length, 1);
   assert.ok(sourceGithub.comments[0].body.includes(`[PR in microsoft/aspire](${result.url})`));
@@ -787,7 +787,7 @@ test("a source superseded during publication retries with the new inventory", as
   };
   const outputs = [];
   const core = {
-    setOutput: (_, value) => outputs.push(value), info: () => {}, warning: message => assert.fail(message),
+    setOutput: (name, value) => outputs.push([name, value]), info: () => {}, warning: message => assert.fail(message),
     summary: { addRaw: () => ({ write: async () => {} }) }
   };
   const context = sourceContext();
@@ -798,16 +798,18 @@ test("a source superseded during publication retries with the new inventory", as
   const retry = await resolveTelemetrySource({ github: f.sourceGithub, context });
   assert.equal(retry.commit, newer);
   assert.deepEqual(comparisons.map(comparison => comparison.head), [commit, newer]);
+  const created = outputs.find(([name]) => name === "created")?.[1] === "true";
+  // The proposal opened by the superseded attempt is still reported as opened by this run.
   assert.equal((await runTelemetrySync({
-    ...f, core, directory: retryDirectory, source: retry, final: true
-  })).status, "updated");
+    ...f, core, directory: retryDirectory, source: retry, final: true, created
+  })).status, "created");
   const trees = f.calls.filter(call => call.name === "git.createTree");
   assert.deepEqual(JSON.parse(trees.at(-1).args.tree[0].content), {
     skills: ["alpha", "beta", "zeta"],
     references: [...expected.references, "beta/references/new.md"]
   });
   assert.ok(!f.calls.find(call => call.name === "pulls.update").args.body.includes(newer));
-  assert.deepEqual(outputs, ["superseded", "updated"]);
+  assert.deepEqual(outputs, [["status", "superseded"], ["created", "true"], ["status", "created"]]);
 });
 
 test("Aspire main moving after closure reconciles against the new main", async t => {
@@ -1047,6 +1049,17 @@ test("merged sources must be contained in main", async () => {
   }
 });
 
+test("a merge commit that is still main's head is accepted", async () => {
+  for (const manual of [false, true]) {
+    const calls = [];
+    const github = sourceGithubFor({ merged: true, main: commit, status: "identical", calls });
+    assert.deepEqual(await resolveTelemetrySource({ github, context: sourceContext({ manual }) }), {
+      ...source, commit, dryRun: false
+    });
+    assert.deepEqual(calls, [{ owner: "microsoft", repo: "aspire-skills", base: commit, head: commit }]);
+  }
+});
+
 test("unmerged manual sources preview their head but cannot publish", async () => {
   const github = sourceGithubFor({ merged: false });
   assert.deepEqual(await resolveTelemetrySource({ github, context: sourceContext({ manual: true, dryRun: true }) }), {
@@ -1169,6 +1182,8 @@ test("workflow retains activation and separates trusted scripts from read-only s
   assert.match(sync.with.script, /_source`,[\s\S]*final: false/);
   assert.match(retrySync.with.script, /_source-retry`,[\s\S]*final: true/);
   assert.equal(retrySync.env.TELEMETRY_SOURCE, "${{ steps.retry-source.outputs.source }}");
+  assert.equal(retrySync.env.TELEMETRY_CREATED, "${{ steps.sync.outputs.created }}");
+  assert.match(retrySync.with.script, /created: process\.env\.TELEMETRY_CREATED === "true"/);
   const retrySteps = workflow.jobs.sync.steps.slice(workflow.jobs.sync.steps.indexOf(sync) + 1);
   assert.equal(retrySteps.length, 3);
   for (const step of retrySteps) assert.equal(step.if, "steps.sync.outputs.status == 'superseded'");
