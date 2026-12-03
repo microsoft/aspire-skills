@@ -509,6 +509,7 @@ async function runNotification({
   draftPrBody = "## Documentation summary\nUpdated the skills guide for the new integration.\n\n## Trigger\nA new consumer-facing integration changed the setup flow."
 } = {}) {
   const createdComments = [];
+  const minimizedIds = [];
   const warnings = [];
   const failures = [];
   const github = {
@@ -517,9 +518,10 @@ async function runNotification({
       if (failListing) throw new Error("listing failed");
       return comments;
     },
-    graphql: async () => {
+    graphql: async (_query, { id }) => {
       events.push("minimize");
       if (failMinimization) throw new Error("minimization failed");
+      minimizedIds.push(id);
     },
     rest: {
       issues: {
@@ -561,8 +563,51 @@ async function runNotification({
     "github", "core", "context", "process", "fetch", notificationStep.with.script
   );
   await execute(github, core, context, process, fetch);
-  return { createdComments, warnings, failures };
+  return { createdComments, minimizedIds, warnings, failures };
 }
+
+test("draft and failure notifications use the marker gh-aw uses to hide older comments", async () => {
+  for (const input of [{}, { draftPrUrl: "" }]) {
+    const result = await runNotification(input);
+
+    assert.equal(result.createdComments.length, 1);
+    assert.ok(result.createdComments[0].body.includes("<!-- gh-aw-workflow-id: pr-docs-check -->"));
+  }
+});
+
+test("draft and failure notifications minimize previous no-docs and legacy comments", async () => {
+  const comments = [
+    {
+      id: 1, node_id: "no-docs-footer",
+      body: "No documentation update needed.\n<!-- gh-aw-agentic-workflow: PR documentation check, workflow_id: pr-docs-check, run: https://github.com/microsoft/aspire-skills/actions/runs/1 -->"
+    },
+    {
+      id: 2, node_id: "no-docs-marker",
+      body: "No documentation update needed.\n<!-- gh-aw-workflow-id: pr-docs-check -->"
+    },
+    { id: 3, node_id: "legacy", body: "<!-- pr-docs-check:notify-source-pr --> old" },
+    {
+      id: 4, node_id: "different-workflow",
+      body: "<!-- gh-aw-agentic-workflow: Another workflow, workflow_id: pr-docs-check-other, run: https://example.com -->"
+    },
+    {
+      id: 5, node_id: "reaction",
+      body: "<!-- gh-aw-comment-type: reaction -->\n<!-- gh-aw-workflow-id: pr-docs-check -->"
+    },
+    { id: 6, node_id: "human", body: "An unrelated comment." },
+    {
+      id: 7, node_id: "no-docs-footer-last",
+      body: "<!-- gh-aw-agentic-workflow: PR documentation check, workflow_id: pr-docs-check -->"
+    }
+  ];
+
+  for (const input of [{}, { draftPrUrl: "" }]) {
+    const result = await runNotification({ ...input, comments });
+
+    assert.deepEqual(result.minimizedIds, ["no-docs-footer", "no-docs-marker", "legacy", "no-docs-footer-last"]);
+    assert.equal(result.createdComments.length, 1);
+  }
+});
 
 test("notification continues when minimizing an older comment fails", async () => {
   const result = await runNotification({

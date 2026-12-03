@@ -254,6 +254,13 @@ jobs:
         with:
           script: |
             const marker = '<!-- pr-docs-check:notify-source-pr -->';
+            const workflowId = 'pr-docs-check';
+            const workflowMarker = `<!-- gh-aw-workflow-id: ${workflowId} -->`;
+            const matchesWorkflowId = body =>
+              body?.includes(workflowMarker) ||
+              (body?.includes('<!-- gh-aw-agentic-workflow:') &&
+                (body.includes(`workflow_id: ${workflowId},`) ||
+                 body.includes(`workflow_id: ${workflowId} -->`)));
             const url = process.env.DRAFT_PR_URL || '';
             const number = Number(process.env.SOURCE_PR_NUMBER);
             if (!Number.isInteger(number) || number <= 0) {
@@ -317,6 +324,7 @@ jobs:
             const body = !problem
               ? [
                   marker,
+                  workflowMarker,
                   `📝 Documentation has been drafted in [microsoft/aspire.dev#${draftPr.number}](${url}) targeting \`${process.env.TARGET_BRANCH}\`.`,
                   '',
                   process.env.TARGET_RATIONALE,
@@ -335,6 +343,7 @@ jobs:
                 ].join('\n')
               : [
                   marker,
+                  workflowMarker,
                   `⚠️ ${problem}`,
                   ...(validUrl ? [`Draft PR: [microsoft/aspire.dev#${url.match(/\/pull\/([1-9][0-9]*)$/)[1]}](${url}).`] : []),
                   `See the [workflow run](${process.env.WORKFLOW_RUN_URL}) for details.`,
@@ -351,7 +360,8 @@ jobs:
               owner, repo, issue_number: number, body,
             });
             for (const c of existing) {
-              if (c.body?.includes(marker)) {
+              if (!c.body?.includes('<!-- gh-aw-comment-type: reaction -->') &&
+                  (c.body?.includes(marker) || matchesWorkflowId(c.body))) {
                 await github.graphql(
                   `mutation($id: ID!) { minimizeComment(input: { subjectId: $id, classifier: OUTDATED }) { minimizedComment { isMinimized } } }`,
                   { id: c.node_id }
@@ -549,10 +559,9 @@ update.
 ## Step 3: No docs needed
 
 Emit exactly one `add_comment` with `item_number` set to the source PR number
-and a body that begins with `<!-- pr-docs-check:notify-source-pr -->`, then
-`✅ No documentation update needed.`, a one-to-three sentence rationale naming
-the category from Step 2 or the existing page that already covers the change.
-Then stop. Do not emit `create_pull_request`.
+and a body that begins with `✅ No documentation update needed.`, followed by
+a one-to-three sentence rationale naming the category from Step 2 or the existing
+page that already covers the change. Then stop. Do not emit `create_pull_request`.
 
 ## Step 4: Write the documentation
 
