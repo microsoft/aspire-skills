@@ -27,6 +27,18 @@ changes appear without reopening the panel. Opening the canvas never starts an
 AppHost; Run, Stop, Deploy, Publish, and pipeline-step operations are explicit
 and serialized per AppHost.
 
+Workspace `aspire ls` results are cached per workspace. They refresh when AppHost
+files change, when you select Refresh, and after about 15 minutes. Changes to an
+AppHost outside the workspace, such as one that a parent `aspire.config.json`
+points to, appear within about 5 minutes, or when you select Refresh. On
+platforms other than Windows and macOS, where Node has no native recursive
+watching, the canvas watches only the workspace root and parent
+`aspire.config.json` files. AppHosts added or changed in subfolders there appear
+within about 5 minutes, or when you select Refresh.
+
+When no canvas view is connected for about 10 seconds, the panel pauses polling
+and resource streams. It resumes and refreshes when a view reconnects.
+
 Closing the canvas stops polling and closes its listener after in-flight
 requests finish. It does not cancel an operation that has already started.
 
@@ -105,7 +117,13 @@ bounded request bodies.
 - Resources that explicitly advertise terminal support can open an attached
   terminal canvas.
 - Sanitized AppHost or resource context can be added to the Copilot composer as
-  an attachment; the user writes and sends the actual question.
+  an attachment; the user writes and sends the actual question. Each **Add to
+  chat** also records a snapshot on the canvas instance (latest 16 items).
+  A successful request does not confirm that the host delivered the attachment.
+  If it is missing, mention the item and Copilot can retrieve the snapshot through
+  `get_added_context` as untrusted data. When the host reports a workspace
+  change, the old canvas clears its resources and snapshots and requires
+  reopening before items can be added again. Snapshots also clear on close.
 - AppHost-defined command forms with validation and command-result feedback.
 - Live refreshes preserve the focused command input and cursor. Typed secret
   dependencies stay in the form until you leave the field or run the command;
