@@ -168,6 +168,13 @@ jobs:
                 return;
               }
               const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+              if (!pr.merged_at
+                  || pr.base.ref !== 'main'
+                  || pr.base.repo?.full_name !== `${owner}/${repo}`
+                  || pr.head.repo?.full_name !== `${owner}/${repo}`) {
+                core.setFailed(`PR #${number} is not a same-repository PR merged to main.`);
+                return;
+              }
               core.setOutput('pr_number', String(pr.number));
               core.setOutput('pr_title', pr.title);
               core.setOutput('pr_milestone', pr.milestone?.title || '');

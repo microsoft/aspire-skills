@@ -30,7 +30,16 @@ const targetResolverStep = workflow.jobs.resolve_docs_target.steps.find(
 );
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
-async function runSourceResolver(pullRequests, commitSha = "merge-sha", dispatch) {
+const dispatchedPullRequest = number => ({
+  number,
+  title: `PR ${number}`,
+  merged_at: "2026-11-02",
+  milestone: { title: "17.1" },
+  base: { ref: "main", repo: { full_name: "microsoft/aspire-skills" } },
+  head: { repo: { full_name: "microsoft/aspire-skills" } }
+});
+
+async function runSourceResolver(pullRequests, commitSha = "merge-sha", dispatch, dispatchOverrides = {}) {
   const outputs = {};
   const failures = [];
   const notices = [];
@@ -46,14 +55,7 @@ async function runSourceResolver(pullRequests, commitSha = "merge-sha", dispatch
       pulls: {
         get: async value => {
           request = value;
-          return {
-            data: {
-              number: value.pull_number,
-              title: `PR ${value.pull_number}`,
-              milestone: { title: "17.1" },
-              base: { ref: "main" }
-            }
-          };
+          return { data: { ...dispatchedPullRequest(value.pull_number), ...dispatchOverrides } };
         }
       }
     }
@@ -408,6 +410,19 @@ test("manual dispatch resolves the requested PR and rejects invalid numbers", as
   const invalid = await runSourceResolver([], undefined, "abc");
   assert.deepEqual(invalid.outputs, {});
   assert.deepEqual(invalid.failures, ["Invalid PR number: abc"]);
+});
+
+test("manual dispatch rejects PRs that are not same-repository merges to main", async () => {
+  for (const overrides of [
+    { merged_at: null },
+    { base: { ref: "dev", repo: { full_name: "microsoft/aspire-skills" } } },
+    { head: { repo: { full_name: "contributor/aspire-skills" } } },
+    { head: { repo: null } }
+  ]) {
+    const result = await runSourceResolver([], undefined, "168", overrides);
+    assert.deepEqual(result.outputs, {});
+    assert.deepEqual(result.failures, ["PR #168 is not a same-repository PR merged to main."]);
+  }
 });
 
 async function runTargetResolver({ milestone = "", baseRef = "main", branches }) {
