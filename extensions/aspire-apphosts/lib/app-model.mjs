@@ -394,6 +394,7 @@ function sanitizeArgumentInput(raw) {
         return undefined;
     }
 
+    const rawName = raw.name == null ? "" : String(raw.name).trim();
     const name = optionalText(raw.name, 120);
     const inputType = optionalText(raw.inputType, 80);
     if (!name || !inputType) {
@@ -423,6 +424,7 @@ function sanitizeArgumentInput(raw) {
         allowCustomChoice,
         value: safeValue,
         hasDefaultValue: raw.value != null || raw.hasDefaultValue === true,
+        nameTruncated: rawName.length > 120,
         disabled: raw.disabled === true,
         maxLength: Number.isFinite(maxLength) && maxLength > 0 ? Math.min(maxLength, 100_000) : undefined,
         dynamicLoading: dependsOnInputs.length > 0 || raw.dynamicLoading?.alwaysLoadOnStart === true
@@ -631,7 +633,10 @@ export function redactKnownPaths(value, privatePaths = []) {
     const flags = process.platform === "win32" ? "gi" : "g";
     for (const privatePath of [...new Set(privatePaths.filter(Boolean))]
         .sort((left, right) => right.length - left.length)) {
-        const pathWithSuffix = new RegExp(`${escapeRegExp(privatePath)}${PATH_TAIL_PATTERN}`, flags);
+        const escapedPath = process.platform === "win32"
+            ? String(privatePath).split(/[\\/]+/).map(escapeRegExp).join("[\\\\/]")
+            : escapeRegExp(privatePath);
+        const pathWithSuffix = new RegExp(`${escapedPath}${PATH_TAIL_PATTERN}`, flags);
         text = text.replace(pathWithSuffix, "[path withheld]");
     }
     return text;
@@ -2029,6 +2034,7 @@ export async function runProcess(command, args, {
     env,
     sensitiveValues = [],
     onOutput,
+    beforeSpawn,
 } = {}) {
     const secrets = processOutputSecrets(sensitiveValues);
     const pendingOutput = { stdout: "", stderr: "" };
@@ -2121,6 +2127,17 @@ export async function runProcess(command, args, {
             }
             if (performance.now() >= deadline) {
                 onTimeout();
+                return;
+            }
+            if (beforeSpawn?.() === false) {
+                finish({
+                    ok: false,
+                    code: null,
+                    stdout,
+                    stderr,
+                    error: "The command target changed before launch.",
+                    errorCode: "command_target_changed",
+                });
                 return;
             }
             try {

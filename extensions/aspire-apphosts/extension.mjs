@@ -105,6 +105,7 @@ let orphanedLogSweep;
 let sessionRef;
 let sessionWorkingDirectory;
 let sessionDirectoryRevision = 0;
+let commandSessionRevision = 0;
 
 function log(message, level = "info") {
     try {
@@ -1538,13 +1539,24 @@ function commandMetadataOptions(record, resource, command) {
 
 function agentIdentitiesSafe(entry, record, resource, command, inputs) {
     const text = (value) => publicAgentCommandText(entry, record, value, 1000);
-    return [record.id, resource.name, command.name, ...inputs.map((input) => input.name),
+    return inputs.every((input) => input.nameTruncated !== true)
+        && [record.id, resource.name, command.name, ...inputs.map((input) => input.name),
         ...inputs.flatMap((input) => input.options.map((option) => option.value))]
         .every((value) => text(value) === value);
 }
 
+function agentRuntimeIdentitySafe(entry, record) {
+    const matches = entry.snapshot.runningHosts.filter((candidate) =>
+        pathKey(candidate.appHostPath) === pathKey(record.appHostPath));
+    return Number.isInteger(record.appHostPid) && record.appHostPid > 0
+        && matches.length === 1 && matches[0].appHostPid === record.appHostPid;
+}
+
 function agentCommandTarget(entry, request) {
     if (entry.closed) return { error: "The canvas is closed.", status: 409 };
+    if (entry.sessionRevision !== commandSessionRevision) {
+        return { error: "The conversation changed. Reopen the Aspire AppHosts canvas before running commands.", status: 409 };
+    }
     const appHostId = request?.appHostId;
     const resourceName = request?.resourceName;
     const commandName = request?.commandName;
@@ -1552,6 +1564,9 @@ function agentCommandTarget(entry, request) {
         return { error: "AppHost, resource, and command identities are required.", status: 400 };
     }
     const { record, resource } = getResource(entry, appHostId, resourceName);
+    if (record && !agentRuntimeIdentitySafe(entry, record)) {
+        return { error: "The AppHost runtime identity is missing or ambiguous. Refresh the canvas or run the command there.", status: 409 };
+    }
     if (!record || record.status !== "running" || entry.discoveryStale
         || entry.exitedAppHosts.has(record.runtimeId ?? record.id)
         || modelForRecord(entry, record)?.stale) {
@@ -1588,6 +1603,7 @@ function agentCommandTarget(entry, request) {
     if (!validation.ok || missingDefaults.length) {
         return {
             error: "Command arguments are invalid.", status: 400,
+            note: UNTRUSTED_APPHOST_NOTE,
             validationErrors: [...validation.errors, ...missingDefaults.map((name) => ({
                 argumentName: name, errorMessage: "An explicit value is required for this input.",
             }))].map((item) => ({
@@ -1601,7 +1617,8 @@ function agentCommandTarget(entry, request) {
         return { error: "Command arguments cannot be displayed safely for confirmation; run it in the canvas.", status: 409 };
     }
     const signature = JSON.stringify([
-        entry.workspaceChangeRevision, record.id, record.runtimeId, record.appHostPath, record.appHostPid, resource.name, command,
+        entry.sessionRevision, entry.workspaceChangeRevision, record.id, record.runtimeId, record.appHostPath,
+        record.appHostPid, resource.name, command,
         inputs, validation.values,
     ]);
     return { record, resource, command, inputs, values: validation.values, signature };
@@ -1620,6 +1637,8 @@ function listResourceCommands(entry, input) {
         const text = (value, max = 1000) => publicAgentCommandText(entry, record, value, max);
         const unavailable = [...command.argumentInputs, ...inputs].some((item) =>
             item.inputType.toLowerCase().includes("secret") || item.dynamicLoading);
+        const runtimeUnavailable = !agentRuntimeIdentitySafe(entry, record)
+            || entry.sessionRevision !== commandSessionRevision;
         const allInputs = [...command.argumentInputs, ...inputs];
         const defaultNames = new Set(allInputs.filter((item) => item.hasDefaultValue).map((item) => item.name));
         const disabledDefault = allInputs.some((item) => item.disabled && defaultNames.has(item.name));
@@ -1630,12 +1649,15 @@ function listResourceCommands(entry, input) {
             commandName: text(command.name), displayName: text(command.displayName),
             description: text(command.description), state: text(command.state),
             requiresConfirmation: true,
-            agentRunnable: !unavailable && !disabledDefault && !privateIdentity && command.state.toLowerCase() === "enabled"
+            agentRunnable: !unavailable && !disabledDefault && !privateIdentity && !runtimeUnavailable
+                && command.state.toLowerCase() === "enabled"
                 && record.status === "running" && !entry.discoveryStale
                 && !entry.exitedAppHosts.has(record.runtimeId ?? record.id)
                 && !modelForRecord(entry, record)?.stale,
             ...(unavailable ? { unavailableReason: "Run commands with secret or dynamically loaded inputs in the canvas." } : {}),
             ...(!unavailable && disabledDefault ? { unavailableReason: "Run commands with disabled defaulted inputs in the canvas." } : {}),
+            ...(!unavailable && !disabledDefault && runtimeUnavailable
+                ? { unavailableReason: "The AppHost runtime identity is missing or ambiguous; refresh or run the command in the canvas." } : {}),
             ...(!unavailable && privateIdentity ? { unavailableReason: "Run commands with private identity or argument metadata in the canvas." } : {}),
             arguments: command.argumentInputs.filter((item) => !item.inputType.toLowerCase().includes("secret")).map((item) => ({
                 name: text(item.name, 120), label: text(item.label, 240), description: text(item.description),
@@ -1683,8 +1705,51 @@ async function runAgentResourceCommand(entry, request) {
     if (!confirmation || confirmation.expiresAt <= now || confirmation.signature !== target.signature) {
         return { ok: false, status: 409, error: "Confirmation is invalid, expired, used, or does not match the command." };
     }
+    if (sessionRef?.capabilities?.ui?.elicitation !== true || typeof sessionRef.ui?.confirm !== "function") {
+        return {
+            ok: false, status: 503,
+            error: "This host cannot request trusted user confirmation. The command was not run; use the canvas instead.",
+        };
+    }
+    let accepted;
+    try {
+        accepted = await sessionRef.ui.confirm([
+            "Approve running this Aspire resource command?",
+            UNTRUSTED_APPHOST_NOTE,
+            JSON.stringify({
+                appHostId: target.record.id,
+                appHostPid: target.record.appHostPid,
+                resourceName: target.resource.name,
+                commandName: target.command.name,
+                arguments: target.values,
+            }),
+            "End of untrusted command details.",
+        ].join("\n"));
+    } catch (error) {
+        log(`Could not request trusted resource-command confirmation: ${error?.message ?? error}`, "error");
+        return { ok: false, status: 500, error: "The host could not request user confirmation. The command was not run." };
+    }
+    if (accepted !== true) {
+        return { ok: false, status: 403, error: "User confirmation was declined or cancelled. The command was not run." };
+    }
+    if (entry.sessionRevision !== commandSessionRevision || entry.contextWorkspaceInvalidated) {
+        return { ok: false, status: 409, error: "The conversation or workspace changed during confirmation. Reopen the canvas and try again." };
+    }
+    await requestRefresh(entry, { force: true });
+    const confirmedTarget = agentCommandTarget(entry, request);
+    if (confirmedTarget.error || confirmedTarget.signature !== target.signature) {
+        return { ok: false, status: 409, error: "The AppHost or command changed during confirmation. Refresh and confirm again." };
+    }
+    const workspaceChangeRevision = entry.workspaceChangeRevision;
+    const sessionRevision = entry.sessionRevision;
     const result = await runResourceCommand(entry, { ...request, arguments: target.values }, {
         agentSignature: target.signature,
+        beforeSpawn: () => !entry.closed && !entry.contextWorkspaceInvalidated
+            && entry.workspaceChangeRevision === workspaceChangeRevision
+            && entry.sessionRevision === sessionRevision
+            && commandSessionRevision === sessionRevision
+            && !entry.exitedAppHosts.has(target.record.runtimeId ?? target.record.id)
+            && agentRuntimeIdentitySafe(entry, target.record),
     });
     return {
         ok: result.ok,
@@ -1695,7 +1760,9 @@ async function runAgentResourceCommand(entry, request) {
         ...(result.ok ? { message: "The resource command completed. See the canvas Output panel for details." }
             : { error: result.errorCode === "apphost_busy"
                 ? "Another operation is running for this AppHost. Wait for it to finish before retrying."
-                : "The resource command failed or could not run. If it started, see the canvas Output panel." }),
+                : result.errorCode === "command_target_changed"
+                    ? "The conversation or workspace changed before launch. The command was not run."
+                    : "The resource command failed or could not run. If it started, see the canvas Output panel." }),
         ...(result.errorCode ? { errorCode: result.errorCode } : {}),
     };
 }
@@ -1724,7 +1791,9 @@ function publicCommandLogText(entry, item, value, max) {
 function publicAgentCommandText(entry, record, value, max, sensitiveValues) {
     const privatePaths = [entry.workingDirectory, entry.requestedAppHostPath,
         ...[...entry.hostRecords.values()].map((host) => host.appHostPath), record?.appHostPath];
-    return publicCommandText(entry, record, redactKnownPaths(value, privatePaths), max, sensitiveValues);
+    const text = redactKnownPaths(value, privatePaths)
+        .replace(/\b(https?:\/\/)[^\s/?#@]*@/gi, "$1[credentials]@");
+    return publicCommandText(entry, record, text, max, sensitiveValues);
 }
 
 function nodeContext(entry, node) {
@@ -1733,6 +1802,7 @@ function nodeContext(entry, node) {
     const resource = node.resourceName
         ? model?.resources?.find((candidate) => candidate.name === node.resourceName) : undefined;
     const context = {
+        note: UNTRUSTED_APPHOST_NOTE,
         nodeId: node.id,
         kind: node.kind,
         label: node.label,
@@ -1867,7 +1937,7 @@ async function attachCopilotContext(entry, nodeId) {
     return { ok: true, title: context.label };
 }
 
-async function runResourceCommand(entry, request, { agentSignature } = {}) {
+async function runResourceCommand(entry, request, { agentSignature, beforeSpawn } = {}) {
     const { record, resource } = getResource(entry, request?.appHostId, String(request?.resourceName ?? ""));
     if (!record || record.status !== "running") {
         return { ok: false, status: 409, error: "The AppHost is not running." };
@@ -1955,6 +2025,7 @@ async function runResourceCommand(entry, request, { agentSignature } = {}) {
                         timeoutMs: OPERATION_TIMEOUT_MS,
                         maxOutputBytes: 512 * 1024,
                         sensitiveValues,
+                        ...(beforeSpawn ? { beforeSpawn } : {}),
                         commandLog: {
                             entry,
                             record,
@@ -1981,7 +2052,7 @@ async function runResourceCommand(entry, request, { agentSignature } = {}) {
     }
     const response = {
         ok: result.ok,
-        status: result.ok ? 200 : 500,
+        status: result.ok ? 200 : result.errorCode === "command_target_changed" ? 409 : 500,
         appHostId: record.id,
         resourceName: resource.name,
         commandName: command.name,
@@ -1996,6 +2067,7 @@ async function runResourceCommand(entry, request, { agentSignature } = {}) {
                 redactText(result.error || "The resource command failed.", 8000, sensitiveValues),
                 [record],
             ),
+        ...(result.errorCode ? { errorCode: result.errorCode } : {}),
     };
     broadcast(entry, { type: "command", phase: "completed", result: response });
     await requestRefresh(entry, { force: true });
@@ -2625,10 +2697,13 @@ async function applyEntryInput(entry, input, workingDirectory) {
     if (entry.workspaceChangeRevision !== workspaceChangeRevision) {
         throw new CanvasError("workspace_changed", "The workspace changed. Reopen the Aspire AppHosts canvas and add the item again.");
     }
-    let changed = nextWorkingDirectory !== entry.workingDirectory
+    const sessionChanged = entry.sessionRevision !== commandSessionRevision;
+    if (sessionChanged) entry.commandConfirmations.clear();
+    let changed = sessionChanged || nextWorkingDirectory !== entry.workingDirectory
         || nextRequestedAppHostPath !== entry.requestedAppHostPath
         || workspaceChanged;
     entry.workingDirectory = nextWorkingDirectory;
+    entry.sessionRevision = commandSessionRevision;
     entry.contextWorkspaceInvalidated = false;
     entry.observedWorkingDirectory = null;
     entry.requestedAppHostPath = nextRequestedAppHostPath;
@@ -2694,6 +2769,7 @@ async function startServer(ctx) {
         commandInputMetadata: new CommandInputMetadataStore(),
         commandInputLoads: new KeyedTaskQueue(),
         commandConfirmations: new Map(),
+        sessionRevision: commandSessionRevision,
         exitedAppHosts: new Map(),
         streamExitSequence: 0,
         nodeIndex: new Map(),
@@ -2834,7 +2910,7 @@ const appHostsCanvas = createCanvas({
         },
         {
             name: "run_resource_command",
-            description: "Run a visible resource command. Every command first returns a confirmation token and its effective arguments; ask the user to confirm before resubmitting the token.",
+            description: "Run a visible resource command. The first call returns the exact target and arguments; resubmitting its token triggers trusted host confirmation. A token alone is not user approval.",
             inputSchema: {
                 type: "object", additionalProperties: false,
                 required: ["appHostId", "resourceName", "commandName"],
@@ -3060,6 +3136,7 @@ const openTool = {
 
 function onSessionStart(input) {
     if (input?.sessionId && !input.agentId && !input.parentAgentId) {
+        commandSessionRevision++;
         for (const entry of instances.values()) entry.commandConfirmations.clear();
     }
     observeSessionWorkingDirectory(input?.workingDirectory);

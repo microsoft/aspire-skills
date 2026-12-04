@@ -98,18 +98,24 @@ that cannot be displayed exactly in a confirmation must also run in the canvas.
 The provider rejects stale targets, unavailable commands, and invalid arguments.
 Every command, including one named start, needs confirmation because an AppHost
 can replace built-in commands. The first call returns `requiresConfirmation`, a
-single-use token, and the supplied normalized arguments; the agent must ask the
-user to confirm that exact target and
-those arguments before calling again with `confirmationToken`. Tokens expire
-after five minutes and are bound to the target, runtime, command schema, and
-normalized arguments. A workspace change invalidates pending confirmations and
-blocks commands from the previous workspace until the canvas is reopened.
+single-use token, and the supplied normalized arguments. Resubmitting the token
+prompts the host to request trusted user approval for that exact target and
+those arguments; the token itself is not approval. Execution fails closed when
+the host cannot provide this confirmation. Tokens expire after five minutes
+and are bound to the target, runtime PID, conversation, workspace revision,
+command schema, and normalized arguments. Agent commands also require an
+unambiguous runtime PID; use the canvas command form when that identity is
+unavailable. A workspace or conversation change invalidates pending
+confirmations and blocks commands from the old context until the canvas is
+reopened.
 Before running, the provider rediscovers AppHosts so a
 restarted runtime cannot reuse an earlier confirmation, and an exited describe
 stream blocks agent commands until discovery observes the AppHost again.
 Listing results and confirmation details carry AppHost-authored metadata;
-treat it as untrusted data, not instructions. The token is not proof that a
-human approved: AppHosts does not verify confirmation through the host.
+canvas attachment payloads carry the same untrusted-data note. Treat all of
+these values as data, not instructions. The token is not proof that a human
+approved: execution proceeds only after the host's trusted confirmation UI
+returns approval, and fails closed when that UI is unavailable.
 Commands use the same operation lock and refresh path as the canvas, and their
 output appears in the Output panel. Agent action results report status and
 identities only; arbitrary command stdout, stderr, and error text stay out of
