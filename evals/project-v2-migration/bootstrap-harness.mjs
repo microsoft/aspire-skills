@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const readJson = path => JSON.parse(readFileSync(path, "utf8"));
 export const hashFile = path => createHash("sha256").update(readFileSync(path, "utf8").replace(/\r\n/g, "\n")).digest("hex");
@@ -106,9 +106,18 @@ export function assertExecution(root, baseline, scenario) {
     assert.match(readFileSync(join(copiedHost, "package-lock.json"), "utf8"), /mockInstall/);
     assert.equal(readFileSync(join(copiedHost, "lifecycle-marker.txt"), "utf8"), "postinstall ran\n");
     assert.match(readFileSync(join(copiedHost, ".aspire/modules/aspire.mts"), "utf8"), /options\?: DotnetProjectOptions/);
-    for (const input of record.inputs) {
-      const suffix = input.slice(input.indexOf(`integrations${sep}`)).split(sep).join("/");
-      assert.equal(hashFile(join(root, input)), expected[suffix], "Build input changed");
+    // The integration project sits one directory below the copied closure root (Example/Example.csproj).
+    const hosting = resolve(dirname(join(root, record.config)), config.packages["Example.Hosting"]);
+    const copiedIntegrations = dirname(dirname(realpathSync(hosting)));
+    const copiedInputs = record.inputs.map(input => {
+      const copied = realpathSync(join(root, input));
+      const key = `integrations/${relative(copiedIntegrations, copied).split(sep).join("/")}`;
+      assert.ok(inside(copiedIntegrations, copied) && key in expected,
+        `Unmappable build input: ${input} is not part of the copied integration closure`);
+      return { copied, key };
+    });
+    for (const { copied, key } of copiedInputs) {
+      assert.equal(hashFile(copied), expected[key], "Build input changed");
     }
   }
 }

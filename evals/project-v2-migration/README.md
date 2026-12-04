@@ -93,7 +93,9 @@ with a transitive local integration closure. Run its lint/eval with the commands
 above, substituting `evals/project-v2-migration/execution/eval.yaml`.
 The hidden program grader inspects the actual workspace, command/cwd/target
 audit (one workspace-root attempt/result stream, including failed validation),
-config ownership, protected original files, copied build inputs and
+config ownership, protected original files, copied build inputs (mapped to
+baseline keys relative to the copied closure root resolved from the copied
+config's `Example.Hosting` path, so any rebased copy location is accepted) and
 install/script markers. Grading-only hashes/configuration live in
 `bootstrap-baseline.json`, separate from the agent-visible mock and fixture;
 update that manifest when changing fixture/mock inputs (the integrity test
