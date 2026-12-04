@@ -115,18 +115,15 @@
                             <div class="resource-plan-heading">
                                 <div>
                                     <h1>Proposed AppHost</h1>
-                                    <p class="muted">
-                                        Agent-supplied discovery facts for services and external
-                                        dependencies, generated plan choices, and exclusion or
-                                        deferral reasons, with your saved edits. Confirmation
-                                        approves this displayed snapshot, not claims about prior
-                                        conversations.
-                                    </p>
-                                    <p class="editing-guidance muted">
-                                        Agent-generated values are editable. Changes are marked
-                                        <strong>Edited</strong>; Reset restores generated values,
-                                        and Undo or Redo steps through saved changes.
-                                    </p>
+                                    <details class="review-guidance editing-guidance muted">
+                                        <summary>About this proposal and editing</summary>
+                                        <p>Review what Aspire will run. Confirmation approves this
+                                            snapshot, not agent claims about prior conversations.</p>
+                                        <p>Discovery facts and exclusion or deferral reasons are
+                                            agent-supplied. Generated values are editable. Changes
+                                            are marked <strong>Edited</strong>; Reset restores generated
+                                            values, and Undo or Redo steps through saved changes.</p>
+                                    </details>
                                 </div>
                                 <button
                                     class="btn btn-outline btn-sm"
@@ -138,21 +135,63 @@
                                     Add resource
                                 </button>
                             </div>
-                            <div class="compact-resources" id="compact-resources" hidden></div>
-                            <div class="relationship-guide" id="relationship-guide" hidden>
-                                <strong>Reading connections</strong>
-                                <span>
-                                    → is outgoing; ← is incoming. References share connection
-                                    information, waits-for controls startup order, and child-of
-                                    models ownership.
-                                </span>
+                            <div class="connection-legend" id="connection-legend">
+                                <strong>Connections</strong>
+                                <span>Arrows point from source to target.</span>
+                                <ul class="connection-legend-kinds">
+                                    <li class="connection-reference"><span class="connection-line" aria-hidden="true"></span>References: solid</li>
+                                    <li class="connection-wait"><span class="connection-line" aria-hidden="true"></span>Waits for: dashed</li>
+                                    <li class="connection-parent"><span class="connection-nesting" aria-hidden="true"></span>Child of: nested</li>
+                                </ul>
                             </div>
-                            <div class="relationship-workspace" id="relationship-workspace" hidden>
-                                <nav
+                            <div class="relationship-workspace" id="relationship-workspace">
+                                <section
                                     class="plan-overview"
                                     id="plan-overview"
-                                    aria-label="Proposed AppHost resources"
-                                ></nav>
+                                    aria-labelledby="topology-title"
+                                >
+                                    <div class="topology-toolbar">
+                                        <h2 id="topology-title">Resource topology</h2>
+                                        <button class="btn btn-outline btn-sm" id="toggle-inspector" type="button" aria-controls="plan-inspector" aria-expanded="true">Hide inspector</button>
+                                    </div>
+                                    <details class="review-guidance">
+                                        <summary>Map keyboard help</summary>
+                                        <p id="topology-help" class="relationship-help muted">
+                                            Select a resource to inspect it. Use ↑/↓, Home/End, or a
+                                            letter to move; →/← for child or parent. Enter/Space selects;
+                                            F2 focuses a connection action.
+                                        </p>
+                                    </details>
+                                    <p id="topology-state" class="muted" hidden></p>
+                                    <div class="topology-pan">
+                                        <span class="muted" id="topology-pan-help">Pan across the map.</span>
+                                        <button class="btn btn-outline btn-sm" id="pan-map-left" type="button" aria-controls="topology-scroll">Pan left</button>
+                                        <button class="btn btn-outline btn-sm" id="pan-map-right" type="button" aria-controls="topology-scroll">Pan right</button>
+                                    </div>
+                                    <div class="topology-scroll" id="topology-scroll" role="region" aria-label="Resource map" aria-describedby="topology-pan-help" tabindex="0">
+                                        <div class="topology-surface" id="topology-surface">
+                                            <svg id="topology-lines" class="topology-lines" aria-hidden="true" focusable="false">
+                                                <defs>
+                                                    <marker id="topology-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                                                        <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"></path>
+                                                    </marker>
+                                                </defs>
+                                            </svg>
+                                            <ul id="topology-nodes" class="topology-nodes" aria-label="Proposed resources" aria-describedby="connection-legend topology-help"></ul>
+                                        </div>
+                                    </div>
+                                    <details id="connections-overview" class="connections-overview">
+                                        <summary>Connections overview</summary>
+                                        <p class="muted">Every placed connection, including nested children, in source-to-target order. Unplaced connections and their reasons follow below the map.</p>
+                                        <ul id="connections-overview-list" aria-label="Placed connections"></ul>
+                                        <p id="connections-overview-empty" hidden>No placed connections.</p>
+                                        <p id="connections-overview-disconnected" class="muted" hidden></p>
+                                    </details>
+                                    <div id="connections-unplaced" class="connections-unplaced" hidden>
+                                        <p id="connections-unplaced-summary" class="muted"></p>
+                                        <ul id="connections-unplaced-list" aria-labelledby="connections-unplaced-summary"></ul>
+                                    </div>
+                                </section>
                                 <section
                                     class="plan-inspector"
                                     id="plan-inspector"
@@ -160,20 +199,12 @@
                                     aria-live="polite"
                                 ></section>
                             </div>
-                            <details
-                                class="relationship-list-disclosure"
-                                id="relationship-list-disclosure"
-                                open
-                                hidden
-                            >
-                                <summary id="relationship-list-summary">All relationships</summary>
-                                <p class="relationship-help muted">
-                                    References pass connection information. Wait-for connections
-                                    control startup order. Parent relationships model resource
-                                    ownership.
-                                </p>
-                                <div class="relationship-list" id="relationship-list"></div>
-                            </details>
+                        </section>
+                        <section id="review-attention" class="review-attention" aria-labelledby="review-attention-title" tabindex="-1" hidden>
+                            <h2 id="review-attention-title">Needs your attention</h2>
+                            <div id="attention-blockers"></div>
+                            <div id="attention-omissions"></div>
+                            <a href="#confirm">Back to confirmation</a>
                         </section>
                     </div>
                 </div>
@@ -200,6 +231,7 @@
                     </button>
                 </div>
                 <span class="confirm-summary muted" id="confirm-summary"></span>
+                <a id="attention-link" href="#review-attention" hidden>Review attention items</a>
                 <span
                     class="footer-note"
                     id="footer-note"
@@ -327,7 +359,7 @@
             </form>
         </dialog>
 
-        <dialog id="connection-dialog" aria-labelledby="connection-dialog-title">
+        <dialog id="connection-dialog" aria-labelledby="connection-dialog-title" aria-describedby="connection-placement-help">
             <form method="dialog" id="connection-form">
                 <div class="dialog-head">
                     <div>
@@ -344,13 +376,15 @@
                     </button>
                 </div>
                 <input id="connection-id" name="connectionId" type="hidden" />
+                <p id="connection-validation" class="dialog-error" role="status" hidden></p>
+                <p class="muted" id="connection-placement-help" hidden></p>
                 <label class="field">
                     <span>From</span>
-                    <select id="connection-from" name="connectionFrom"></select>
+                    <select id="connection-from" name="connectionFrom" aria-describedby="connection-validation" required></select>
                 </label>
                 <label class="field">
                     <span>Relationship</span>
-                    <select id="connection-kind" name="connectionKind">
+                    <select id="connection-kind" name="connectionKind" aria-describedby="connection-validation">
                         <option value="reference">references</option>
                         <option value="waitFor">waits for</option>
                         <option value="parent">child of</option>
@@ -358,7 +392,7 @@
                 </label>
                 <label class="field">
                     <span>To</span>
-                    <select id="connection-to" name="connectionTo"></select>
+                    <select id="connection-to" name="connectionTo" aria-describedby="connection-validation" required></select>
                 </label>
                 <p
                     class="dialog-error"
