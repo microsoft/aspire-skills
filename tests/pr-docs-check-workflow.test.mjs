@@ -34,7 +34,6 @@ const dispatchedPullRequest = number => ({
   number,
   title: `PR ${number}`,
   merged_at: "2026-11-02",
-  milestone: { title: "17.1" },
   base: { ref: "main", repo: { full_name: "microsoft/aspire-skills" } },
   head: { repo: { full_name: "microsoft/aspire-skills" } }
 });
@@ -364,7 +363,6 @@ test("main push resolution selects only its merged, same-repository main PR", as
     {
       number: 163, title: "Docs workflow", merged_at: "2026-11-02",
       merge_commit_sha: "merge-sha",
-      milestone: { title: "17.1" },
       base: { ref: "main", repo: { full_name: "microsoft/aspire-skills" } },
       head: { repo: { full_name: "microsoft/aspire-skills" } }
     },
@@ -381,9 +379,7 @@ test("main push resolution selects only its merged, same-repository main PR", as
   });
   assert.deepEqual(result.outputs, {
     pr_number: "163",
-    pr_title: "Docs workflow",
-    pr_milestone: "17.1",
-    pr_base_ref: "main"
+    pr_title: "Docs workflow"
   });
   assert.deepEqual(result.failures, []);
   assert.deepEqual(result.notices, []);
@@ -402,9 +398,7 @@ test("manual dispatch resolves the requested PR and rejects invalid numbers", as
   assert.deepEqual(result.request, { owner: "microsoft", repo: "aspire-skills", pull_number: 168 });
   assert.deepEqual(result.outputs, {
     pr_number: "168",
-    pr_title: "PR 168",
-    pr_milestone: "17.1",
-    pr_base_ref: "main"
+    pr_title: "PR 168"
   });
 
   const invalid = await runSourceResolver([], undefined, "abc");
@@ -425,7 +419,7 @@ test("manual dispatch rejects PRs that are not same-repository merges to main", 
   }
 });
 
-async function runTargetResolver({ milestone = "", baseRef = "main", branches }) {
+async function runTargetResolver({ branches }) {
   const outputs = {};
   const failures = [];
   const logs = [];
@@ -434,7 +428,7 @@ async function runTargetResolver({ milestone = "", baseRef = "main", branches })
     setFailed: message => failures.push(message),
     setOutput: (name, value) => { outputs[name] = value; }
   };
-  const process = { env: { SOURCE_PR_MILESTONE: milestone, SOURCE_PR_BASE_REF: baseRef } };
+  const process = { env: {} };
   const fetch = async () => ({
     ok: true,
     json: async () => branches.map(name => ({ name })),
@@ -447,38 +441,15 @@ async function runTargetResolver({ milestone = "", baseRef = "main", branches })
   return { failures, logs, outputs };
 }
 
-test("target resolver uses a matching source PR milestone", async () => {
+test("target resolver selects the latest numeric release branch", async () => {
   const result = await runTargetResolver({
-    milestone: "17.1",
-    branches: ["main", "release/17.0", "release/17.1"]
+    branches: ["main", "release/9.10", "release/17.1", "release/17.0", "release/17.0-preview"]
   });
 
   assert.deepEqual(result.outputs, {
     target_branch: "release/17.1",
-    target_rationale: "Targeting `release/17.1` based on the source PR milestone `17.1` (`pr_milestone`, exact match)."
+    target_rationale: "Targeting `release/17.1`, the latest aspire.dev release branch."
   });
-  assert.deepEqual(result.failures, []);
-});
-
-test("target resolver falls back to the latest release when there is no milestone match", async () => {
-  const result = await runTargetResolver({
-    milestone: "",
-    branches: ["main", "release/9.10", "release/17.1", "release/17.0-preview"]
-  });
-
-  assert.equal(result.outputs.target_branch, "release/17.1");
-  assert.match(result.outputs.target_rationale, /no usable release milestone/);
-  assert.deepEqual(result.failures, []);
-});
-
-test("target resolver falls back to the latest release when the milestone branch is unavailable", async () => {
-  const result = await runTargetResolver({
-    milestone: "17.0",
-    branches: ["main", "release/17.1"]
-  });
-
-  assert.equal(result.outputs.target_branch, "release/17.1");
-  assert.match(result.outputs.target_rationale, /source PR milestone `17\.0` does not exist/);
   assert.deepEqual(result.failures, []);
 });
 
@@ -567,7 +538,7 @@ async function runNotification({
       DRAFT_PR_URL: draftPrUrl,
       SOURCE_PR_NUMBER: sourcePrNumber,
       TARGET_BRANCH: "release/17.1",
-      TARGET_RATIONALE: "Targeting `release/17.1` based on the source PR milestone `17.1` (`pr_milestone`, exact match).",
+      TARGET_RATIONALE: "Targeting `release/17.1`, the latest aspire.dev release branch.",
       DRAFT_PR_REQUESTED: String(draftRequested),
       RUN_FAILED: String(runFailed),
       ASPIRE_DEV_TOKEN: token,
@@ -634,7 +605,7 @@ test("notification continues when minimizing an older comment fails", async () =
   assert.equal(result.createdComments.length, 1);
   assert.match(result.createdComments[0].body, /https:\/\/github\.com\/microsoft\/aspire\.dev\/pull\/42/);
   assert.match(result.createdComments[0].body, /targeting `release\/17\.1`/);
-  assert.match(result.createdComments[0].body, /source PR milestone `17\.1`/);
+  assert.match(result.createdComments[0].body, /latest aspire\.dev release branch/);
   assert.match(result.createdComments[0].body, /Updated the skills guide/);
   assert.match(result.createdComments[0].body, /Triggered by: A new consumer-facing integration/);
   assert.deepEqual(result.failures, []);
