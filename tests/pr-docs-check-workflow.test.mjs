@@ -79,6 +79,10 @@ test("notification handles requested drafts and failures without issue fallback"
   assert.deepEqual(workflow.on.push.branches, ["main"]);
   assert.ok(workflow.on.workflow_dispatch);
   assert.equal(workflow.on.pull_request, undefined);
+  assert.equal(
+    workflow.if,
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.repository == 'microsoft/aspire-skills' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')"
+  );
   assert.match(workflow.jobs.agent.if, /resolve_source_pr\.outputs\.pr_number/);
   assert.match(workflow.jobs["notify-source-pr"].if, /create_pull_request/);
   assert.deepEqual(workflow.jobs.agent.needs, ["resolve_source_pr", "resolve_docs_target"]);
@@ -104,8 +108,13 @@ test("notification handles requested drafts and failures without issue fallback"
     workflow["safe-outputs"]["create-pull-request"]["base-branch"],
     "${{ needs.resolve_docs_target.outputs.target_branch }}"
   );
+  assert.equal(
+    workflow["safe-outputs"]["add-comment"].target,
+    "${{ needs.resolve_docs_target.outputs.source_pr_number }}"
+  );
   assert.equal(workflow["safe-outputs"]["create-pull-request"]["allowed-base-branches"], undefined);
   assert.equal(workflow["safe-outputs"]["create-pull-request"]["fallback-as-issue"], false);
+  assert.match(workflowText, /call `report_incomplete`\s+with the blocker/);
 });
 
 function evaluateNotificationExpression(condition, {
@@ -152,6 +161,8 @@ test("authored and generated notification conditions cover failures without dupl
     };
     check({ outputTypes: "create_pull_request" }, true, false);
     check({ outputTypes: "report_incomplete" }, true, true);
+    check({ outputTypes: "missing_data" }, true, true);
+    check({ outputTypes: "missing_tool" }, true, true);
     for (const failedJob of ["pre_activation", "activation", "agent", "resolve_docs_target", "detection", "safe_outputs"]) {
       check({ results: { [failedJob]: "failure" } }, true, true);
     }
@@ -339,12 +350,18 @@ test("resolved target reaches the agent and the draft PR handler", () => {
   );
   assert.equal(generatedCheckout.env.GH_TOKEN, "${{ steps.target-checkout-token.outputs.token }}");
   assert.ok(generatedWorkflow.jobs.safe_outputs.needs.includes("resolve_docs_target"));
+  assert.equal(
+    workflow.jobs.resolve_docs_target.outputs.source_pr_number,
+    "${{ needs.resolve_source_pr.outputs.pr_number }}"
+  );
   const handler = generatedWorkflow.jobs.safe_outputs.steps.find(
     step => step.name === "Process Safe Outputs"
   );
   const config = JSON.parse(handler.env.GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG);
   assert.equal(config.create_pull_request.base_branch,
     "${{ needs.resolve_docs_target.outputs.target_branch }}");
+  assert.equal(config.add_comment.target,
+    "${{ needs.resolve_docs_target.outputs.source_pr_number }}");
   assert.equal(config.create_pull_request.allowed_base_branches, undefined);
   assert.match(workflowText, /Read `\/tmp\/gh-aw\/agent\/aspire-skills-docs-target\.json`/);
   assert.match(workflowText, /Stage and commit only the documentation paths you edited/);
@@ -371,6 +388,18 @@ test("main push resolution selects only its merged, same-repository main PR", as
       merge_commit_sha: "merge-sha",
       base: { ref: "main", repo: { full_name: "microsoft/aspire-skills" } },
       head: { repo: { full_name: "contributor/aspire-skills" } }
+    },
+    {
+      number: 165, title: "Unmerged PR", merged_at: null,
+      merge_commit_sha: "merge-sha",
+      base: { ref: "main", repo: { full_name: "microsoft/aspire-skills" } },
+      head: { repo: { full_name: "microsoft/aspire-skills" } }
+    },
+    {
+      number: 166, title: "Non-main PR", merged_at: "2026-11-02",
+      merge_commit_sha: "merge-sha",
+      base: { ref: "dev", repo: { full_name: "microsoft/aspire-skills" } },
+      head: { repo: { full_name: "microsoft/aspire-skills" } }
     }
   ]);
 
@@ -419,27 +448,52 @@ test("manual dispatch rejects PRs that are not same-repository merges to main", 
   }
 });
 
-async function runTargetResolver({ branches }) {
+async function runTargetResolver({ branches, pages = [{ branches, next: "" }] }) {
   const outputs = {};
   const failures = [];
   const logs = [];
+  const requests = [];
   const core = {
     info: message => logs.push(message),
     setFailed: message => failures.push(message),
     setOutput: (name, value) => { outputs[name] = value; }
   };
   const process = { env: {} };
-  const fetch = async () => ({
-    ok: true,
-    json: async () => branches.map(name => ({ name })),
-    headers: { get: () => "" }
-  });
+  const fetch = async url => {
+    requests.push(url);
+    const page = pages[requests.length - 1];
+    return {
+      ok: true,
+      json: async () => page.branches.map(name => ({ name })),
+      headers: { get: () => page.next ? `<${page.next}>; rel="next"` : "" }
+    };
+  };
   const execute = new AsyncFunction(
     "core", "process", "fetch", targetResolverStep.with.script
   );
   await execute(core, process, fetch);
-  return { failures, logs, outputs };
+  return { failures, logs, outputs, requests };
 }
+
+test("target resolver follows branch pagination", async () => {
+  const nextPage = "https://api.github.com/repos/microsoft/aspire.dev/branches?per_page=100&page=2";
+  const result = await runTargetResolver({
+    pages: [
+      { branches: ["main", "release/17.1"], next: nextPage },
+      { branches: ["release/18.0"], next: "" }
+    ]
+  });
+
+  assert.deepEqual(result.outputs, {
+    target_branch: "release/18.0",
+    target_rationale: "Targeting `release/18.0`, the latest aspire.dev release branch."
+  });
+  assert.deepEqual(result.requests, [
+    "https://api.github.com/repos/microsoft/aspire.dev/branches?per_page=100",
+    nextPage
+  ]);
+  assert.deepEqual(result.failures, []);
+});
 
 test("target resolver selects the latest numeric release branch", async () => {
   const result = await runTargetResolver({
