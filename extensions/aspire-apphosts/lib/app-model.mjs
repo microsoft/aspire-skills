@@ -12,31 +12,58 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const managedChildren = new Set();
 const exitKilledChildren = new Set();
+const groupedChildren = new WeakSet();
 let childCleanupRegistered = false;
 
+// POSIX follow processes run in their own process group beside a guard that holds a pipe from
+// the provider. The kernel closes that pipe however the provider dies, including SIGKILL, and
+// the guard then kills the group. The guard execs the CLI, so the child PID is the CLI's.
+const POSIX_STREAM_GUARD = [
+    "exec 3<&0 </dev/null",
+    "(read -r line <&3; kill -s KILL 0) >/dev/null 2>&1 &",
+    "exec \"$@\" 3<&-",
+].join("\n");
+
+function signalChild(child, signal) {
+    if (groupedChildren.has(child) && child.pid) {
+        try {
+            process.kill(-child.pid, signal);
+        } catch (error) {
+            if (error.code !== "ESRCH") throw error;
+        }
+        return;
+    }
+    child.kill(signal);
+}
+
 // Managed provider exits stop direct follow processes. Explicit operations are not intentionally killed.
-function trackChild(child, { killOnExit = false } = {}) {
+function trackChild(child, { killOnExit = false, group = false } = {}) {
     managedChildren.add(child);
     if (killOnExit) exitKilledChildren.add(child);
+    if (group) groupedChildren.add(child);
     child.once("close", () => {
         managedChildren.delete(child);
         exitKilledChildren.delete(child);
+        // The guard outlives a CLI that exits on its own; the group stays reserved until it is gone.
+        if (group) {
+            try { signalChild(child, "SIGKILL"); } catch { /* already exited */ }
+        }
     });
     if (!killOnExit || childCleanupRegistered || !process.once) return;
     childCleanupRegistered = true;
     process.once("exit", () => {
         for (const active of exitKilledChildren) {
-            try { active.kill("SIGKILL"); } catch { /* already exited */ }
+            try { signalChild(active, "SIGKILL"); } catch { /* already exited */ }
         }
     });
 }
 
 function stopChild(child) {
     if (!child || !managedChildren.has(child)) return;
-    try { child.kill(); } catch { /* already exited */ }
+    try { signalChild(child, "SIGTERM"); } catch { /* already exited */ }
     const timer = setTimeout(() => {
         if (managedChildren.has(child)) {
-            try { child.kill("SIGKILL"); } catch { /* already exited */ }
+            try { signalChild(child, "SIGKILL"); } catch { /* already exited */ }
         }
     }, 1_000);
     timer.unref?.();
@@ -236,6 +263,43 @@ export function psRecordPid(record) {
     if (typeof value !== "string" && typeof value !== "number") return undefined;
     const pid = Number(value);
     return Number.isInteger(pid) ? pid : undefined;
+}
+
+function psRecordPathPrefix(record) {
+    return `${pathKey(record.appHostPath)}\0`;
+}
+
+// Aspire can run more than one AppHost process for a path, so `aspire ps` state is keyed by
+// path and PID. A PID-less key stands for the path when Aspire did not report a PID.
+export function psRecordKey(record) {
+    return `${psRecordPathPrefix(record)}${psRecordPid(record) ?? ""}`;
+}
+
+/**
+ * Plans how one `aspire ps` record changes a cache keyed by psRecordKey. Returns null for an
+ * invalid record, otherwise the key to set (or null), the keys to remove, and whether the
+ * record conflicts with other processes for its path so a fresh `aspire ps` should confirm it.
+ */
+export function psRecordUpdate(keys, record) {
+    const status = psRecordStatus(record);
+    if (!status) return null;
+    const key = psRecordKey(record);
+    const prefix = psRecordPathPrefix(record);
+    const pid = psRecordPid(record);
+    const siblings = [...keys].filter((candidate) => candidate.startsWith(prefix));
+    if (status === "stopped") {
+        // Only an exact PID match proves which process stopped. A stop that cannot be matched to
+        // a PID needs a fresh ps; a stop for an unknown PID leaves the other processes alone.
+        return pid != null && siblings.includes(key)
+            ? { set: null, remove: [key], uncertain: false }
+            : { set: null, remove: [], uncertain: siblings.length > 0 && (pid == null || siblings.includes(prefix)) };
+    }
+    const others = siblings.filter((candidate) => candidate !== key);
+    return {
+        set: key,
+        remove: pid == null ? others : others.filter((candidate) => candidate === prefix),
+        uncertain: others.length > 0,
+    };
 }
 
 export function stableId(value) {
@@ -2303,8 +2367,13 @@ export function streamProcess(command, args, {
             return;
         }
         try {
-            child = spawn(executable, args, { cwd, env, shell: false, windowsHide: true });
-            trackChild(child, { killOnExit: true });
+            const group = process.platform !== "win32";
+            child = group
+                ? spawn("/bin/sh", ["-c", POSIX_STREAM_GUARD, "aspire-stream", executable, ...args], {
+                    cwd, env, shell: false, windowsHide: true, detached: true,
+                })
+                : spawn(executable, args, { cwd, env, shell: false, windowsHide: true });
+            trackChild(child, { killOnExit: true, group });
         } catch (error) {
             exit({ code: null, error: redactText(`Failed to launch Aspire CLI: ${error.message}`, 8000) });
             return;

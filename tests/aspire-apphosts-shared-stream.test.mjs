@@ -218,6 +218,34 @@ test("a network-backed Windows broker directory is rejected before use", {
     assert.match(result.error, /network paths.*shared Aspire stream directory/i);
 });
 
+test("a network-backed Windows home cannot hold the default broker directory", {
+    timeout: 10_000, skip: process.platform !== "win32",
+}, async () => {
+    const home = "\\\\example.invalid\\share\\user";
+    const child = spawn(process.execPath, ["--input-type=module", "-e", `
+        import { shareCliStream } from ${JSON.stringify(moduleUrl)};
+        let started = false;
+        shareCliStream({
+            identity: "network-home", kind: "ps",
+            start() { started = true; return { kill() {} }; },
+            onExit: (result) => process.send({ started, result }, () => process.exit(0)),
+        });
+    `], {
+        stdio: ["ignore", "ignore", "pipe", "ipc"],
+        windowsHide: true,
+        env: { ...process.env, USERPROFILE: home, HOME: home, HOMEDRIVE: "", HOMEPATH: "" },
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const [message] = await Promise.all([
+        new Promise((done) => child.once("message", done)),
+        new Promise((done) => child.once("exit", done)),
+    ]);
+    assert.equal(stderr, "");
+    assert.equal(message.started, false);
+    assert.match(message.result.error, /network paths.*shared Aspire stream directory/i);
+});
+
 test("a surviving session can acquire the stream after its owner process exits", { timeout: 15_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "acs-"));
     const first = await worker(t, directory);
@@ -299,6 +327,44 @@ test("the final subscriber terminates the real CLI child rather than just droppi
     handles[1].kill();
     await waitUntil(() => stopped);
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("a throwing line observer neither ends its subscription nor stops the shared child", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    const thrown = [];
+    const exits = [];
+    const healthy = [];
+    let pid;
+    let stopped = false;
+    const start = (options) => streamProcess(process.execPath, ["-e", `
+        let count = 0;
+        setInterval(()=>process.stdout.write(JSON.stringify({name:"api",pid:process.pid,count:count++})+"\\n"),20);
+    `], { ...options, onExit(result) { stopped = true; options.onExit(result); } });
+    const handles = [shareCliStream({
+        directory, identity: "throwing-observer", kind: "describe", start,
+        onLine(line) {
+            thrown.push(JSON.parse(line));
+            throw new Error("observer failure");
+        },
+        onExit: (result) => exits.push(result),
+    })];
+    t.after(async () => {
+        for (const handle of handles) handle.kill();
+        await waitUntil(() => stopped);
+        await rm(directory, { recursive: true, force: true });
+    });
+    await waitUntil(() => thrown.length >= 3);
+    pid = thrown[0].pid;
+    handles.push(shareCliStream({
+        directory, identity: "throwing-observer", kind: "describe", start,
+        onLine: (line) => healthy.push(JSON.parse(line)),
+    }));
+    const seen = thrown.length;
+    await waitUntil(() => healthy.length >= 3 && thrown.length >= seen + 3);
+    assert.deepEqual(exits, [], "observer exceptions must not end the throwing subscription");
+    assert.equal(stopped, false);
+    assert.ok(healthy.every((line) => line.pid === pid), "both subscribers share one child");
+    assert.doesNotThrow(() => process.kill(pid, 0));
 });
 
 test("provider exit cleans up a CLI stream even if its subscription was not closed", { timeout: 10_000 }, async (t) => {
@@ -417,6 +483,32 @@ test("SIGTERM on the provider stops its active follow process", {
     pid = null;
 });
 
+test("SIGKILL on the provider still stops its active follow process", {
+    timeout: 15_000, skip: process.platform === "win32" && "POSIX process groups only",
+}, async (t) => {
+    const url = new URL("../extensions/aspire-apphosts/lib/app-model.mjs", import.meta.url).href;
+    const provider = spawn(process.execPath, ["--input-type=module", "-e", `
+        import { streamProcess } from ${JSON.stringify(url)};
+        streamProcess(process.execPath, ["-e", "console.log(process.pid);setInterval(()=>{},1000)"], {
+            onLine: (line) => process.send(Number(line)),
+        });
+    `], { stdio: ["ignore", "ignore", "ignore", "ipc"] });
+    let pid;
+    provider.on("message", (value) => { pid = value; });
+    const alive = () => {
+        try { process.kill(pid, 0); return true; } catch (error) { return error.code !== "ESRCH"; }
+    };
+    t.after(() => {
+        if (provider.exitCode === null && provider.signalCode === null) provider.kill("SIGKILL");
+        if (pid && alive()) process.kill(pid, "SIGKILL");
+    });
+    await waitUntil(() => pid);
+    const exited = new Promise((done) => provider.once("exit", done));
+    provider.kill("SIGKILL");
+    await exited;
+    await waitUntil(() => !alive(), 5_000);
+});
+
 test("IPC refuses unauthenticated consumers and does not expose cached resources", { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "acs-"));
     const messages = [];
@@ -489,6 +581,49 @@ test("ps replay keeps only the latest run and never resurrects stopped AppHosts"
     subscribe(2);
     await waitUntil(() => ready === 3);
     assert.deepEqual(lines[2], [], "the broker must not replay removed hosts to a late subscriber");
+});
+
+test("ps replay keeps every live process for one AppHost path until each one stops", { timeout: 10_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "acs-"));
+    let publish;
+    let stops = 0;
+    let ready = 0;
+    const lines = [];
+    const handles = [];
+    const subscribe = () => {
+        const index = lines.push([]) - 1;
+        handles.push(shareCliStream({
+            directory, identity: "ps-multi-pid", kind: "ps",
+            start({ onLine }) {
+                publish = (record) => onLine(JSON.stringify({ appHostPath: join(directory, "AppHost.cs"), ...record }));
+                publish({ appHostPid: 10, status: "running" });
+                publish({ appHostPid: 20, status: "running" });
+                return { kill() { stops++; } };
+            },
+            onLine: (line) => lines[index].push(JSON.parse(line)),
+            onReady: () => { ready++; },
+        }));
+        return index;
+    };
+    const pids = (index) => lines[index].map(({ appHostPid }) => appHostPid);
+    t.after(async () => {
+        for (const handle of handles) handle.kill();
+        await waitUntil(() => stops === 1);
+        await rm(directory, { recursive: true, force: true });
+    });
+    subscribe();
+    await waitUntil(() => ready === 1);
+    let late = subscribe();
+    await waitUntil(() => ready === 2);
+    assert.deepEqual(pids(late), [10, 20]);
+    publish({ appHostPid: 20, status: "stopped" });
+    late = subscribe();
+    await waitUntil(() => ready === 3);
+    assert.deepEqual(pids(late), [10], "stopping one process must not drop the other process for the path");
+    publish({ appHostPid: 10, status: "stopped" });
+    late = subscribe();
+    await waitUntil(() => ready === 4);
+    assert.deepEqual(lines[late], []);
 });
 
 test("a malformed ps PID cannot crash the shared stream", { timeout: 10_000 }, async (t) => {

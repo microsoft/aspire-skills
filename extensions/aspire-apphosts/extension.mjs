@@ -42,8 +42,8 @@ import {
     optionalFlagIsUnsupported,
     parseLegacyPipelineSteps,
     pathKey,
-    psRecordPid,
     psRecordStatus,
+    psRecordUpdate,
     projectDescribePayload,
     redactAbsolutePaths,
     redactKnownPaths,
@@ -1033,19 +1033,32 @@ const psDiscovery = {
     resolveReady: null,
 };
 
+// Applies one `aspire ps` record to a snapshot keyed by path and PID. `uncertain` means the
+// record conflicts with other processes for its path, so the next read needs a fresh ps.
 function mergePsRecord(snapshot, record) {
-    const status = psRecordStatus(record);
-    if (!status) return false;
-    const key = pathKey(record.appHostPath);
-    if (status === "stopped") {
-        const previousPid = psRecordPid(snapshot.get(key));
-        const currentPid = psRecordPid(record);
-        return previousPid != null && currentPid != null
-            && previousPid === currentPid && snapshot.delete(key);
+    const update = psRecordUpdate(snapshot.keys(), record);
+    if (!update) return { changed: false, uncertain: false };
+    let changed = false;
+    for (const key of update.remove) changed = snapshot.delete(key) || changed;
+    if (update.set !== null && (changed || JSON.stringify(snapshot.get(update.set)) !== JSON.stringify(record))) {
+        // Re-insert so the newest process for a path represents it.
+        snapshot.delete(update.set);
+        snapshot.set(update.set, record);
+        changed = true;
     }
-    if (JSON.stringify(snapshot.get(key)) === JSON.stringify(record)) return false;
-    snapshot.set(key, record);
-    return true;
+    return { changed, uncertain: update.uncertain };
+}
+
+// One record per AppHost path, preferring the most recently reported process, because
+// downstream state is keyed by path.
+function psSnapshotRecords(snapshot) {
+    const byPath = new Map();
+    for (const record of snapshot.values()) {
+        const key = pathKey(record.appHostPath);
+        byPath.delete(key);
+        byPath.set(key, record);
+    }
+    return [...byPath.values()];
 }
 
 function refreshPsSubscribers(skip) {
@@ -1087,15 +1100,9 @@ async function startPsStream() {
             gotData = true;
             for (const seed of psDiscovery.seeds) seed.push(record);
             if (!psDiscovery.snapshot) return;
-            const previous = psDiscovery.snapshot.get(pathKey(record.appHostPath));
-            const previousPid = psRecordPid(previous);
-            const currentPid = psRecordPid(record);
-            const ambiguousStop = psRecordStatus(record) === "stopped" && previous
-                && (previousPid == null || currentPid == null);
-            const conflictingRun = psRecordStatus(record) === "running" && previous
-                && (previousPid != null || currentPid != null) && previousPid !== currentPid;
-            if (ambiguousStop || conflictingRun) psDiscovery.snapshotAt = 0;
-            if (!mergePsRecord(psDiscovery.snapshot, record) && !ambiguousStop && !conflictingRun) return;
+            const { changed, uncertain } = mergePsRecord(psDiscovery.snapshot, record);
+            if (uncertain) psDiscovery.snapshotAt = 0;
+            if (!changed && !uncertain) return;
             if (psDiscovery.publishTimer) return;
             psDiscovery.publishTimer = setTimeout(() => {
                 psDiscovery.publishTimer = null;
@@ -1217,7 +1224,7 @@ async function runningAppHosts(entry, authoritative, allowPaused) {
     // never reuses a snapshot older than half an interval.
     if (shared && !authoritative && psDiscovery.snapshot && psDiscovery.handle
         && Date.now() - psDiscovery.snapshotAt < POLL_INTERVAL_MS / 2) {
-        return { ok: true, data: [...psDiscovery.snapshot.values()] };
+        return { ok: true, data: psSnapshotRecords(psDiscovery.snapshot) };
     }
     while (shared && psDiscovery.snapshotPromise) {
         const pending = psDiscovery.snapshotPromise;
@@ -1263,7 +1270,7 @@ async function loadRunningAppHosts(entry, shared) {
         if (shared && psDiscovery.handle && psDiscovery.run === run && psDiscovery.entries.size) {
             if (sequence < psDiscovery.appliedSnapshotSequence) {
                 return psDiscovery.snapshot
-                    ? { ok: true, data: [...psDiscovery.snapshot.values()] }
+                    ? { ok: true, data: psSnapshotRecords(psDiscovery.snapshot) }
                     : psDiscovery.snapshotResult ?? result;
             }
             psDiscovery.appliedSnapshotSequence = sequence;
@@ -1276,21 +1283,23 @@ async function loadRunningAppHosts(entry, shared) {
             const snapshot = new Map();
             for (const record of result.data) mergePsRecord(snapshot, record);
             let overlappingEvent = false;
-            for (const record of seed) overlappingEvent = mergePsRecord(snapshot, record) || overlappingEvent;
+            let uncertain = false;
+            for (const record of seed) {
+                const update = mergePsRecord(snapshot, record);
+                overlappingEvent = update.changed || overlappingEvent;
+                uncertain = update.uncertain || uncertain;
+            }
             const previous = psDiscovery.snapshot;
             psDiscovery.snapshot = snapshot;
             psDiscovery.snapshotAt = Date.now();
             psDiscovery.snapshotResult = null;
-            const ambiguousStop = seed.some((record) => psRecordStatus(record) === "stopped"
-                && snapshot.has(pathKey(record.appHostPath))
-                && (psRecordPid(record) == null || psRecordPid(snapshot.get(pathKey(record.appHostPath))) == null));
-            if (overlappingEvent || ambiguousStop) psDiscovery.snapshotAt = 0;
+            if (overlappingEvent || uncertain) psDiscovery.snapshotAt = 0;
             if (previous && (previous.size !== snapshot.size
                 || [...snapshot].some(([key, value]) => JSON.stringify(previous.get(key)) !== JSON.stringify(value)))
-                || overlappingEvent || ambiguousStop) {
+                || overlappingEvent || uncertain) {
                 refreshPsSubscribers();
             }
-            return { ...result, data: [...snapshot.values()] };
+            return { ...result, data: psSnapshotRecords(snapshot) };
         }
         return result;
     } finally {

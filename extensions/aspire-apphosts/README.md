@@ -70,10 +70,19 @@ every command input.
 Unsupported wrappers fail explicitly instead of silently changing arguments.
 Executable lookup is included in each CLI operation's timeout.
 
+On macOS and Linux, each long-running follow process (`ps --follow`,
+`describe --follow`) runs in its own process group with a small `/bin/sh` guard
+that holds a pipe from the provider. When the provider exits for any reason,
+including `SIGKILL`, the kernel closes that pipe and the guard kills the group,
+so an orphaned follow process cannot compete with a replacement broker. Stopping
+a follow process signals its whole group. On Windows, a forcibly terminated
+provider can leave a follow process running until it exits on its own.
+
 ## Security boundary
 
 Explicit UNC/network AppHost targets and shared-stream broker directories are
-rejected before filesystem access. Mapped drives, mounted shares, and local
+rejected before filesystem access, including a default broker directory derived
+from a network home directory. Mapped drives, mounted shares, and local
 aliases to remote storage are not detected.
 
 The provider projects an explicit allow-list of resource fields. It never sends

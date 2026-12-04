@@ -1745,6 +1745,49 @@ test("a conflicting running PID forces a fresh ps snapshot", async (t) => {
     await waitUntil(async () => (await h.request(open, "/api/state")).state.summary.running === 0);
 });
 
+test("one AppHost path stays running until each of its ps processes stops", async (t) => {
+    let watcher;
+    const running = new Map([[10, paths[0]]]);
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps" ? ok([...running].map(([appHostPid, appHostPath]) => ({
+            appHostPath, appHostPid, status: "running",
+        }))) : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watcher = options; return { kill() {} }; },
+    });
+    const open = await h.open();
+    const summary = async () => (await h.request(open, "/api/state")).state.summary.running;
+    await waitUntil(async () => await summary() === 1);
+    running.set(11, paths[0]);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 11, status: "running" }));
+    await delayForStream();
+    assert.equal(await summary(), 1, "two processes for one path are one running AppHost");
+    running.delete(11);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 11, status: "stopped" }));
+    await delayForStream();
+    assert.equal(await summary(), 1, "stopping one process keeps the path running while another remains");
+    running.delete(10);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 10, status: "stopped" }));
+    await waitUntil(async () => await summary() === 0);
+});
+
+test("a ps follow event reaches the canvas over SSE without a state request", async (t) => {
+    let watcher;
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps"
+            ? ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]) : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watcher = options; return { kill() {} }; },
+    });
+    const open = await h.open();
+    await waitUntil(async () => (await h.request(open, "/api/state")).state.summary.running === 1);
+    const events = await sse(h, open);
+    await events.waitFor((event) => event.type === "state" && event.state.summary.running === 1);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[1], appHostPid: 20, status: "running" }));
+    const { state } = await events.waitFor((event) => event.type === "state" && event.state.summary.running === 2);
+    assert.ok(state.roots.some((root) => /checkouts-two/.test(root.identityHint)));
+});
+
 test("a surviving panel keeps events from a seed started by a closed panel", async (t) => {
     const held = deferred();
     const started = deferred();

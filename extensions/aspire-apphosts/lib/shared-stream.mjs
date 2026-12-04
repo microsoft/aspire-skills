@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import {
     assertLocalAppHostPath, cliDependsOnWorkingDirectory, defaultAspireCliCommand,
-    isResourceSnapshot, pathKey, psRecordPid, psRecordStatus,
+    isResourceSnapshot, pathKey, psRecordUpdate,
 } from "./app-model.mjs";
 
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
@@ -214,17 +214,10 @@ function cacheLine(cache, line, kind, bytes, seq) {
     try { value = JSON.parse(line); } catch { return { bytes, snapshot: false }; }
     const set = (key, text) => { bytes = cacheSet(cache, key, text, seq, bytes); };
     if (kind === "ps") {
-        const status = psRecordStatus(value);
-        if (!status) return { bytes, snapshot: false };
-        const key = pathKey(value.appHostPath);
-        const stopped = status === "stopped";
-        const previousPid = cache.has(key) ? psRecordPid(JSON.parse(cache.get(key).text)) : null;
-        const currentPid = psRecordPid(value);
-        if (stopped && cache.has(key)
-            && (previousPid == null || currentPid == null || previousPid !== currentPid)) {
-            return { bytes, snapshot: false };
-        }
-        set(key, stopped ? null : line);
+        const update = psRecordUpdate(cache.keys(), value);
+        if (!update) return { bytes, snapshot: false };
+        for (const key of update.remove) set(key, null);
+        if (update.set !== null) set(update.set, line);
     } else {
         const resources = value?.resources;
         if (typeof value?.name === "string" && !isResourceSnapshot([value])) {
@@ -512,6 +505,10 @@ export function shareCliStream({
     let nextMark = 0;
     const pendingMarks = new Map();
     const deadline = Date.now() + CONNECT_TIMEOUT_MS;
+    // Observers must not end the subscription, like the direct stream runner's observers.
+    const notify = (observer, ...args) => {
+        try { observer?.(...args); } catch { /* observer failures stay with the observer */ }
+    };
     const finish = (result) => {
         if (finished) return;
         finished = true;
@@ -526,7 +523,7 @@ export function shareCliStream({
         const current = socket;
         socket = null;
         current?.destroy();
-        onExit?.(result);
+        notify(onExit, result);
     };
     const retry = () => {
         if (killed || finished) return;
@@ -588,7 +585,7 @@ export function shareCliStream({
                 } else if (!ready) {
                     replay.push({ line, seq: frame.seq });
                 } else {
-                    onLine?.(line, frame.seq);
+                    notify(onLine, line, frame.seq);
                 }
             } else if (frame.reset) {
                 resetResources = [];
@@ -598,10 +595,10 @@ export function shareCliStream({
                 resetResources = null;
                 const line = JSON.stringify({ resources });
                 if (!ready) replay.push({ line, seq: frame.seq });
-                else onLine?.(line, frame.seq);
-                if (frame.needsReconciliation) onReconciliationRequired?.();
+                else notify(onLine, line, frame.seq);
+                if (frame.needsReconciliation) notify(onReconciliationRequired);
             } else if (frame.reconciliationRequired) {
-                onReconciliationRequired?.();
+                notify(onReconciliationRequired);
             } else if (frame.markQueued !== undefined) {
                 const pending = pendingMarks.get(frame.markQueued);
                 if (pending && !pending.started) pending.timer.refresh();
@@ -633,10 +630,10 @@ export function shareCliStream({
             } else if (frame.ready) {
                 current.setTimeout(0);
                 ready = true;
-                for (const item of replay) onLine?.(item.line, item.seq);
+                for (const item of replay) notify(onLine, item.line, item.seq);
                 replay = [];
-                if (frame.needsReconciliation) onReconciliationRequired?.();
-                onReady?.();
+                if (frame.needsReconciliation) notify(onReconciliationRequired);
+                notify(onReady);
             }
         });
         current.once("error", async (error) => {
