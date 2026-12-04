@@ -40,10 +40,10 @@ are packaged or resolved.
 
 ## Chat delivery contract
 
-- **Add to chat** attaches context and never starts a turn. **Ask Copilot**
+- **Add to chat** requests an attachment and never starts a turn. **Ask Copilot**
   starts a turn now.
-- Report success only after the host confirms the request, and show failures in
-  the canvas.
+- A host acknowledgment confirms the request, not delivery to the conversation.
+  Describe the request accurately and show failures in the canvas.
 - Serialize canvas data sent to the model and mark it as untrusted data, not
   instructions.
 
@@ -52,6 +52,9 @@ attachment for **Add to chat**. Because the host may not forward that attachment
 yet ([#166](https://github.com/microsoft/aspire-skills/issues/166)), AppHosts
 also records each added item on the canvas instance and exposes it through the
 `get_added_context` canvas action. Its session-start hint tells Copilot to call
-that action when the user refers to something they added. Doctor's early
-"Queued for Copilot" status and rejected-send logging predate this contract and
-are tracked separately.
+that action when the user refers to something they added. When the host reports
+a working-directory change, AppHosts clears the old tree and snapshots and
+requires the user to reopen the canvas before adding items again. Context
+actions also reject a different reported directory. Doctor's early "Queued for
+Copilot" status and rejected-send logging predate this contract and remain
+separate follow-up work.

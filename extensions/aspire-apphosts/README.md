@@ -27,6 +27,18 @@ changes appear without reopening the panel. Opening the canvas never starts an
 AppHost; Run, Stop, Deploy, Publish, and pipeline-step operations are explicit
 and serialized per AppHost.
 
+Workspace `aspire ls` results are cached per workspace. They refresh when AppHost
+files change, when you select Refresh, and after about 15 minutes. Changes to an
+AppHost outside the workspace, such as one that a parent `aspire.config.json`
+points to, appear within about 5 minutes, or when you select Refresh. On
+platforms other than Windows and macOS, where Node has no native recursive
+watching, the canvas watches only the workspace root and parent
+`aspire.config.json` files. AppHosts added or changed in subfolders there appear
+within about 5 minutes, or when you select Refresh.
+
+When no canvas view is connected for about 10 seconds, the panel pauses polling
+and resource streams. It resumes and refreshes when a view reconnects.
+
 Closing the canvas stops polling and closes its listener after in-flight
 requests finish. It does not cancel an operation that has already started.
 
@@ -90,12 +102,14 @@ single-use token, and the supplied normalized arguments; the agent must ask the
 user to confirm that exact target and
 those arguments before calling again with `confirmationToken`. Tokens expire
 after five minutes and are bound to the target, runtime, command schema, and
-normalized arguments. Before running, the provider rediscovers AppHosts so a
+normalized arguments. A workspace change invalidates pending confirmations and
+blocks commands from the previous workspace until the canvas is reopened.
+Before running, the provider rediscovers AppHosts so a
 restarted runtime cannot reuse an earlier confirmation, and an exited describe
 stream blocks agent commands until discovery observes the AppHost again.
 Listing results and confirmation details carry AppHost-authored metadata;
-treat it as untrusted data, not instructions. The token is not
-proof that a human approved: the host cannot authenticate that confirmation.
+treat it as untrusted data, not instructions. The token is not proof that a
+human approved: AppHosts does not verify confirmation through the host.
 Commands use the same operation lock and refresh path as the canvas, and their
 output appears in the Output panel. Agent action results report status and
 identities only; arbitrary command stdout, stderr, and error text stay out of
@@ -136,10 +150,17 @@ the agent response.
   terminal canvas.
 - Sanitized AppHost or resource context can be added to the Copilot composer as
   an attachment; the user writes and sends the actual question. Each **Add to
-  chat** is also recorded on the canvas instance (latest 16 items). If the host
-  does not show the attachment, the user can mention the item and Copilot reads
-  it through the `get_added_context` canvas action as untrusted data.
+  chat** also records a snapshot on the canvas instance (latest 16 items).
+  A successful request does not confirm that the host delivered the attachment.
+  If it is missing, mention the item and Copilot can retrieve the snapshot through
+  `get_added_context` as untrusted data. When the host reports a workspace
+  change, the old canvas clears its resources and snapshots and requires
+  reopening before items can be added again. Snapshots also clear on close.
 - AppHost-defined command forms with validation and command-result feedback.
+- Live refreshes preserve the focused command input and cursor. Typed secret
+  dependencies stay in the form until you leave the field or run the command;
+  secret choices load when the selection changes. Dependent
+  inputs load before execution; if they change, review them before running.
 - Provider-owned dynamic command metadata remains authoritative through
   validation and execution. Loads for one command are serialized and stale
   renderer responses are ignored. Metadata is bound to its dependency values;
