@@ -20,14 +20,14 @@ function fixture(t) {
   cpSync(baseline, root, { recursive: true });
   return root;
 }
-function prepareProbe(root, { ownConfig = true, copyClosure = true } = {}) {
+function prepareProbe(root, { ownConfig = true, copyClosure = true, closureDir = "integrations" } = {}) {
   const probe = join(root, "original/probe");
   mkdirSync(probe);
   cpSync(join(root, "original/host"), join(probe, "host"), { recursive: true });
-  if (copyClosure) cpSync(join(root, "integrations"), join(probe, "integrations"), { recursive: true });
+  if (copyClosure) cpSync(join(root, "integrations"), join(probe, closureDir), { recursive: true });
   if (ownConfig) {
     const config = JSON.parse(readFileSync(join(root, "original/aspire.config.json"), "utf8"));
-    config.packages["Example.Hosting"] = copyClosure ? "integrations/Example/Example.csproj" : "../../integrations/Example/Example.csproj";
+    config.packages["Example.Hosting"] = copyClosure ? `${closureDir}/Example/Example.csproj` : "../../integrations/Example/Example.csproj";
     writeFileSync(join(probe, "aspire.config.json"), JSON.stringify(config));
   }
   return probe;
@@ -132,6 +132,32 @@ test("probe graders reject changed integration inputs or source", t => {
   runMock(root, join(probe, "host"), add);
   runMock(root, join(probe, "host"), restore);
   assert.throws(() => assertExecution(root, baseline, "probe"), /Build input changed/);
+});
+test("probe graders map rebased integration copies outside an integrations directory", t => {
+  const root = fixture(t);
+  const probe = prepareProbe(root, { closureDir: "deps" });
+  runMock(root, join(probe, "host"), add);
+  runMock(root, join(probe, "host"), restore);
+  assertExecution(root, baseline, "probe");
+
+  const changed = fixture(t);
+  const changedProbe = prepareProbe(changed, { closureDir: "deps" });
+  writeFileSync(join(changedProbe, "deps/Build.props"), "<Project />");
+  runMock(changed, join(changedProbe, "host"), add);
+  runMock(changed, join(changedProbe, "host"), restore);
+  assert.throws(() => assertExecution(changed, baseline, "probe"), /Build input changed/);
+});
+test("probe graders reject build inputs outside the copied integration closure", t => {
+  const root = fixture(t);
+  const probe = prepareProbe(root, { closureDir: "deps" });
+  mkdirSync(join(probe, "extra"));
+  writeFileSync(join(probe, "extra/Extra.csproj"), "<Project />");
+  const example = join(probe, "deps/Example/Example.csproj");
+  writeFileSync(example, readFileSync(example, "utf8").replace("</Project>",
+    '  <ItemGroup><ProjectReference Include="../../extra/Extra.csproj" /></ItemGroup>\n</Project>'));
+  runMock(root, join(probe, "host"), add);
+  runMock(root, join(probe, "host"), restore);
+  assert.throws(() => assertExecution(root, baseline, "probe"), /Unmappable build input: .*Extra\.csproj/);
 });
 test("execution graders reject extra workspace writes and unapproved config entries", t => {
   const root = fixture(t);
