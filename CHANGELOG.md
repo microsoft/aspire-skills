@@ -5,6 +5,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
 ### Changed
+- In VS Code, Copilot answers AppHost and resource requests in chat instead of
+  also opening the AppHosts canvas. It opens the canvas when you ask, or when
+  `aspire doctor` reports that the Aspire VS Code extension isn't installed.
+  Other clients are unchanged.
 - AppHosts **Add to chat** records recent context for Copilot to retrieve when
   the host does not deliver its attachment. Context cannot be retrieved from a
   different workspace, and feedback distinguishes attachment requests from
