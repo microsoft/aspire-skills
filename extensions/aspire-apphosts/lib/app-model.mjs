@@ -2035,6 +2035,7 @@ export async function runProcess(command, args, {
     sensitiveValues = [],
     onOutput,
     beforeSpawn,
+    resolveExecutable = resolveCliExecutable,
 } = {}) {
     const secrets = processOutputSecrets(sensitiveValues);
     const pendingOutput = { stdout: "", stderr: "" };
@@ -2121,7 +2122,7 @@ export async function runProcess(command, args, {
         timer = setTimeout(onTimeout, timeoutMs);
         timer.unref?.();
 
-        resolveCliExecutable(command, env).then((executable) => {
+        resolveExecutable(command, env).then((executable) => {
             if (settled) {
                 return;
             }

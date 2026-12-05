@@ -897,21 +897,31 @@ for (const [name, mutate] of [
         h.controls.failPs = true;
         await h.action("refresh_model");
     }],
-]) {
-    test(`the real runProcess veto blocks launch when ${name} with the same PID before spawn`, async (t) => {
+]) for (const duringResolution of [false, true]) {
+    const timing = duringResolution ? "during executable resolution" : "before spawn";
+    test(`the real runProcess veto blocks launch when ${name} with the same PID ${timing}`, async (t) => {
         const directory = await mkdtemp(join(tmpdir(), "aspire-veto-"));
         t.after(() => rm(directory, { recursive: true, force: true }));
         const marker = join(directory, "spawned");
         const started = deferred();
         const release = deferred();
+        let resolutions = 0;
+        const resolveExecutable = async (command, env) => {
+            resolutions++;
+            started.resolve();
+            await release.promise;
+            return model.resolveCliExecutable(command, env);
+        };
         const h = await harness(t, {
             cliOverride: async (args, options) => {
                 if (args[0] !== "resource" || args.includes("--load-arguments")) return undefined;
-                started.resolve();
-                await release.promise;
+                if (!duringResolution) {
+                    started.resolve();
+                    await release.promise;
+                }
                 return model.runProcess(process.execPath,
                     ["-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")`],
-                    { beforeSpawn: options.beforeSpawn });
+                    { beforeSpawn: options.beforeSpawn, ...(duringResolution ? { resolveExecutable } : {}) });
             },
         });
         h.controls.inputs = [];
@@ -927,9 +937,31 @@ for (const [name, mutate] of [
         }
         const result = await running;
         assert.equal(result.errorCode, "command_target_changed");
+        assert.equal(resolutions, duringResolution ? 1 : 0);
         await assert.rejects(readFile(marker), { code: "ENOENT" });
     });
 }
+
+test("the real runProcess launches through the executable-resolution seam when nothing changes", async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "aspire-veto-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const marker = join(directory, "spawned");
+    const h = await harness(t, {
+        cliOverride: async (args, options) => {
+            if (args[0] !== "resource" || args.includes("--load-arguments")) return undefined;
+            return model.runProcess(process.execPath,
+                ["-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")`],
+                { beforeSpawn: options.beforeSpawn, resolveExecutable: model.resolveCliExecutable });
+        },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const first = await h.action("run_resource_command", request);
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: first.confirmationToken });
+    assert.notEqual(result.errorCode, "command_target_changed");
+    assert.equal(await readFile(marker, "utf8"), "x");
+});
 
 test("agent command arguments reject arrays and objects instead of coercing them", async (t) => {
     const h = await harness(t);
