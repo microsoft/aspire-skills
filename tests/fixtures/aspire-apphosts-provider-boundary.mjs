@@ -625,7 +625,15 @@ async function harness(t, {
     });
     await module.link(async (specifier) => {
         const exports = specifier === "@github/copilot-sdk/extension" ? sdk
-            : specifier === "./lib/app-model.mjs" ? { ...model, createAspireCliRunner: () => (stream ? { run, stream } : { run }) }
+            : specifier === "./lib/app-model.mjs" ? {
+                ...model,
+                createAspireCliRunner: () => (stream ? { run, stream } : { run }),
+                resolveRequestedAppHostPath: async (...args) => {
+                    controls.resolveStarted?.resolve();
+                    await controls.resolveGate?.promise;
+                    return model.resolveRequestedAppHostPath(...args);
+                },
+            }
                 : specifier === "./lib/workspace-discovery.mjs" ? (() => {
                     const watchers = new Set();
                     controls.changeWorkspaceFiles = (filename = "apphost.ts") => {
@@ -878,6 +886,96 @@ test("agent command does not spawn after the runtime PID changes during CLI reso
     const result = await running;
     assert.equal(result.errorCode, "command_target_changed");
     assert.equal(executions, 0);
+});
+
+for (const [name, mutate] of [
+    ["command inputs change", async (h) => {
+        h.controls.inputs = [{ name: "region", inputType: "Text" }];
+        await h.action("refresh_model");
+    }],
+    ["discovery becomes stale", async (h) => {
+        h.controls.failPs = true;
+        await h.action("refresh_model");
+    }],
+]) {
+    test(`the real runProcess veto blocks launch when ${name} with the same PID before spawn`, async (t) => {
+        const directory = await mkdtemp(join(tmpdir(), "aspire-veto-"));
+        t.after(() => rm(directory, { recursive: true, force: true }));
+        const marker = join(directory, "spawned");
+        const started = deferred();
+        const release = deferred();
+        const h = await harness(t, {
+            cliOverride: async (args, options) => {
+                if (args[0] !== "resource" || args.includes("--load-arguments")) return undefined;
+                started.resolve();
+                await release.promise;
+                return model.runProcess(process.execPath,
+                    ["-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")`],
+                    { beforeSpawn: options.beforeSpawn });
+            },
+        });
+        h.controls.inputs = [];
+        const opened = await h.open();
+        const request = await requestFor(h, opened);
+        const first = await h.action("run_resource_command", request);
+        const running = h.action("run_resource_command", { ...request, confirmationToken: first.confirmationToken });
+        try {
+            await started.promise;
+            await mutate(h);
+        } finally {
+            release.resolve();
+        }
+        const result = await running;
+        assert.equal(result.errorCode, "command_target_changed");
+        await assert.rejects(readFile(marker), { code: "ENOENT" });
+    });
+}
+
+test("agent command arguments reject arrays and objects instead of coercing them", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [
+        { name: "count", inputType: "Number" },
+        { name: "label", inputType: "Text", required: true },
+    ];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const result = await h.action("run_resource_command", { ...request, arguments: { count: [], label: {} } });
+    assert.equal(result.status, 400);
+    assert.equal(result.confirmationToken, undefined);
+    assert.deepEqual(clone(result.validationErrors).map((item) => item.argumentName).sort(), ["count", "label"]);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("agent command listing redacts userinfo in any URI scheme", async (t) => {
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "describe") return undefined;
+            const data = describe([{ name: "target", inputType: "Choice", options: ["redis://:cache-secret@cache:6379"] }]);
+            data.resources[0].commands.deploy.description = "Uses postgres://admin:db-secret@db:5432/app";
+            return ok(data);
+        },
+    });
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const result = JSON.stringify(await h.action("list_resource_commands", { appHostId: request.appHostId }));
+    assert.doesNotMatch(result, /db-secret|cache-secret/);
+    assert.match(result, /postgres:\/\/\[credentials\]@db/);
+});
+
+test("a canvas open started before a new conversation does not adopt its revision", async (t) => {
+    const h = await harness(t);
+    await h.open();
+    for (const instanceId of ["test", "fresh"]) {
+        h.controls.resolveStarted = deferred();
+        h.controls.resolveGate = deferred();
+        const opening = h.open(instanceId, { viewMode: "global", appHostPath: undefined });
+        await h.controls.resolveStarted.promise;
+        h.startSession({ sessionId: `next-${instanceId}` });
+        h.controls.resolveGate.resolve();
+        await assert.rejects(opening, { code: "session_changed" });
+    }
+    h.controls.resolveGate = null;
+    h.controls.resolveStarted = null;
 });
 
 test("agent command actions refuse missing or ambiguous runtime identities", async (t) => {
@@ -1345,7 +1443,7 @@ test("workspace agent commands block on the runtime stream exit", async (t) => {
             if (args[0] === "ls") return ok([{ path: paths[0], status: "buildable" }]);
             if (args[0] === "ps") {
                 if (psGate) await psGate.promise;
-                return ok([{ appHostPath: runtimePath, status: "running" }]);
+                return ok([{ appHostPath: runtimePath, appHostPid: 123, status: "running" }]);
             }
         },
         stream: (args, options) => {
@@ -1358,6 +1456,8 @@ test("workspace agent commands block on the runtime stream exit", async (t) => {
     const opened = await h.open("test", { viewMode: "workspace" });
     await waitUntil(() => streams.length === 1);
     const request = await requestFor(h, opened);
+    const runnable = await h.action("list_resource_commands", { appHostId: request.appHostId });
+    assert.equal(runnable.commands[0].agentRunnable, true, "a same-directory runtime is matched by runtime id");
     psGate = deferred();
     streams[0].onExit({ code: 0 });
     const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
