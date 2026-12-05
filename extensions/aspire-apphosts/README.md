@@ -8,6 +8,17 @@ commands, parameters, resource dependencies, and Dashboard-backed diagnostics.
 Open the canvas with `open_aspire_apphosts`, or use canvas ID `aspire-apphosts`
 with `open_canvas`.
 
+At session start, the extension tells Copilot when the canvas is worth opening.
+VS Code sessions (`vscode-agent-host`) answer AppHost and resource requests in
+chat, because the Aspire VS Code extension already shows them. The extension
+runs `aspire doctor` once in the background. If the `vscode-extension` check
+reports `extensionInstalled: false`, the next prompt lets Copilot use the canvas
+as a fallback. An installed extension, a missing check (older CLIs), a failed
+run, or a pending run leaves the chat-first guidance in place. Other clients,
+and sessions where the client can't be identified, keep the default guidance:
+open the canvas to inspect or operate AppHosts and resources. Copilot always
+opens the canvas when the user asks for it.
+
 ## Data contract
 
 The extension uses the Aspire CLI's public surfaces:

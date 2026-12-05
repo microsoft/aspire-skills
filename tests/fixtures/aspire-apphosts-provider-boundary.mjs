@@ -467,6 +467,7 @@ async function harness(t, {
     workingDirectory = process.cwd(),
     browserCanvases = [{ canvasId: "browser", extensionId: "host:builtins" }],
     browserListAvailable = true, browserListError, browserOpenError, systemBrowserError, noAttachApi = false,
+    getWorkspace,
 } = {}) {
     const servers = [];
     const intervals = new Set();
@@ -577,6 +578,7 @@ async function harness(t, {
                 log: (message) => logs.push(message),
                 on: (event, handler) => { listeners.set(event, handler); },
                 rpc: {
+                    ...(getWorkspace ? { workspaces: { getWorkspace } } : {}),
                     extensions: controls.noAttachApi ? {} : { sendAttachmentsToMessage: async (payload) => {
                         controls.attachStarted?.resolve();
                         await controls.attachGate?.promise;
@@ -647,6 +649,8 @@ async function harness(t, {
         },
         close: (instanceId = "test") => declaration.onClose({ instanceId }),
         startSession: (directory) => hooks.onSessionStart({ workingDirectory: directory }),
+        sessionStartHook: (input = {}) => hooks.onSessionStart({ workingDirectory, ...input }),
+        submitPrompt: (prompt = "List my Aspire resources.") => hooks.onUserPromptSubmitted({ prompt, workingDirectory }),
         changeSessionDirectory: (directory) => listeners.get("session.context_changed")?.({ data: { cwd: directory } }),
         openTool: (args) => openTool.handler(args),
         action: (name, input = {}, instanceId = "test", directory) =>
@@ -1247,6 +1251,103 @@ test("a reopen rejects when the workspace changes during its refresh", async (t)
     const state = (await h.request(open, "/api/state")).state;
     assert.deepEqual(state.roots, []);
     assert.match(state.error, /workspace changed.*Reopen/);
+});
+
+const DEFAULT_CANVAS_GUIDANCE = /Open it when the user wants to inspect or operate Aspire AppHosts and resources\./;
+const VSCODE_CANVAS_GUIDANCE = /do not open the AppHosts canvas unless the user explicitly asks for it/;
+const settle = async () => { for (let i = 0; i < 10; i++) await nextTurn(); };
+const doctorReport = (check) => ({
+    ok: false, code: 1, stderr: "",
+    stdout: `Running checks...\n${JSON.stringify({ checks: [{ name: "container-runtime", status: "fail" }, ...(check ? [check] : [])] })}`,
+    error: "Aspire CLI exited with code 1.",
+});
+const vscodeCheck = (extensionInstalled) => ({
+    name: "vscode-extension", status: "pass",
+    metadata: { extensionInstalled, extensionId: "microsoft-aspire.aspire-vscode" },
+});
+async function vscodeHarness(t, doctorResults) {
+    const doctorCalls = [];
+    const h = await harness(t, {
+        getWorkspace: async () => ({ workspace: { id: "w", client_name: "vscode-agent-host" } }),
+        cliOverride: (args) => {
+            if (args[0] !== "doctor") return undefined;
+            const pending = deferred();
+            doctorCalls.push({ args, pending });
+            return doctorResults ? doctorResults(doctorCalls.length) : pending.promise;
+        },
+    });
+    return { h, doctorCalls };
+}
+
+test("session guidance keeps the canvas policy when the client is not VS Code or cannot be read", async (t) => {
+    for (const getWorkspace of [
+        undefined,
+        async () => { throw new Error("workspaces API unavailable"); },
+        async () => ({ workspace: { id: "w", client_name: "github/autopilot" } }),
+        async () => ({ workspace: null }),
+    ]) {
+        const h = await harness(t, { getWorkspace });
+        const { additionalContext } = await h.sessionStartHook();
+        assert.match(additionalContext, DEFAULT_CANVAS_GUIDANCE);
+        assert.match(additionalContext, /get_added_context/);
+        assert.doesNotMatch(additionalContext, VSCODE_CANVAS_GUIDANCE);
+        await settle();
+        assert.equal(h.calls.filter(({ args }) => args[0] === "doctor").length, 0);
+        assert.equal(h.submitPrompt(), undefined);
+    }
+});
+
+test("VS Code session guidance answers in chat without waiting for aspire doctor", async (t) => {
+    const { h, doctorCalls } = await vscodeHarness(t);
+    const { additionalContext } = await h.sessionStartHook();
+    assert.match(additionalContext, VSCODE_CANVAS_GUIDANCE);
+    assert.match(additionalContext, /explicitly asks for the canvas, always open it/);
+    assert.doesNotMatch(additionalContext, DEFAULT_CANVAS_GUIDANCE);
+    await settle();
+    assert.equal(doctorCalls.length, 1);
+    assert.equal(doctorCalls[0].args.join(" "), "doctor --format Json --non-interactive --nologo");
+    assert.equal(h.submitPrompt(), undefined, "a pending doctor check must not authorize the fallback");
+
+    doctorCalls[0].pending.resolve(doctorReport(vscodeCheck(false)));
+    await settle();
+    const fallback = h.submitPrompt();
+    assert.match(fallback.additionalContext, /supersedes the earlier instruction/);
+    assert.match(fallback.additionalContext, /open_aspire_apphosts/);
+    assert.equal(h.submitPrompt(), undefined, "the fallback is delivered once");
+    assert.equal(doctorCalls.length, 1, "aspire doctor runs once per session");
+});
+
+test("VS Code sessions open the canvas only after doctor reports the extension is absent", async (t) => {
+    for (const result of [
+        doctorReport(vscodeCheck(true)),
+        doctorReport(),
+        doctorReport(vscodeCheck("false")),
+        fail("doctor is not a recognized command"),
+    ]) {
+        const { h } = await vscodeHarness(t, () => result);
+        assert.match((await h.sessionStartHook()).additionalContext, VSCODE_CANVAS_GUIDANCE);
+        await settle();
+        assert.equal(h.submitPrompt(), undefined);
+    }
+});
+
+test("a new session ignores a stale doctor result and subagents keep the session check", async (t) => {
+    const { h, doctorCalls } = await vscodeHarness(t);
+    await h.sessionStartHook({ sessionId: "first" });
+    await h.sessionStartHook({ sessionId: "second" });
+    await settle();
+    assert.equal(doctorCalls.length, 2);
+    doctorCalls[0].pending.resolve(doctorReport(vscodeCheck(false)));
+    await settle();
+    assert.equal(h.submitPrompt(), undefined, "the previous session's result is discarded");
+
+    doctorCalls[1].pending.resolve(doctorReport(vscodeCheck(false)));
+    await settle();
+    const subagent = await h.sessionStartHook({ sessionId: "second", agentId: "child" });
+    assert.match(subagent.additionalContext, VSCODE_CANVAS_GUIDANCE);
+    await settle();
+    assert.equal(doctorCalls.length, 2, "subagent hooks do not rerun doctor");
+    assert.match(h.submitPrompt().additionalContext, /supersedes the earlier instruction/);
 });
 
 test("a workspace switch clears an inherited explicit AppHost target", async (t) => {
