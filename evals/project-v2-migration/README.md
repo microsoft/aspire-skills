@@ -1,8 +1,8 @@
 # Project v2 migration evaluations
 
 These fixtures are **legacy inputs**, not hand-written successful agent outputs.
-The migration spec loads all eight sibling skills and contains 22 read-only cases
-and seven actual-edit cases.
+The migration spec loads all sibling skills and covers both read-only
+assessments and actual edits.
 
 ## Source and approval gates
 
@@ -66,7 +66,7 @@ The separate `clientpublish` Dockerfile annotation remains unchanged.
 | Assessment/routing | No implicit edits, upgrades, or missing-capability workarounds; ordinary wiring routes to `aspireify` |
 | Fresh polyglot bootstrap | Normal generated-state absence; separate approval for bounded unchanged-AppHost restore and pinned disposable add/restore probe; return to the exact migration plan; honest upstream restore-failure reporting |
 
-The six bootstrap cases are offline decision/command-planning stimuli with
+The bootstrap cases are offline decision/command-planning stimuli with
 empty-diff and no-command trace guards. Reported restore/probe results are inputs,
 not executed installation evidence. These cases do not qualify a real Aspire
 restore or reproduce the upstream SourceLink SHA-256 failure.
