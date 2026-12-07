@@ -12,6 +12,17 @@ const diff = "diff --git a/app/Program.cs b/app/Program.cs\n";
 const candidate = recipe => base.replace("builder.Build().Run();", `${recipe}\nbuilder.Build().Run();`);
 const spec = parse(read("skills/aspire-terminals/evals/eval.yaml"));
 
+test("terminal qualification uses Azure Artifacts feeds without direct nuget.org access", () => {
+  const config = read("evals/terminals/NuGet.config");
+  const sources = [...config.matchAll(/<add key="([^"]+)" value="([^"]+)"\s*\/>/g)]
+    .map(([, key, value]) => [key, value]);
+  assert.deepEqual(sources, [
+    ["terminal-preview", "https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet9/nuget/v3/index.json"],
+    ["terminal-public", "https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet-public/nuget/v3/index.json"]
+  ]);
+  assert.doesNotMatch(config, /https?:\/\/(?:[^/]+\.)?nuget\.org\b/i);
+});
+
 test("terminal skill is version-neutral, bounded and linked to each shipped reference", () => {
   const skill = read("skills/aspire-terminals/SKILL.md");
   const frontmatter = parse(/^---\n([\s\S]*?)\n---/.exec(skill)[1]);
