@@ -31,9 +31,10 @@ test("TypeScript samples call primaryEndpoint() instead of reading it as a prope
     assert.deepEqual(offenders, []);
 });
 
-test("TypeScript withEnvironment example passes an endpoint from primaryEndpoint()", () => {
+test("TypeScript withEnvironment example passes a resolved endpoint", () => {
     const authoring = readFileSync(join(skillsRoot, "aspireify/references/typescript-authoring.md"), "utf8");
     const section = /## Unified `withEnvironment` API\n([\s\S]*?)\n## /.exec(authoring.replace(/\r\n/g, "\n"))?.[1];
     assert.ok(section, "typescript-authoring.md must keep its Unified withEnvironment API section");
-    assert.match(section, /\.withEnvironment\('SERVICE_URL', cache\.primaryEndpoint\(\)\)/);
+    assert.match(section, /const cacheEndpoint = await cache\.getEndpoint\('tcp'\);/);
+    assert.match(section, /\.withEnvironment\('SERVICE_URL', cacheEndpoint\)/);
 });

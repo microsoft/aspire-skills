@@ -73,7 +73,7 @@ async function openProvider(t, extension, layout) {
                 CanvasError: class extends Error {},
                 joinSession: async (options) => {
                     [canvas] = options.canvases;
-                    return { workspacePath: root, log() {} };
+                    return { workspacePath: root, log() {}, on() {} };
                 },
             };
         } else if (specifier === "node:http") {

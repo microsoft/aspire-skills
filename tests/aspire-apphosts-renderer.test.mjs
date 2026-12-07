@@ -566,6 +566,30 @@ test("a running AppHost without a dashboard URL explains why Open dashboard is u
     assert.match(renderer.document.querySelector(".inspector-note").textContent, /hasn't reported a dashboard URL/);
 });
 
+test("Add to chat reports a recorded snapshot and attachment request, not confirmed delivery", async () => {
+    const renderer = await boot();
+    const node = snapshot().roots[0].children[0].children[1];
+    const adding = renderer.context.executeNodeAction("ask", node);
+    assert.equal(renderer.document.querySelector(".toast"), null, "wait for the host acknowledgment");
+    await renderer.respond(renderer.request("/api/copilot-context"), { ok: true });
+    await adding;
+    const toast = renderer.document.querySelector(".toast");
+    assert.match(toast.textContent, /^Recorded Public API and requested a chat attachment\./);
+    assert.match(toast.textContent, /mention it.*Copilot can read it from this canvas/);
+    assert.doesNotMatch(toast.textContent, /Added .* to chat/);
+    assert.equal(toast.classList.contains("is-error"), false);
+});
+
+test("Add to chat keeps composer failures and fallback guidance visible", async () => {
+    const renderer = await boot();
+    const node = snapshot().roots[0].children[0].children[1];
+    const adding = renderer.context.executeNodeAction("ask", node);
+    const error = "Could not add to chat: Composer unavailable. Mention it in your message and Copilot can read it from this canvas.";
+    await renderer.respond(renderer.request("/api/copilot-context"), { ok: false, error }, 400);
+    await adding;
+    assert.equal(renderer.document.querySelector(".toast.is-error").textContent, error);
+});
+
 test("command input descriptions render Markdown links only when the input opts in", async () => {
     const renderer = createRenderer();
     const description = "Save to [user secrets](https://aka.ms/aspire/user-secrets) for **later**.";

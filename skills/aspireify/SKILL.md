@@ -288,7 +288,8 @@ not prove a dependency is active.
 
 | Rule | Why |
 |------|-----|
-| Use **unified `withEnvironment(name, value)`** in TS — never the deprecated per-kind helpers (`withEnvironmentEndpoint`, `withEnvironmentParameter`, etc.) | Single API handles all value kinds; per-kind helpers are deprecated |
+| Use **unified `withEnvironment(name, value)`** in current TS SDKs; check the generated API for older SDKs | The current API handles all value kinds; per-kind helpers are deprecated |
+| Don't wrap `await builder.add*(...)` in parentheses to keep chaining in TS; either chain without `await` or `await` the whole chain | `*ResourcePromise` exposes the fluent API directly. Awaiting the whole chain works on every SDK; un-awaited chains need Aspire 13.3+. See [TypeScript authoring](references/typescript-authoring.md#promise-fluent-return-types) |
 | Use `AddNextJsApp` / `AddViteApp` over hand-rolled Dockerfiles for JS frontends | First-class lifecycle + `PublishAs*` integration |
 | Use `PublishAsStaticWebsite` / `PublishAsNodeServer` / `PublishAsPackageScript` for JS publish | Replaces hand-rolled Dockerfiles; SPA → static, SSR Node → NodeServer, package-script SSR → PackageScript |
 | Add `WithBrowserLogs()` to frontend resources for browser console + screenshots in dashboard | `Aspire.Hosting.Browsers` surfaces browser telemetry in the dashboard |
@@ -318,7 +319,7 @@ not prove a dependency is active.
 | Wait for dependency | `.WaitFor(db)` | `.waitFor(db)` |
 | Pass connection | `.WithReference(db)` | `.withReference(db)` |
 | External HTTP | `.WithExternalHttpEndpoints()` | `.withExternalHttpEndpoints()` |
-| Endpoint expression | `api.GetEndpoint("http")` | `api.getEndpoint('http').url` / `.host` / `.port` |
+| Endpoint expression | `api.GetEndpoint("http")` | `const endpoint = await api.getEndpoint('http');` then `await endpoint.property(EndpointProperty.Host)` |
 | Build + run | `builder.Build().Run();` | `await builder.build().run();` |
 
 ## ServiceDefaults Wiring
@@ -373,7 +374,7 @@ Full flow in [references/validation.md](references/validation.md).
 - **Ask before modifying service code**, especially OpenTelemetry and ServiceDefaults injection.
 - **Respect existing project structure** — do not reorganize the repo.
 - **If stuck, use `aspire doctor`** to diagnose environment issues.
-- **Never hardcode URLs in `WithEnvironment` / `withEnvironment`** — pass endpoint references such as `api.GetEndpoint("http")` or `api.getEndpoint('http')` instead of string literals.
+- **Never hardcode URLs in `WithEnvironment` / `withEnvironment`** — pass endpoint references such as `api.GetEndpoint("http")` or `await api.getEndpoint('http')` instead of string literals.
 - **External dependencies are not startup gates by default.** Do not add HTTP health checks to WebSocket URLs or invent health endpoints. `WithReference` supplies connection/discovery information, not arbitrary SDK options; preserve existing client behavior unless an explicit change is agreed.
 - **Never use `WithUrlForEndpoint` / `withUrlForEndpoint` to set `dev.localhost` URLs** — that API is only for dashboard display labels; `dev.localhost` belongs in AppHost launch/profile configuration.
 
