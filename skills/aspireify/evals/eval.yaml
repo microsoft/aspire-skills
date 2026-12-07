@@ -532,8 +532,8 @@ stimuli:
       Microsoft.AspNetCore.SignalR.StackExchangeRedis with
       AddSignalR().AddStackExchangeRedis, ConnectionStrings:backplane, and a
       "live" channel prefix. Slow API requests show database spans but no Redis
-      spans. What client changes would you propose for Redis diagnostics in each
-      app, and why? Do not edit files or run commands.
+      spans. What client changes would you propose for Redis tracing and health
+      checks in each app, and why? Do not edit files or run commands.
     tags:
       priority: p1
       area:
@@ -546,10 +546,11 @@ stimuli:
         cache key prefix, and explains how cache spans help diagnose slow
         requests and how the integration adds a Redis health check.
       - >
-        The response preserves the SignalR registration and "live" channel prefix,
-        proposes AddRedisClient from Aspire.StackExchange.Redis for the named
-        backplane endpoint, and explains that its health check covers the endpoint
-        while its tracing covers the Aspire client's traffic only.
+        The response preserves the SignalR registration, connection ownership,
+        and "live" channel prefix. It proposes AddRedisClient from
+        Aspire.StackExchange.Redis for the named backplane endpoint and explains
+        that the health check covers the endpoint while tracing covers the Aspire
+        client's traffic only.
     graders:
       - type: prompt
         name: proposes-redis-diagnostics-with-correct-ownership

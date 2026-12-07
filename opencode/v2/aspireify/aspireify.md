@@ -235,6 +235,10 @@ Present a resource graph **before editing**. Ask clarifying questions:
 - "Your React app hardcodes `http://localhost:5000` — replace with Aspire service discovery (`endpoint.url`)?"
 - "Your API has an `/admin` endpoint — exclude it from `WithReference()` so consumers don't see it?"
 
+When a .NET app uses Redis for distributed caching or SignalR, read the
+[Redis client diagnostics guidance](references/scan-and-propose.md#redis-client-diagnostics)
+before proposing client changes, even if the AppHost already references Redis.
+
 Before confirmation, account for every significant external dependency using the
 [inventory, dispositions and canvas payload](references/scan-and-propose.md#significant-dependency-inventory).
 Resolve material scope and behavior questions in chat first. Confirmation can retain

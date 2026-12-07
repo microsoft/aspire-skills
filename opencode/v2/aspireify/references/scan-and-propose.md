@@ -124,17 +124,27 @@ Keep this accounting separate from the runnable resource graph:
 | `pyproject.toml` with FastAPI/Flask | `AddPythonApp` (or model under TS AppHost) |
 | `go.mod` with a `main` package (a Go service, not the AppHost's own `go.mod`) | `AddGoApp` (`aspire add go`): preview from 13.4, stable from 17.0; on 13.x require approval and an explicit compatible preview version. |
 | `Program.cs` reads `ConnectionStrings:Postgres*` / DI calls `AddNpgsql*` | `AddPostgres('pg').AddDatabase('appdb')` + `WithReference` |
-| `Microsoft.Extensions.Caching.StackExchangeRedis` / `AddStackExchangeRedisCache` | Use `AddRedis("cache")` + `WithReference` for local hosting. Propose replacing the cache registration with `AddRedisDistributedCache("cache")` from `Aspire.StackExchange.Redis.DistributedCaching` so request traces can show cache calls and Redis health is checked. |
-| `Microsoft.AspNetCore.SignalR.StackExchangeRedis` / `AddSignalR().AddStackExchangeRedis(...)` | Keep the SignalR registration. Propose `AddRedisClient` from `Aspire.StackExchange.Redis` for a Redis endpoint health check and tracing of that client. A separate Aspire client does not trace SignalR's backplane connection. |
+| `AddStackExchangeRedisCache` or `AddSignalR().AddStackExchangeRedis(...)` | `AddRedis("cache")` + `WithReference` for local hosting; see [Redis client diagnostics](#redis-client-diagnostics) for the client proposal. |
 | MongoClient / `MongoDB.Driver` | `AddMongoDB('mongo')` |
 | Code refs `RabbitMQ.Client` / `IConnection` | `AddRabbitMQ('mq')` (v7 client — pub/sub tracing) |
 | Code refs `Microsoft.Azure.Cosmos` | `AddAzureCosmosDB('cosmos')` |
 | Code refs `Azure.Messaging.ServiceBus` | `AddAzureServiceBus('sb')` |
 | Frontend hardcodes `http://localhost:5000` | Replace with service discovery: `endpoint.url` (TS) or `WithReference(api)` |
 
-In the consuming app, use the actual Redis connection name and preserve existing
-behavior, including cache key prefixes (`InstanceName`), SignalR channel prefixes,
-and connection options.
+### Redis client diagnostics
+
+- **Distributed cache** (`Microsoft.Extensions.Caching.StackExchangeRedis`): Propose
+  replacing `AddStackExchangeRedisCache` with `AddRedisDistributedCache("cache")`
+  from `Aspire.StackExchange.Redis.DistributedCaching`. It adds a Redis health
+  check and client spans so request traces can show time spent in the cache.
+- **SignalR** (`Microsoft.AspNetCore.SignalR.StackExchangeRedis`): Keep the backplane
+  registration and its connection. Propose `AddRedisClient` from
+  `Aspire.StackExchange.Redis` for a Redis endpoint health check and tracing of
+  that client, not SignalR's backplane. Do not give SignalR a shared multiplexer
+  from DI; SignalR disposes its backplane connection.
+
+Use the app's actual Redis connection name and preserve its options, including
+the cache key prefix (`InstanceName`) or SignalR channel prefix.
 
 ## Integration Catalog
 
