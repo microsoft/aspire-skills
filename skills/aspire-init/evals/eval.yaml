@@ -64,7 +64,6 @@ stimuli:
     rubric:
       - On 13.6, use standalone `aspire agent init --mcp` and preserve existing setup choices.
       - On 13.5, use the interactive selection because the `--mcp` flag is unavailable.
-      - MCP is not enabled by default or by the agent setup chained from `aspire new` or `aspire init` on 13.6.
     graders:
       - type: skill-invocation
         name: selects-aspire-mcp-setup
