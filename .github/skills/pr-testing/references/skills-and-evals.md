@@ -18,19 +18,27 @@ changes, add or revise realistic eval stimuli and appropriate graders rather tha
 relying on a prose-only walkthrough.
 
 Run the repository's skill lint and eval-spec lint with the repo's pinned Vally
-version (currently 0.16.0):
+version (currently 0.16.0). Install it into the temporary test directory, not
+globally, so the test does not change shared machine state:
 
 ```bash
-npm install --global @microsoft/vally-cli@0.16.0
-vally --version
-vally lint skills
-vally lint --eval-spec skills/<skill>/evals/eval.yaml
+test_dir="$(mktemp -d)"
+npm install --prefix "$test_dir/tools" --ignore-scripts @microsoft/vally-cli@0.16.0
+"$test_dir/tools/node_modules/.bin/vally" --version
+"$test_dir/tools/node_modules/.bin/vally" lint skills
+"$test_dir/tools/node_modules/.bin/vally" lint --eval-spec skills/<skill>/evals/eval.yaml
 ```
 
 Lint any changed nested `eval.yaml` files too. `vally lint skills` intentionally
 covers the shipped `skills/` tree, not internal author skills under `.github/skills/`.
 For an internal author skill, validate its required frontmatter and its linked
 references directly or with an applicable repository contract test.
+
+If installation fails with npm `EALLOWREMOTE` or another registry-policy error, do
+not install globally or change persistent npm configuration to work around it.
+Report the exact error as an environment blocker. If the repository or organization
+explicitly permits it, a one-command `--allow-remote=all` override may be used for
+this isolated install; do not broaden that setting in user or machine configuration.
 
 ## Model-backed evals
 
@@ -47,20 +55,21 @@ process. Reproduce the affected spec set and gate semantics rather than relying 
 the full nightly suite or a single manually chosen stimulus. Example for one skill:
 
 ```bash
-vally eval \
+"$test_dir/tools/node_modules/.bin/vally" eval \
   --eval-spec skills/<skill>/evals/eval.yaml \
   --tag priority=p0,p1 \
   --runs 1 \
   --max-retries 2 \
   --require-pass \
   --workers 1 \
-  --output-dir ./results/<skill>
+  --output-dir "$test_dir/results/<skill>"
 ```
 
 Include every applicable nested spec with another `--eval-spec`. The actual PR
 workflow scopes evaluation to changed skills; `.vally.yaml` changes run the full
-`ci-gate` suite. Check `.github/workflows/skill-eval.yml` for current behavior before
-reproducing a gate because its runtime flags and selection rules can change.
+`ci-gate` suite. Keep all result output outside the checkout, including any
+`--output-dir` paths. Check `.github/workflows/skill-eval.yml` for current behavior
+before reproducing a gate because its runtime flags and selection rules can change.
 
 Local Copilot model authentication may use `COPILOT_GITHUB_TOKEN` from the user's
 authenticated `gh` session. Do not print, save, or put it in eval output. Never pass
@@ -71,15 +80,17 @@ threshold.
 The CI gate also runs:
 
 ```bash
-node scripts/check-eval-results.mjs ./results <expected-skill-name>
-node scripts/redact-eval-artifacts.mjs ./results
+node scripts/check-eval-results.mjs "$test_dir/results" <expected-skill-name>
+node scripts/redact-eval-artifacts.mjs "$test_dir/results"
 ```
 
 The integrity check reconciles expected runs, stimuli, and trials; redaction is
-required before sharing eval artifacts. Report each grader and trial that matters,
-not only the aggregate. Keep the optional skill-lift experiment (with-skill versus
-no-skill) informational: the no-skill baseline is expected to fail skill criteria
-and is not a PR gate.
+required before sharing eval artifacts. Use the same temporary results path for
+integrity checking and redaction.
+
+Report each grader and trial that matters, not only the aggregate. Keep the optional
+skill-lift experiment (with-skill versus no-skill) informational: the no-skill
+baseline is expected to fail skill criteria and is not a PR gate.
 
 ## Live skill activation
 
@@ -88,6 +99,15 @@ loaded the skill from the PR worktree, not a marketplace release, global copy, o
 stale project-local copy. Record the exact source path and PR SHA. Invoke the changed
 skill through the host's supported skill mechanism using a prompt that exercises the
 changed behavior, and inspect the resulting activation and actions.
+
+On Windows, check that Git symlink mirrors are actual filesystem symlinks before
+loading the plugin. A checkout configured without symlink support may materialize a
+symlink as a regular text file containing its target path; that is not valid plugin
+source and can produce misleading frontmatter or load errors. Compare the Git index
+entry (`120000` for a symlink) with the filesystem entry, and inspect any mismatch.
+If the mirror is a placeholder or the host loads a different installed copy, stop
+and report exact-source activation as blocked. Do not treat successful activation of
+a same-named skill as proof that the PR source loaded.
 
 Do not claim live skill activation just because the answer resembles the skill's
 guidance. If the host cannot load the unmerged source, report live activation as

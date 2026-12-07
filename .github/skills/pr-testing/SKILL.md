@@ -72,13 +72,14 @@ actual consumer-facing change, follow the current changelog entry's existing rul
 
 ## 3. Get approval for live or model-backed work
 
-Read-only inspection, source analysis, and deterministic local tests do not need a
-scenario approval. Before starting AppHosts or other processes, opening or mutating a
-live canvas, invoking user-visible commands, or spending model-evaluation requests,
-show the user the proposed scenarios and ask whether to proceed. Include the target
-host, source revision, expected side effects, and any scenario choices. Keep live
-testing to disposable local fixtures. Never deploy, publish, alter shared services,
-submit forms, or exercise destructive operations without explicit user authorization.
+Read-only inspection, source analysis, deterministic local tests, and static checks
+do not need scenario approval. Before starting an AppHost, interacting with a live
+canvas, invoking a user-visible command, or spending model-evaluation requests, show
+the user the proposed scenarios and ask whether to proceed. Include the target host,
+source revision, expected side effects, approximate model cost or duration when
+known, and any scenario choices. Keep live testing to disposable local fixtures.
+Never deploy, publish, alter shared services, submit forms, or exercise destructive
+operations without explicit user authorization.
 
 If the user declines or the required host, credentials, or exact source loading cannot
 be verified, continue with independent safe checks and report the live track as
@@ -113,6 +114,8 @@ specific temporary paths created for this run. Ask before retaining them.
 Report:
 
 - PR URL, base, tested full head SHA, and test time.
+- If CI ran on a synthetic merge commit, report that full SHA separately from the PR
+  head SHA. A CI result for the merge commit is not an exact-head local test.
 - Changed areas and the scenarios actually run.
 - Each command or live action with a clear pass, fail, skipped, or blocked status.
 - Evidence paths or artifact links and the observed behavior, not just "green".
