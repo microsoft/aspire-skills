@@ -748,19 +748,23 @@ test("agent command listing exposes only visible commands and sanitized metadata
 
 test("agent command execution requires trusted host confirmation for the exact target and arguments", async (t) => {
     const h = await harness(t, { userConfirmation: async () => false });
-    h.controls.inputs = [];
+    h.controls.inputs = [{ name: "environment", inputType: "Text", required: true }];
     const opened = await h.open();
-    const request = await requestFor(h, opened);
+    const request = { ...await requestFor(h, opened), arguments: { environment: "  prod\t" } };
     const first = await h.action("run_resource_command", request);
     const declined = await h.action("run_resource_command", {
         ...request, confirmationToken: first.confirmationToken,
     });
     assert.equal(declined.status, 403);
     assert.equal(h.commandCalls().length, 0);
-    assert.match(h.controls.confirmPrompts[0], /Approve running this Aspire resource command/);
-    assert.match(h.controls.confirmPrompts[0], /"commandName":"deploy"/);
-    assert.match(h.controls.confirmPrompts[0], /"appHostPid":123/);
-    assert.match(h.controls.confirmPrompts[0], /untrusted AppHost-authored data/i);
+    const prompt = h.controls.confirmPrompts[0];
+    assert.match(prompt, /Approve running this Aspire resource command/);
+    assert.match(prompt, /"commandName":"deploy"/);
+    assert.match(prompt, /"appHostPid":123/);
+    assert.match(prompt, /"appHostName":"[^"]+"/);
+    assert.match(prompt, new RegExp(`"appHostIdentity":"[^"]+ · ${request.appHostId.slice(0, 8)}"`));
+    assert.match(prompt, /"arguments":\{"environment":"prod"\}/);
+    assert.match(prompt, /untrusted AppHost-authored data/i);
 
     h.controls.confirmHandler = async () => true;
     const second = await h.action("run_resource_command", request);
@@ -769,6 +773,8 @@ test("agent command execution requires trusted host confirmation for the exact t
     });
     assert.equal(approved.ok, true);
     assert.equal(h.commandCalls().length, 1);
+    assert.ok(h.commandCalls()[0].args.includes("--environment=prod"));
+    assert.match(h.controls.confirmPrompts[1], /"arguments":\{"environment":"prod"\}/);
 });
 
 test("agent command execution fails closed when trusted host confirmation is unavailable", async (t) => {
@@ -992,6 +998,94 @@ test("agent command listing redacts userinfo in any URI scheme", async (t) => {
     const result = JSON.stringify(await h.action("list_resource_commands", { appHostId: request.appHostId }));
     assert.doesNotMatch(result, /db-secret|cache-secret/);
     assert.match(result, /postgres:\/\/\[credentials\]@db/);
+});
+
+test("agent command listing redacts connection-string credentials and withholds those commands", async (t) => {
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "describe") return undefined;
+            const data = describe([{
+                name: "target", inputType: "Choice",
+                options: ["Server=db;User Id=alice;Pwd=conn-secret;Database=app"],
+            }]);
+            data.resources[0].commands.deploy.description = "Uses Server=db; UID=bob; AccountKey=key-secret";
+            return ok(data);
+        },
+    });
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
+    const serialized = JSON.stringify(listed);
+    assert.doesNotMatch(serialized, /alice|conn-secret|bob|key-secret/);
+    assert.equal(listed.commands[0].arguments[0].options[0].value,
+        "Server=db;User Id=[redacted];Pwd=[redacted];Database=app");
+    assert.equal(listed.commands[0].agentRunnable, false);
+    assert.equal((await h.action("run_resource_command", {
+        ...request, arguments: { target: "Server=db;User Id=[redacted];Pwd=[redacted];Database=app" },
+    })).status, 409);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("agent commands refuse choices whose values were truncated for display", async (t) => {
+    const h = await harness(t);
+    const longValue = "v".repeat(501);
+    h.controls.inputs = [{ name: "target", inputType: "Choice", required: true, options: [longValue] }];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
+    assert.equal(listed.commands[0].agentRunnable, false);
+    assert.match(listed.commands[0].unavailableReason, /truncated/);
+    const truncated = listed.commands[0].arguments[0].options[0].value;
+    assert.notEqual(truncated, longValue);
+    for (const value of [truncated, longValue]) {
+        assert.equal((await h.action("run_resource_command", { ...request, arguments: { target: value } })).status, 409);
+    }
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("the real runProcess veto sees describe-stream schema changes during executable resolution", async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "aspire-veto-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const marker = join(directory, "spawned");
+    const started = deferred();
+    const release = deferred();
+    const streams = [];
+    const resolveExecutable = async (command, env) => {
+        started.resolve();
+        await release.promise;
+        return model.resolveCliExecutable(command, env);
+    };
+    const h = await harness(t, {
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+        cliOverride: async (args, options) => {
+            if (args[0] !== "resource" || args.includes("--load-arguments")) return undefined;
+            return model.runProcess(process.execPath,
+                ["-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")`],
+                { beforeSpawn: options.beforeSpawn, resolveExecutable });
+        },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    await waitUntil(() => streams.length === paths.length);
+    for (const stream of streams) stream.onLine(JSON.stringify(describe([])));
+    await waitUntil(() => h.calls.filter(({ args }) => args[0] === "describe").length >= paths.length);
+    const request = await requestFor(h, opened);
+    const first = await h.action("run_resource_command", request);
+    const running = h.action("run_resource_command", { ...request, confirmationToken: first.confirmationToken });
+    try {
+        await started.promise;
+        for (const stream of streams) {
+            stream.onLine(JSON.stringify(describe([{ name: "region", inputType: "Text", required: true }])));
+        }
+    } finally {
+        release.resolve();
+    }
+    const result = await running;
+    assert.equal(result.errorCode, "command_target_changed");
+    await assert.rejects(readFile(marker), { code: "ENOENT" });
 });
 
 test("a canvas open started before a new conversation does not adopt its revision", async (t) => {

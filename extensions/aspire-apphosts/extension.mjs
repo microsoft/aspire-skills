@@ -61,6 +61,9 @@ const UI_ROOT = fileURLToPath(UI_DIR);
 const POLL_INTERVAL_MS = 30_000;
 const VIEWER_IDLE_GRACE_MS = 10_000;
 const STREAM_PUBLISH_DEBOUNCE_MS = 200;
+// ADO.NET-style connection-string keys whose values identify or authenticate a principal.
+const CONNECTION_STRING_CREDENTIAL_PATTERN =
+    /(^|[;\s"'])((?:pwd|password|user\s*id|uid|user(?:\s*name)?|account\s*key|shared\s*access\s*(?:key|signature))\s*=\s*)("[^"]*"|'[^']*'|[^;\r\n]*)/gi;
 const STREAM_RESTART_DELAY_MS = 1_000;
 const STREAM_MAX_RESTART_DELAY_MS = 60_000;
 const STREAM_MAX_FAILURES = 3;
@@ -1023,15 +1026,32 @@ function scheduleStreamPublish(entry) {
     if (entry.streamPublishTimer || entry.closed) return;
     entry.streamPublishTimer = setTimeout(() => {
         entry.streamPublishTimer = null;
-        if (entry.closed || entry.discoveryStale || entry.refreshPromise) return;
-        const { candidates, runningHosts } = entry.snapshot;
-        publishModels(entry, {
-            candidates,
-            runningHosts,
-            models: overlayStreamModels(entry, runningHosts, entry.hostModels),
-        });
+        publishPendingStreamModels(entry);
     }, STREAM_PUBLISH_DEBOUNCE_MS);
     entry.streamPublishTimer.unref?.();
+}
+
+function publishPendingStreamModels(entry) {
+    if (entry.closed || entry.discoveryStale || entry.refreshPromise) return;
+    const { candidates, runningHosts } = entry.snapshot;
+    publishModels(entry, {
+        candidates,
+        runningHosts,
+        models: overlayStreamModels(entry, runningHosts, entry.hostModels),
+    });
+}
+
+// Publishes a debounced stream update now, so a launch check never reads a lagging schema.
+function flushStreamPublish(entry) {
+    if (!entry.streamPublishTimer) return;
+    clearTimeout(entry.streamPublishTimer);
+    entry.streamPublishTimer = null;
+    publishPendingStreamModels(entry);
+}
+
+function streamModelPublished(entry, record) {
+    const streamModel = entry.describeStreams.get(record.runtimeId ?? record.id)?.model;
+    return !streamModel || modelForRecord(entry, record) === streamModel;
 }
 
 function overlayStreamModels(entry, runningHosts, models) {
@@ -1540,7 +1560,8 @@ function commandMetadataOptions(record, resource, command) {
 
 function agentIdentitiesSafe(entry, record, resource, command, inputs) {
     const text = (value) => publicAgentCommandText(entry, record, value, 1000);
-    return inputs.every((input) => input.nameTruncated !== true)
+    return inputs.every((input) => input.nameTruncated !== true
+        && input.options.every((option) => option.valueTruncated !== true))
         && [record.id, resource.name, command.name, ...inputs.map((input) => input.name),
         ...inputs.flatMap((input) => input.options.map((option) => option.value))]
         .every((value) => text(value) === value);
@@ -1592,7 +1613,7 @@ function agentCommandTarget(entry, request) {
     }
     const inputs = commandInputsFor(entry, record, resource, command);
     if (!agentIdentitiesSafe(entry, record, resource, command, inputs)) {
-        return { error: "This command has private identity or argument metadata; run it in the canvas.", status: 409 };
+        return { error: "This command has private or truncated identity or argument metadata; run it in the canvas.", status: 409 };
     }
     if ([...command.argumentInputs, ...inputs].some((input) =>
         input.inputType.toLowerCase().includes("secret") || input.dynamicLoading)) {
@@ -1676,7 +1697,7 @@ function listResourceCommands(entry, input) {
             ...(!unavailable && disabledDefault ? { unavailableReason: "Run commands with disabled defaulted inputs in the canvas." } : {}),
             ...(!unavailable && !disabledDefault && runtimeUnavailable
                 ? { unavailableReason: "The AppHost runtime identity is missing or ambiguous; refresh or run the command in the canvas." } : {}),
-            ...(!unavailable && privateIdentity ? { unavailableReason: "Run commands with private identity or argument metadata in the canvas." } : {}),
+            ...(!unavailable && privateIdentity ? { unavailableReason: "Run commands with private or truncated identity or argument metadata in the canvas." } : {}),
             arguments: command.argumentInputs.filter((item) => !item.inputType.toLowerCase().includes("secret")).map((item) => ({
                 name: text(item.name, 120), label: text(item.label, 240), description: text(item.description),
                 inputType: text(item.inputType, 80), required: item.required, disabled: item.disabled,
@@ -1735,6 +1756,9 @@ async function runAgentResourceCommand(entry, request) {
             "Approve running this Aspire resource command?",
             UNTRUSTED_APPHOST_NOTE,
             JSON.stringify({
+                appHostName: publicAgentCommandText(entry, target.record,
+                    String(target.record.displayName ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, ""), 160),
+                appHostIdentity: appHostIdentityHint(target.record),
                 appHostId: target.record.id,
                 appHostPid: target.record.appHostPid,
                 resourceName: target.resource.name,
@@ -1762,13 +1786,17 @@ async function runAgentResourceCommand(entry, request) {
     const sessionRevision = entry.sessionRevision;
     const result = await runResourceCommand(entry, { ...request, arguments: target.values }, {
         agentSignature: target.signature,
-        beforeSpawn: () => !entry.closed && !entry.contextWorkspaceInvalidated
-            && entry.workspaceChangeRevision === workspaceChangeRevision
-            && entry.sessionRevision === sessionRevision
-            && commandSessionRevision === sessionRevision
-            && !entry.exitedAppHosts.has(target.record.runtimeId ?? target.record.id)
-            && agentRuntimeIdentitySafe(entry, target.record)
-            && agentCommandTarget(entry, request).signature === target.signature,
+        beforeSpawn: () => {
+            flushStreamPublish(entry);
+            return !entry.closed && !entry.contextWorkspaceInvalidated
+                && entry.workspaceChangeRevision === workspaceChangeRevision
+                && entry.sessionRevision === sessionRevision
+                && commandSessionRevision === sessionRevision
+                && !entry.exitedAppHosts.has(target.record.runtimeId ?? target.record.id)
+                && agentRuntimeIdentitySafe(entry, target.record)
+                && streamModelPublished(entry, getHostRecord(entry, target.record.id) ?? target.record)
+                && agentCommandTarget(entry, request).signature === target.signature;
+        },
     });
     return {
         ok: result.ok,
@@ -1811,7 +1839,8 @@ function publicAgentCommandText(entry, record, value, max, sensitiveValues) {
     const privatePaths = [entry.workingDirectory, entry.requestedAppHostPath,
         ...[...entry.hostRecords.values()].map((host) => host.appHostPath), record?.appHostPath];
     const text = redactKnownPaths(value, privatePaths)
-        .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*@/gi, "$1[credentials]@");
+        .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*@/gi, "$1[credentials]@")
+        .replace(CONNECTION_STRING_CREDENTIAL_PATTERN, "$1$2[redacted]");
     return publicCommandText(entry, record, text, max, sensitiveValues);
 }
 

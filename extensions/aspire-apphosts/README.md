@@ -94,13 +94,18 @@ not sent to the agent. Commands with secret or dynamically loaded inputs, or
 disabled inputs with defaults, must be run in the canvas instead. Listing uses
 the declared input metadata, not cached dynamically loaded choices. Arguments
 that cannot be displayed exactly in a confirmation must also run in the canvas.
+Listings redact URL and connection-string credentials, and commands whose
+identities or choices were redacted or truncated for display are not
+agent-runnable.
 
 The provider rejects stale targets, unavailable commands, and invalid arguments.
 Every command, including one named start, needs confirmation because an AppHost
 can replace built-in commands. The first call returns `requiresConfirmation`, a
 single-use token, and the supplied normalized arguments. Resubmitting the token
 prompts the host to request trusted user approval for that exact target and
-those arguments; the token itself is not approval. Execution fails closed when
+those arguments; the prompt shows the sanitized AppHost name, an identity hint,
+the runtime PID, and the normalized arguments. The token itself is not approval.
+Launch is vetoed if the published or pending live command schema changed. Execution fails closed when
 the host cannot provide this confirmation. Tokens expire after five minutes
 and are bound to the target, runtime PID, conversation, workspace revision,
 command schema, and normalized arguments. Agent commands also require an

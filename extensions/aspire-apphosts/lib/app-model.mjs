@@ -349,30 +349,33 @@ function sanitizeRelationship(raw) {
 }
 
 function sanitizeOptions(raw) {
+    const MAX_OPTION_TEXT = 500;
+    const option = (rawValue, rawLabel) => {
+        const value = optionalText(rawValue, MAX_OPTION_TEXT);
+        if (!value) {
+            return undefined;
+        }
+        return {
+            value,
+            label: optionalText(rawLabel, MAX_OPTION_TEXT) ?? value,
+            // A clamped value is display-only; submitting it would send a value the AppHost never offered.
+            ...(String(rawValue).trim().length > MAX_OPTION_TEXT ? { valueTruncated: true } : {}),
+        };
+    };
     if (Array.isArray(raw)) {
         return raw
-            .map((option) => {
-                if (isRecord(option)) {
-                    const value = optionalText(option.value ?? option.key, 500);
-                    if (!value) {
-                        return undefined;
-                    }
-                    return {
-                        value,
-                        label: optionalText(option.label ?? option.displayName ?? option.value ?? option.key, 500) ?? value,
-                    };
-                }
-                const value = optionalText(option, 500);
-                return value ? { value, label: value } : undefined;
-            })
+            .map((item) => isRecord(item)
+                ? option(item.value ?? item.key, item.label ?? item.displayName ?? item.value ?? item.key)
+                : option(item, item))
             .filter(Boolean);
     }
     if (!isRecord(raw)) {
         return [];
     }
     return Object.entries(raw).map(([value, label]) => ({
-        value: clampText(value, 500),
-        label: clampText(label, 500) || clampText(value, 500),
+        value: clampText(value, MAX_OPTION_TEXT),
+        label: clampText(label, MAX_OPTION_TEXT) || clampText(value, MAX_OPTION_TEXT),
+        ...(value.trim().length > MAX_OPTION_TEXT ? { valueTruncated: true } : {}),
     }));
 }
 
