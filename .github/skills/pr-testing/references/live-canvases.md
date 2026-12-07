@@ -24,6 +24,13 @@ renders and behaves correctly.
    metadata/logs when possible. If source provenance is ambiguous, stop the live
    claim and report it as unavailable.
 
+In a disposable Copilot CLI session, `copilot --plugin-dir <checkout-root>` is one
+possible source-loading mechanism when that checkout has a supported plugin
+manifest. Listing the plugin does not establish that its extensions launched:
+prompt-mode launches may require separate approval even with `--trust-folder`.
+Record a denial as blocked, not as a successful live test, and do not bypass the
+user's permissions. CLI behavior is not evidence of VS Code host behavior.
+
 Do not invent a canvas ID or action. Use the canvas ID and action schema registered
 by the target host. Open the canvas only after confirming it is backed by the PR
 source, then exercise the changed path through its visible UI and supported actions.

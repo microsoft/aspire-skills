@@ -34,6 +34,44 @@ covers the shipped `skills/` tree, not internal author skills under `.github/ski
 For an internal author skill, validate its required frontmatter and its linked
 references directly or with an applicable repository contract test.
 
+On Windows with PowerShell 7, prepare the pinned worktree first:
+
+```powershell
+$test = & .github\skills\pr-testing\scripts\Initialize-PrTest.ps1 -PullRequest 198
+$test.worktreePath
+$test.headSha
+```
+
+The helper records plugin mirror and extension symlink problems, but does not load
+a canvas or prove host provenance. Inspect `symlinkProblems` before live testing.
+
+Run lint from the PR worktree using `Invoke-PrSkillEval.ps1`. It installs Vally
+into a unique temporary prefix only when passed `-InstallVally`. For example:
+
+```powershell
+& .github\skills\pr-testing\scripts\Invoke-PrSkillEval.ps1 `
+  -WorktreePath $test.worktreePath `
+  -HeadSha $test.headSha `
+  -ExpectedSkillName aspireify `
+  -EvalSpec @('skills\aspireify\evals\eval.yaml') `
+  -InstallVally
+```
+
+Include all applicable nested specs. The helper reports `testDirectory` for its
+isolated tools and results. After testing, inspect and remove those temporary files.
+Remove a clean worktree with:
+
+```powershell
+& .github\skills\pr-testing\scripts\Remove-PrTestWorktree.ps1 `
+  -WorktreePath $test.worktreePath -Confirm
+```
+
+The cleanup helper refuses tracked, untracked, and ignored files. Inspect them and
+remove only known disposable files first; it does not force-delete them.
+
+Add `-AllowRemoteForVallyInstall` only when the repository or organization permits
+that one-command npm override. The helper does not change persistent npm settings.
+
 If installation fails with npm `EALLOWREMOTE` or another registry-policy error, do
 not install globally or change persistent npm configuration to work around it.
 Report the exact error as an environment blocker. If the repository or organization
@@ -70,6 +108,14 @@ workflow scopes evaluation to changed skills; `.vally.yaml` changes run the full
 `ci-gate` suite. Keep all result output outside the checkout, including any
 `--output-dir` paths. Check `.github/workflows/skill-eval.yml` for current behavior
 before reproducing a gate because its runtime flags and selection rules can change.
+
+To run those evals through the PowerShell helper, add `-RunModelEvals -Confirm` to
+the invocation above. Without `-RunModelEvals`, it runs Vally lint only. The helper
+uses a fresh temporary results directory, runs the integrity check and redaction,
+and reports the directory for review. It requires `COPILOT_GITHUB_TOKEN` before
+running model evals because the redaction script requires it. Model evals also
+require the setup manifest to identify a same-repository PR head; fork heads are
+blocked from credentialed runs. It does not retain results in the PR checkout.
 
 Local Copilot model authentication may use `COPILOT_GITHUB_TOKEN` from the user's
 authenticated `gh` session. Do not print, save, or put it in eval output. Never pass

@@ -47,6 +47,14 @@ worktree `HEAD` equals the captured full PR head SHA before running tests. If th
 head changes during testing, stop, refresh the evidence, and rerun affected checks.
 Do not test a fork's code with secrets or privileged credentials.
 
+On Windows, the bundled `scripts/Initialize-PrTest.ps1` can fetch the PR head into a
+detached worktree under the system temp directory and report Node.js and plugin
+symlink preflight results. It does not repair symlinks or prove that a live host
+loaded the worktree source; follow the source-provenance checks in the references.
+After testing, `scripts/Remove-PrTestWorktree.ps1` removes only that recorded,
+clean worktree. It refuses to delete a checkout with changes, including ignored
+files such as installed dependencies; inspect and remove those explicitly first.
+
 ## 2. Scope the test plan
 
 Read the diff and relevant repository instructions. Select only tracks touched by the
@@ -63,6 +71,9 @@ change; a mixed PR can need more than one.
 Use the affected test file(s) when a focused test exists. The repository's broader
 deterministic check is `npm test`; run `npm ci --ignore-scripts` first only when
 dependencies are absent. `npm run catalog:check` verifies generated OpenCode catalogs.
+On Windows without file-symlink privileges, the bootstrap execution test can fail
+with `EPERM`; report the local failure and its cause, not a local pass. Browser
+tests that need Chromium can be skipped if `CHROME_BIN` is unset; report the skip.
 Canvas source tests exercise provider, renderer, model, UI, and mirror contracts, but
 do not start or deploy a real Aspire application. Consult [live canvas testing](references/live-canvases.md)
 and [skill and eval testing](references/skills-and-evals.md) for those separate tracks.
@@ -98,6 +109,10 @@ requires it:
 4. For changed extensions, run source-backed tests and, only when the running host
    loads the exact PR source, follow [live canvas testing](references/live-canvases.md).
 5. Inspect applicable CI checks and state which were not run or could not be verified.
+
+For Vally checks, `scripts/Invoke-PrSkillEval.ps1` can run the pinned lint checks
+and optionally the PR-gate model evals. Model evals require the explicit
+`-RunModelEvals` switch and a `ShouldProcess` confirmation; use `-WhatIf` to preview.
 
 Separate a product failure from an environment/setup failure. Capture the exact
 command, exit code, relevant output, and environment blocker. Do not repair or retry

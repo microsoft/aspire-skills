@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+const repo = fileURLToPath(new URL("..", import.meta.url));
+const helpers = join(repo, ".github", "skills", "pr-testing", "scripts");
+const pwsh = spawnSync("pwsh", ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.Major"], { encoding: "utf8" });
+const canRun = process.platform === "win32" && pwsh.status === 0;
+const quote = value => `'${value.replaceAll("'", "''")}'`;
+
+function runPowerShell(command, env) {
+  return spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
+    cwd: repo,
+    env,
+    encoding: "utf8"
+  });
+}
+
+test("PR testing helpers pin lint and evals to a clean worktree and preserve files on cleanup", { skip: !canRun }, t => {
+  const temp = mkdtempSync(join(tmpdir(), "pr-testing-helpers-"));
+  const runRoot = join(temp, "aspire-skills-pr-testing", `pr-123-0123456789ab-${"a".repeat(32)}`);
+  const worktree = join(runRoot, "source");
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+  mkdirSync(runRoot, { recursive: true });
+  execFileSync("git", ["worktree", "add", "--quiet", "--detach", worktree, sha], { cwd: repo });
+  t.after(() => {
+    rmSync(join(worktree, "keep-this.txt"), { force: true });
+    rmSync(join(worktree, "node_modules"), { recursive: true, force: true });
+    spawnSync("git", ["worktree", "remove", worktree], { cwd: repo, encoding: "utf8" });
+    rmSync(temp, { recursive: true, force: true });
+    const listed = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: repo, encoding: "utf8" });
+    if (listed.includes(runRoot.split(/[\\/]/).at(-3))) {
+      execFileSync("git", ["worktree", "remove", worktree], { cwd: repo });
+    }
+  });
+  const manifestPath = join(runRoot, "pr-test.json");
+  const manifest = {
+    repository: "microsoft/aspire-skills",
+    headRepository: "microsoft/aspire-skills",
+    headSha: sha,
+    worktreePath: worktree,
+    gitRepositoryRoot: repo
+  };
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+
+  const log = join(temp, "vally-log.jsonl");
+  const fake = join(temp, "fake-vally.mjs");
+  const executable = join(temp, "vally.cmd");
+  writeFileSync(fake, `
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+appendFileSync(process.env.TEST_VALLY_LOG, JSON.stringify({ cwd: process.cwd(), args }) + "\\n");
+if (args[0] === "--version") console.log("0.16.0");
+if (args[0] === "eval") {
+  const dir = join(args[args.indexOf("--output-dir") + 1], "run");
+  mkdirSync(dir, { recursive: true });
+  const evalFilePath = args[args.indexOf("--eval-spec") + 1];
+  const trial = { type: "trial-result", evalName: "fixture", evalFilePath, variant: "main",
+    stimulus: "fixture", status: "success", gradeResult: { passed: true, score: 1 } };
+  const summary = { type: "run-summary", hadExecutionErrors: false, evals: [
+    { name: "fixture", evalFilePath, variant: "main", stimuliRun: 1, stimuliTotal: 1 }
+  ] };
+  writeFileSync(join(dir, "results.jsonl"), [trial, summary].map(JSON.stringify).join("\\n"));
+  writeFileSync(join(dir, "transcript.txt"), process.env.COPILOT_GITHUB_TOKEN);
+  if (process.env.TEST_EVAL_FAIL) process.exit(2);
+}
+`);
+  writeFileSync(executable, `@"${process.execPath}" "${fake}" %*\r\n`);
+  const env = {
+    ...process.env,
+    TEMP: temp,
+    TMP: temp,
+    TEST_VALLY_LOG: log,
+    COPILOT_GITHUB_TOKEN: "test-token-for-redaction"
+  };
+  const runner = quote(join(helpers, "Invoke-PrSkillEval.ps1"));
+  const cleanup = quote(join(helpers, "Remove-PrTestWorktree.ps1"));
+  const args = `-WorktreePath ${quote(worktree)} -HeadSha ${quote(sha)} -ExpectedSkillName aspireify -EvalSpec 'skills\\aspireify\\evals\\eval.yaml' -VallyExecutable ${quote(executable)}`;
+  const invoke = extra => runPowerShell(`$ErrorActionPreference='Stop'; & ${runner} ${args} ${extra}`, env);
+
+  const stale = runPowerShell(`$ErrorActionPreference='Stop'; & ${runner} -WorktreePath ${quote(worktree)} -HeadSha ${quote("0".repeat(40))} -ExpectedSkillName aspireify -EvalSpec 'skills\\aspireify\\evals\\eval.yaml' -VallyExecutable ${quote(executable)}`, env);
+  assert.notEqual(stale.status, 0);
+  assert.match(stale.stderr, /not the required PR head/);
+  assert.ok(!existsSync(log));
+
+  const lint = invoke("");
+  assert.equal(lint.status, 0, lint.stderr);
+  let calls = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
+  assert.deepEqual(calls.map(call => call.args.slice(0, 2)), [
+    ["--version"], ["lint", "skills"], ["lint", "--eval-spec"]
+  ]);
+  assert.ok(calls.filter(call => call.args[0] === "lint")
+    .every(call => statSync(call.cwd).ino === statSync(worktree).ino));
+  assert.ok(!calls.some(call => call.args[0] === "eval"));
+
+  const preview = invoke("-RunModelEvals -WhatIf");
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /What if/);
+  assert.equal(readFileSync(log, "utf8").trim().split("\n").length, 3);
+
+  const missingToken = runPowerShell(`$ErrorActionPreference='Stop'; & ${runner} ${args} -RunModelEvals -Confirm:$false`, {
+    ...env, COPILOT_GITHUB_TOKEN: ""
+  });
+  assert.notEqual(missingToken.status, 0);
+  assert.match(missingToken.stderr, /COPILOT_GITHUB_TOKEN must be set/);
+  assert.equal(readFileSync(log, "utf8").trim().split("\n").length, 3);
+
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, headRepository: "other/aspire-skills" }));
+  const fork = invoke("-RunModelEvals -Confirm:$false");
+  assert.notEqual(fork.status, 0);
+  assert.match(fork.stderr, /Do not pass credentials to fork code/);
+  assert.equal(readFileSync(log, "utf8").trim().split("\n").length, 3);
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+
+  const model = invoke("-RunModelEvals -Confirm:$false");
+  assert.equal(model.status, 0, model.stderr);
+  calls = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
+  const evaluation = calls.find(call => call.args[0] === "eval");
+  assert.ok(evaluation);
+  assert.equal(statSync(evaluation.cwd).ino, statSync(worktree).ino);
+  const output = evaluation.args[evaluation.args.indexOf("--output-dir") + 1];
+  assert.equal(output.split(/[\\/]/).at(-1), "aspireify");
+  assert.equal(readFileSync(join(output, "run", "transcript.txt"), "utf8"), "***");
+
+  const failed = runPowerShell(`$ErrorActionPreference='Stop'; & ${runner} ${args} -RunModelEvals -Confirm:$false`, {
+    ...env, TEST_EVAL_FAIL: "1"
+  });
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /Vally eval exit code: 2/);
+  calls = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
+  const failedEval = calls.filter(call => call.args[0] === "eval").at(-1);
+  const failedOutput = failedEval.args[failedEval.args.indexOf("--output-dir") + 1];
+  assert.equal(readFileSync(join(failedOutput, "run", "transcript.txt"), "utf8"), "***");
+
+  const untracked = join(worktree, "keep-this.txt");
+  writeFileSync(untracked, "user work");
+  const dirtyLint = invoke("");
+  assert.notEqual(dirtyLint.status, 0);
+  assert.match(dirtyLint.stderr, /changes or untracked files/);
+  let remove = runPowerShell(`$ErrorActionPreference='Stop'; & ${cleanup} -WorktreePath ${quote(worktree)} -Confirm:$false`, env);
+  assert.notEqual(remove.status, 0);
+  assert.match(remove.stderr, /worktree with changes/);
+  assert.ok(existsSync(untracked));
+  rmSync(untracked);
+
+  const ignored = join(worktree, "node_modules");
+  mkdirSync(ignored);
+  writeFileSync(join(ignored, "keep.txt"), "ignored work");
+  remove = runPowerShell(`$ErrorActionPreference='Stop'; & ${cleanup} -WorktreePath ${quote(worktree)} -Confirm:$false`, env);
+  assert.notEqual(remove.status, 0);
+  assert.match(remove.stderr, /ignored files or directories/);
+  assert.ok(existsSync(join(ignored, "keep.txt")));
+  rmSync(ignored, { recursive: true });
+
+  remove = runPowerShell(`$ErrorActionPreference='Stop'; & ${cleanup} -WorktreePath ${quote(worktree)} -Confirm:$false`, env);
+  assert.equal(remove.status, 0, remove.stderr);
+  assert.ok(!existsSync(worktree));
+});
