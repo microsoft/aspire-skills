@@ -3323,6 +3323,7 @@ test("a surviving panel reconciles when another subscriber reports an overlappin
         },
     });
     await h.open("first");
+    await waitUntil(() => streams.length === 1);
     const second = await h.open("second");
     await waitUntil(() => streams.length === 2);
     for (const stream of streams) stream.onLine(JSON.stringify(describe()));
