@@ -716,6 +716,24 @@ test("long interior whitespace normalizes without blocking command defaults or v
     assert.equal(result.validation.values.message, expected);
 });
 
+test("truncated choice values are rejected rather than submitted as offered choices", () => {
+    const long = "v".repeat(501);
+    for (const allowCustomChoice of [false, true]) {
+        const argumentInputs = sanitizeCommandArgumentInputs([
+            { name: "target", inputType: "Choice", options: [long, "short"], allowCustomChoice },
+        ]);
+        const clipped = argumentInputs[0].options[0];
+        assert.equal(clipped.valueTruncated, true);
+        for (const value of allowCustomChoice ? [clipped.value] : [clipped.value, long]) {
+            const validation = validateCommandArguments({ argumentInputs }, { target: value });
+            assert.equal(validation.ok, false, `allowCustomChoice=${allowCustomChoice}`);
+        }
+        assert.match(validateCommandArguments({ argumentInputs }, { target: clipped.value }).errors[0].errorMessage,
+            /too long to submit here; run this command from the Aspire dashboard or CLI/);
+        assert.equal(validateCommandArguments({ argumentInputs }, { target: "short" }).ok, true);
+    }
+});
+
 test("overlength text command defaults are rejected rather than silently shortened", () => {
     const value = "  hello world  ";
     const argumentInputs = sanitizeCommandArgumentInputs([

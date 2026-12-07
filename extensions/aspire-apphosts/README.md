@@ -96,7 +96,8 @@ the declared input metadata, not cached dynamically loaded choices. Arguments
 that cannot be displayed exactly in a confirmation must also run in the canvas.
 Listings redact URL and connection-string credentials, and commands whose
 identities or choices were redacted or truncated for display are not
-agent-runnable.
+agent-runnable. The canvas also shows choices too long to display exactly as
+disabled and rejects them; run those commands from the Aspire dashboard or CLI.
 
 The provider rejects stale targets, unavailable commands, and invalid arguments.
 Every command, including one named start, needs confirmation because an AppHost

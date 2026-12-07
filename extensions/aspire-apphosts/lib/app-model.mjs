@@ -2387,8 +2387,15 @@ export function validateCommandArguments(command, values) {
             continue;
         }
 
+        if (input.options?.some((option) => option.valueTruncated === true && option.value === textValue)) {
+            errors.push({
+                argumentName: input.name,
+                errorMessage: `${input.label || input.name} choice is too long to submit here; run this command from the Aspire dashboard or CLI.`,
+            });
+            continue;
+        }
         if (input.options?.length > 0 && !input.allowCustomChoice) {
-            const allowed = new Set(input.options.map((option) => option.value));
+            const allowed = new Set(input.options.filter((option) => option.valueTruncated !== true).map((option) => option.value));
             if (!allowed.has(textValue)) {
                 errors.push({ argumentName: input.name, errorMessage: `${input.label || input.name} has an invalid choice.` });
                 continue;
