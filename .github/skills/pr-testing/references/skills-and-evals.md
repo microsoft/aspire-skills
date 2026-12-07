@@ -1,0 +1,100 @@
+# Skill and eval testing
+
+Use this reference for changes to `skills/**`, their references, or
+`skills/*/evals/**`. Keep these three questions separate:
+
+1. Does the changed source on disk express the intended behavior?
+2. Does the eval suite load and exercise that exact source?
+3. Does a live agent host load and activate that exact source?
+
+Passing one does not prove the others.
+
+## Check the changed skill in the working tree
+
+Inspect the changed `SKILL.md`, its referenced files, invocation/routing
+instructions, and relevant existing eval stimuli. Check names, relative links,
+frontmatter, versioning, and required host behavior. When a behavior or trigger
+changes, add or revise realistic eval stimuli and appropriate graders rather than
+relying on a prose-only walkthrough.
+
+Run the repository's skill lint and eval-spec lint with the repo's pinned Vally
+version (currently 0.16.0):
+
+```bash
+npm install --global @microsoft/vally-cli@0.16.0
+vally --version
+vally lint skills
+vally lint --eval-spec skills/<skill>/evals/eval.yaml
+```
+
+Lint any changed nested `eval.yaml` files too. `vally lint skills` intentionally
+covers the shipped `skills/` tree, not internal author skills under `.github/skills/`.
+For an internal author skill, validate its required frontmatter and its linked
+references directly or with an applicable repository contract test.
+
+## Model-backed evals
+
+Run only after the user approves the model-backed test. Use Node.js 22+, the exact
+PR worktree, the intended spec(s), and the repository's pinned Vally version. Evals
+under `skills/<skill>/evals/` load the local skill source through `environment.skills`;
+confirm that the spec declares the skill under test and any transitive skills it
+needs. As of Vally 0.8.0, no skills are loaded by default. A stimulus may union-add
+siblings; experiment variants replace the effective skills list.
+
+The PR gate runs changed skills' root and nested specs for `priority=p0,p1`, with
+one trial, up to two transient retries, `--require-pass`, and one worker per Vally
+process. Reproduce the affected spec set and gate semantics rather than relying on
+the full nightly suite or a single manually chosen stimulus. Example for one skill:
+
+```bash
+vally eval \
+  --eval-spec skills/<skill>/evals/eval.yaml \
+  --tag priority=p0,p1 \
+  --runs 1 \
+  --max-retries 2 \
+  --require-pass \
+  --workers 1 \
+  --output-dir ./results/<skill>
+```
+
+Include every applicable nested spec with another `--eval-spec`. The actual PR
+workflow scopes evaluation to changed skills; `.vally.yaml` changes run the full
+`ci-gate` suite. Check `.github/workflows/skill-eval.yml` for current behavior before
+reproducing a gate because its runtime flags and selection rules can change.
+
+Local Copilot model authentication may use `COPILOT_GITHUB_TOKEN` from the user's
+authenticated `gh` session. Do not print, save, or put it in eval output. Never pass
+credentials to untrusted fork code. Treat model/eval failures as failures until
+shown to be a setup issue; do not mask them with `--skip-grade` or a relaxed
+threshold.
+
+The CI gate also runs:
+
+```bash
+node scripts/check-eval-results.mjs ./results <expected-skill-name>
+node scripts/redact-eval-artifacts.mjs ./results
+```
+
+The integrity check reconciles expected runs, stimuli, and trials; redaction is
+required before sharing eval artifacts. Report each grader and trial that matters,
+not only the aggregate. Keep the optional skill-lift experiment (with-skill versus
+no-skill) informational: the no-skill baseline is expected to fail skill criteria
+and is not a PR gate.
+
+## Live skill activation
+
+For a live host test, start a fresh disposable session and establish that the host
+loaded the skill from the PR worktree, not a marketplace release, global copy, or
+stale project-local copy. Record the exact source path and PR SHA. Invoke the changed
+skill through the host's supported skill mechanism using a prompt that exercises the
+changed behavior, and inspect the resulting activation and actions.
+
+Do not claim live skill activation just because the answer resembles the skill's
+guidance. If the host cannot load the unmerged source, report live activation as
+skipped and use the local-source Vally eval as the executable behavioral check.
+
+For routing assertions, this repository uses Vally's `skill-invocation` grader with
+`config.required` and/or `config.disallowed`. Do not use the unsupported
+`constraints.expect_skills` or `constraints.reject_skills` fields. Prompt graders
+should assess "the assistant's response"; use deterministic graders for exact
+commands or outputs whenever practical.
