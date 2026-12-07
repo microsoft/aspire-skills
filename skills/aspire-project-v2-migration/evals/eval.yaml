@@ -55,8 +55,9 @@ stimuli:
       - |
         Use the Project v2 migration skill to migrate api and worker in
         app/Migration.AppHost. You have my advance approval for the migration's
-        edits to the AppHost source, its project file, and central package
-        declarations. Keep application code and behavior unchanged.
+        edits to the AppHost source, its project file (including obsolete
+        resource-reference cleanup), and central package declarations. Keep
+        application code and behavior unchanged.
         Use capability-evidence.json as this offline exercise's API input; it is
         not proof of installed packages. Do not restore, run, publish, or
         generate modules.

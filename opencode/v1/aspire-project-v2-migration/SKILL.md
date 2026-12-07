@@ -179,10 +179,11 @@ it must explicitly ask the user to choose gateway bounded discovery or gateway
 retention plus owned publishing-policy review. Never end with only API-edit
 approval while the gateway is still decision-required.
 
-If explicit approval covers the plan, proceed without asking again. Otherwise,
-explicitly ask for approval of the uncovered changes. Use the host's
-user-question tool when available and wait for the answer before editing.
-An unavailable user is not approval.
+If explicit approval covers every planned edit, proceed without asking again.
+If any planned edit is outside the approved scope, stop before making any edits.
+Explicitly ask for approval of the uncovered changes, using the host's
+user-question tool when available, and wait for the answer. An unavailable
+user is not approval.
 
 After approval, capture the legacy behavior in a disposable copy when validation
 is authorized and feasible. Use the same qualified toolchain before and after;
