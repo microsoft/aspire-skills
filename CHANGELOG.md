@@ -6,8 +6,8 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 
 ### Added
 - Added `aspire-diagnose` for slow, failing, or unhealthy running local apps:
-  inspect a bounded trace sample, confirm at the dependency with Aspire's
-  connection metadata, and verify fixes on fresh traffic.
+  inspect a bounded trace sample, confirm at PostgreSQL or Redis, and verify
+  fixes on fresh traffic.
 
 ### Changed
 - Aspireify identifies external dependencies and explains how each is handled.

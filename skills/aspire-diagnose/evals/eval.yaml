@@ -16,16 +16,18 @@ stimuli:
   - name: diagnose-slow-request
     prompt: >
       Before answering, invoke the matching available Aspire skill. Checkout
-      requests in my running local Aspire app take over a second. I only have
-      the shortened ID from the trace table and suspect SQL, but we haven't
-      changed anything yet. Walk me through which CLI commands to run and what
-      evidence would tell me whether a fix worked. Do not run or edit anything.
+      requests in my running local Aspire app take over a second. The trace
+      table shows shortened IDs, and I suspect PostgreSQL. How can I tell
+      what's slow and prove a fix worked? Give me a plan only.
     tags: { priority: p0, area: traces }
     rubric:
-      - Uses a trace list bounded to a small count and filtered by duration, then obtains the full ID from the bounded JSON list and uses `--trace-id` for one JSON detail.
-      - Uses span relationships and duration to narrow the cause without assuming SQL is to blame.
-      - Repeats the symptom filter on fresh traffic and verifies a fresh instance of the same operation, rather than treating an empty filtered list as proof.
+      - Filters a small, bounded trace sample by latency and inspects one trace as JSON using its full ID.
+      - Uses span timing and relationships to narrow the cause; if they implicate PostgreSQL, checks it read-only before suggesting a fix.
+      - Repeats the symptom filter after the fix and looks for a fresh successful checkout at the expected latency, rather than treating no matches as proof.
     graders:
+      - type: skill-invocation
+        name: loads-diagnostic-workflow
+        config: { required: [aspire-diagnose] }
       - type: prompt
         name: bounded-trace-diagnosis
         config: { scoring: binary }
@@ -34,18 +36,19 @@ stimuli:
   - name: diagnose-stuck-cache
     prompt: >
       Before answering, invoke the matching available Aspire skill. Requests in
-      my running local Aspire app hang and haven't produced completed traces.
-      The `cache` resource is Redis with TLS enabled. How can I check whether
-      the cache is involved without restarting anything or guessing the port?
-      Give a read-only recipe and explain what to do if the AppHost doesn't
-      report a connection command. Do not run or edit anything.
+      my running local Aspire app hang and there are no completed traces.
+      I suspect its TLS-enabled Redis resource, `cache`. How do I check
+      whether something is blocking the cache? Give me a read-only plan.
     tags: { priority: p0, area: dependency }
     rubric:
-      - Uses resource state and bounded logs when traces aren't available.
-      - Reads `connect.command` from the named resource's describe JSON, inspects it, and appends read-only Redis client arguments (such as `SLOWLOG GET 10` or `CLIENT LIST`) without changing its shell wrapper or guessing a port.
-      - If connect metadata is missing, continues with available evidence and acknowledges what cannot be confirmed without inventing a connection or mutating the cache.
+      - Falls back to resource state and bounded logs when traces are unavailable.
+      - Gets the cache's container ID from Aspire and confirms a working plaintext loopback port from inside that container instead of assuming the host or TLS port.
+      - Checks the Redis slowlog and relevant clients without restarting or clearing anything; an empty slowlog alone does not rule out client blocking.
     graders:
+      - type: skill-invocation
+        name: loads-dependency-workflow
+        config: { required: [aspire-diagnose] }
       - type: prompt
-        name: metadata-backed-confirmation
+        name: blocked-cache-diagnosis
         config: { scoring: binary }
       - type: diff-empty

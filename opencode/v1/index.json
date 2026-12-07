@@ -27,7 +27,7 @@
     },
     {
       "name": "aspire-diagnose",
-      "version": "sha512-addca007cdf06bdc6aa243706f707aadad17f98346b5fef36fcb2920fcc97c74c81d1955fc7f3eafbb07cf5d0abe91ce8d020463287895c013ecc166575d7dca",
+      "version": "sha512-b058188fc64c127549149d8209ba2630b25e64c151e7f6940927112a1c0907115b760cb1b78b565b40beaa6731ce47c19da20a3ac0a73bb1165ac9f583da741a",
       "files": [
         "SKILL.md"
       ]

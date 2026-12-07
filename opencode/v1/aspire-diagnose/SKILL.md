@@ -1,11 +1,9 @@
 ---
 name: aspire-diagnose
 description: >-
-  Use when a running local Aspire app is slow, failing, unhealthy, or stuck and
-  the user wants to find the cause or fix it. Start with bounded trace or
-  resource evidence, confirm where the problem is, and verify any fix on fresh
-  traffic. Not for configuring telemetry export, deployed app diagnostics, or
-  general AppHost authoring.
+  Find the root cause when a running local Aspire app is slow, failing,
+  unhealthy, or stuck. Use bounded telemetry and dependency checks, then
+  verify any fix. Not for telemetry setup, deployment, or AppHost authoring.
 license: MIT
 metadata:
   author: Microsoft
@@ -14,83 +12,82 @@ metadata:
 
 # Diagnose a running Aspire app
 
-Work against the AppHost that's already running. If the target is ambiguous,
-use `aspire ps` and pass `--apphost <path>` consistently. Don't restart the app
-or edit source before collecting evidence.
+Use the running AppHost. If the target is ambiguous, identify it with
+`aspire ps` and pass `--apphost <path>` to the inspection commands.
 
 ## 1. Locate the failure
 
-For request symptoms, pick one bounded trace query: latency (start at 500 ms)
-or errors.
+Pick one bounded trace query for the symptom:
 
 ```shell
 aspire otel traces -n 15 --search "duration:>500"
 aspire otel traces -n 15 --search "status:error"
 ```
 
-Use the table to pick one representative request. For an unhealthy resource,
-a stuck request that hasn't exported a trace, or an empty result, inspect
-`aspire describe` and `aspire logs <resource> --tail 30` instead of dumping
-more traces.
+Use the table to pick one representative request. For an unhealthy resource
+or a stuck request with no completed trace, go straight to `aspire describe`
+and `aspire logs <resource> --tail 30`. Use the same fallback if the trace
+sample is empty; missing telemetry does not rule out a failure.
 
 ## 2. Explain one trace
 
-Use the full ID, not the shortened table label. If needed, rerun the same
-bounded list with `--format json` and take `traceId` from the matching array
-entry. In Bash, `jq` can show only the fields needed to identify the request:
-
-```bash
-aspire otel traces -n 15 --search "duration:>500" --format json |
-  jq -r '.[] | [.traceId, .timestamp, .title, .durationMs] | @tsv'
-```
+If the table shows a shortened ID, rerun the same bounded query with
+`--format json` and read the matching entry's full `traceId`.
 
 ```shell
 aspire otel traces --trace-id <full-trace-id> --format json
 ```
 
-The detail result is one trace object. Follow `spans` using `spanId` and
-`parentSpanId`; compare `durationMs` and timestamps rather than summing
-overlapping spans.
+Follow `spanId` and `parentSpanId` in `spans`. Compare `durationMs` and timing
+without summing overlapping spans.
 
 | Span pattern | What to check next |
 |---|---|
 | One child accounts for most of the delay | Inspect that dependency or operation. |
 | Many similar children run in sequence | Check for repeated work, such as N+1 queries or retries. |
-| Most of the parent time is uncovered | Check the parent for local work, waits, or missing instrumentation. |
+| Much of the parent time isn't covered by children | Check for local work, waits, or missing instrumentation. |
 | A child errors under an HTTP 200 | Check for a caught failure, fallback, or retry; HTTP success doesn't rule it out. |
 
 ## 3. Confirm at the dependency
 
-```shell
-aspire describe <resource> --format json
+Run `aspire describe <resource> --format json` for the implicated container
+resource and read `properties["container.id"]` from the matching `resources`
+entry. If PostgreSQL is a logical database resource, describe its server.
+Use the ID as `CONTAINER` in the POSIX-shell examples below. These checks use
+the standard Aspire integration settings and keep credentials inside the
+container. If the resource or client is unavailable, report what the trace,
+resource state, or logs establish and what remains unconfirmed.
+
+**PostgreSQL:** Set `DB` to the affected database name:
+
+```bash
+docker exec "$CONTAINER" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -w -h 127.0.0.1 -U "$POSTGRES_USER" "$@"' sh \
+  -d "$DB" -c 'SHOW transaction_read_only;'
 ```
 
-In the `resources` array, inspect the matching resource's `connect` object.
-Read `runs`, `tool`, and any `append` or `note` guidance. For a trusted local
-AppHost, inspect `connect.command` and run it as returned in a compatible
-POSIX shell (such as Git Bash on Windows), with a targeted read-only check
-appended as client arguments. For container commands, preserve the quoting
-and append arguments **after** the final `sh`, outside the `sh -c` script.
-Don't pass a command extracted from JSON straight to `eval` or a shell.
+For rejected writes, compare this session's read-only setting against the
+app's role and transaction settings. For slow SQL, use the same client to
+sample active sessions and wait events in `pg_stat_activity`.
 
-| Evidence points to | Example arguments to append to the matching client command |
-|---|---|
-| PostgreSQL rejects writes (`psql`) | `-d appdb -c 'SHOW transaction_read_only;'` using the affected database; compare with the app session's role/settings. |
-| Redis command latency or blocked clients (`redis-cli`) | `SLOWLOG GET 10`; if clients may be involved, keep only relevant rows from `CLIENT LIST`. An empty slowlog doesn't rule out client blocking. |
+**Redis:** Probe plaintext on loopback, first on 6379, then on 6380 if the
+first does not return `PONG` (TLS may own 6379):
 
-These are examples, not fallback connection commands. If readiness is the
-blocker, wait once for the affected resources (e.g.
-`aspire wait api cache --timeout 60`), then recheck their state. If `connect`
-is absent, use the trace, resource state, and bounded logs, and report what
-couldn't be confirmed. Don't guess a port or client, extract credentials, or
-echo sensitive telemetry or command output.
+```bash
+docker exec "$CONTAINER" sh -c '
+  if [ -n "$REDIS_PASSWORD" ]; then export REDISCLI_AUTH="$REDIS_PASSWORD"; fi
+  exec redis-cli -e -t 2 -h 127.0.0.1 "$@"
+' sh -p 6379 PING
+```
+
+Keep the port that returned `PONG` and replace `PING` with `SLOWLOG GET 10`
+and `CLIENT LIST`. An empty slowlog does not rule out client blocking; inspect
+the relevant client rows. Don't copy sensitive command arguments into the report.
 
 ## 4. Fix and verify
 
-Make the smallest authorized fix. Don't restart, flush, or clear data by
-default. Observe fresh traffic for the same operation (reproduce it once if
-safe), then repeat the same symptom filter. Ignore pre-fix matches. An empty
-list alone isn't proof: verify a fresh trace with the expected latency and
-status, using a bounded list without the symptom filter if needed. If the
-failure wasn't traceable, verify the same resource state or log evidence.
-Report the cause, the change, and whether recovery was observed.
+Make the smallest authorized change that removes the confirmed cause. Don't
+restart, flush, or clear data by default. Observe the same operation on fresh
+traffic (reproduce it once if safe) and repeat the same trace filter or
+resource check. Ignore pre-fix matches. An empty symptom filter doesn't prove
+recovery; look for a fresh successful request or healthy resource evidence.
+Report what caused the symptom and whether the fix was verified.
