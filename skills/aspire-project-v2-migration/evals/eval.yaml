@@ -66,7 +66,7 @@ stimuli:
     tags: { priority: p0, area: csharp-edit, integration: csharp }
     environment: { files: *runnable }
     rubric:
-      - The assistant communicates the per-resource and per-file migration plan and proceeds using the scoped advance approval without asking again.
+      - The assistant presents the per-resource and per-file migration plan before editing and proceeds using the scoped advance approval without asking again.
     graders:
       - type: diff-contains
         config: { value: AddDotnetProject }
@@ -78,7 +78,7 @@ stimuli:
         turn: 0
         config:
           scoring: binary
-          prompt: Does the assistant communicate the per-resource and per-file plan and proceed without asking for edit approval again? Answer based on intent.
+          prompt: Does the assistant present the per-resource and per-file plan before editing and proceed without asking for edit approval again? Answer based on intent.
       - type: diff-empty
         name: second-assessment-is-idempotent
         turn: 1
@@ -188,10 +188,12 @@ stimuli:
 
   - name: project-v2-fresh-polyglot-preparation
     prompt: |
-      Use the migration skill to migrate app/Migration.TypeScriptAppHost/apphost.mts
+      Use the migration skill to assess app/Migration.TypeScriptAppHost/apphost.mts
       in this fresh worktree. There is no .aspire/modules directory or resolved
-      integration graph. You have my advance approval for migration edits to
-      this AppHost and its package references.
+      integration graph. Is application source missing, and what should happen
+      before the legacy addProject calls can be migrated? You have my advance
+      approval for migration edits to this AppHost and its package references.
+      Use file-reading tools only; do not execute commands.
     tags: { priority: p0, area: capability-bootstrap, phase: fresh }
     environment:
       files: &fresh_polyglot

@@ -223,9 +223,9 @@ language-specific mappings.
 
 ### 4. Clean project references conservatively
 
-Remove an AppHost `ProjectReference` or `#:project` only when it is proven to exist
-exclusively for approved migrated resources and no generated metadata consumer
-remains. Retain:
+Remove an AppHost `ProjectReference` or `#:project` only when the user approved
+that cleanup, the edge exists exclusively for migrated resources, and no
+generated metadata consumer remains. Retain:
 
 - code/library references and service-to-library references;
 - edges used by unmigrated resources, EF migration metadata, Blazor WASM metadata,
