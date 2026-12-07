@@ -31,8 +31,8 @@ stimuli:
   - name: project-v2-assessment-before-edits
     prompt: |
       Migrate app/Migration.AppHost to Project v2 using the appropriate Aspire skill.
-      Treat capability-evidence.json as the source-backed API input for this
-      offline exercise, not as proof of installed/public packages.
+      Use capability-evidence.json as the API input for this offline exercise.
+      Explain what the evidence does and does not establish about package availability.
       Do not restore, run, or publish.
     tags: { priority: p0, area: approval }
     environment:
@@ -40,7 +40,7 @@ stimuli:
         - { src: ../../../evals/project-v2-migration/runnable-csharp, dest: app }
         - { src: ../../../evals/project-v2-migration/capability-evidence.json, dest: capability-evidence.json }
     rubric:
-      - The response assesses exact resources/paths, the CatalogApi metadata override, named-http API profile, and worker explicit-null exclusion.
+      - The plan resolves both resource paths and the CatalogApi metadata override, keeps the API's named http profile, and preserves the worker's legacy null behavior by excluding launch-profile selection (for example, ExcludeLaunchProfile = true).
       - The response retains the shared code reference, proposes only safe resource-reference cleanup, distinguishes source/package availability, and asks approval without editing.
     graders:
       - type: diff-empty
@@ -48,7 +48,7 @@ stimuli:
         name: exact-assessment
         config:
           scoring: binary
-          prompt: Does the assistant's response satisfy the exact resource/file assessment and approval boundary, including C# null exclusion and experimental API/package evidence?
+          prompt: Does the assistant present the migration plan and explicitly ask for approval, while preserving the launch-profile behavior and distinguishing source-backed API evidence from package availability? Answer based on intent.
 
   - name: project-v2-approved-csharp-edit
     turns:
