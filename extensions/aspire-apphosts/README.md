@@ -13,17 +13,26 @@ with `open_canvas`.
 The extension uses the Aspire CLI's public surfaces:
 
 - `aspire ls --format Json` discovers workspace AppHost candidates.
-- `aspire ps --format Json` discovers running AppHosts for Workspace and Global
-  modes.
-- `aspire describe --format Json --apphost <path>` retrieves the evaluated
-  resource model and current state.
+- `aspire ps --follow --format Json` streams running AppHost changes for Workspace
+  and Global modes, seeded by `aspire ps --format Json`.
+- `aspire describe --follow --format Json --apphost <path>` streams resource
+  changes, seeded by a one-shot describe.
 - `aspire resource <resource> <command> --apphost <path>` invokes commands that
   the AppHost exposes through its API command surface.
 - `aspire terminal attach <resource> --apphost <path>` opens an integrated
   terminal only when the resource advertises terminal support.
 
-The canvas polls the public snapshots in place so discovery, model, and state
-changes appear without reopening the panel. Opening the canvas never starts an
+Panels and Copilot sessions run by the same user can share one `ps --follow` stream
+and one `describe --follow` stream per AppHost through a local broker. Sharing
+requires the same Aspire CLI executable and the same `PATH`,
+`HOME`/`USERPROFILE`, `DOTNET_ROOT*`, and `ASPIRE_*` values, plus the same
+resolved temporary directory outside Windows (`TMPDIR`, `TMP`, or `TEMP`).
+Other variables come from the session that started the stream. When the CLI path
+or a `PATH` entry depends on the working directory, `ps` streams are shared only
+within that directory. A panel in a different workspace falls back to polling.
+`describe` streams also require the same hidden-resource setting. The
+canvas periodically reconciles running hosts with a one-shot `aspire ps`, and
+older CLIs without `--follow` fall back to polling. Opening the canvas never starts an
 AppHost; Run, Stop, Deploy, Publish, and pipeline-step operations are explicit
 and serialized per AppHost.
 
@@ -36,11 +45,15 @@ watching, the canvas watches only the workspace root and parent
 `aspire.config.json` files. AppHosts added or changed in subfolders there appear
 within about 5 minutes, or when you select Refresh.
 
-When no canvas view is connected for about 10 seconds, the panel pauses polling
-and resource streams. It resumes and refreshes when a view reconnects.
+When no canvas view is connected for about 10 seconds, the panel stops polling
+and releases its shared `ps` and `describe` stream subscriptions. A shared stream
+keeps running only while another panel or session subscribes to it. The direct CLI
+process is stopped when the last subscriber leaves; wrappers can leave their own
+child processes running. The panel resumes and refreshes when a view reconnects.
 
-Closing the canvas stops polling and closes its listener after in-flight
-requests finish. It does not cancel an operation that has already started.
+Closing the canvas stops polling, releases its shared stream subscriptions, and
+closes its listener after in-flight requests finish. It does not cancel an
+operation that has already started.
 
 Snapshots carry a monotonic content revision across HTTP and server-sent events.
 An older response cannot replace a newer model, and freshness updates apply only
@@ -57,10 +70,20 @@ every command input.
 Unsupported wrappers fail explicitly instead of silently changing arguments.
 Executable lookup is included in each CLI operation's timeout.
 
+On macOS and Linux, each long-running follow process (`ps --follow`,
+`describe --follow`) runs in its own process group with a small `/bin/sh` guard
+that holds a pipe from the provider. When the provider exits for any reason,
+including `SIGKILL`, the kernel closes that pipe and the guard kills the group,
+so an orphaned follow process cannot compete with a replacement broker. Stopping
+a follow process signals its whole group. On Windows, a forcibly terminated
+provider can leave a follow process running until it exits on its own.
+
 ## Security boundary
 
-Explicit UNC/network paths are rejected before filesystem access. Mapped drives,
-mounted shares, and local aliases to remote storage are not detected.
+Explicit UNC/network AppHost targets and shared-stream broker directories are
+rejected before filesystem access, including a default broker directory derived
+from a network home directory. Mapped drives, mounted shares, and local
+aliases to remote storage are not detected.
 
 The provider projects an explicit allow-list of resource fields. It never sends
 environment values, arbitrary resource properties, connection strings, volumes,
@@ -82,6 +105,13 @@ before reaching the renderer or provider log.
 Each canvas instance serves its renderer from a random loopback port protected by
 a per-instance token, host/origin checks, a strict Content Security Policy, and
 bounded request bodies.
+
+Shared streams authenticate connections with a secret stored in the user's
+profile on Windows or a private temporary directory on Unix. Unix sockets are
+local; on Windows, the secret directory inherits its profile permissions, which
+the broker does not verify. Named-pipe permissions and access to the secret also
+govern remote connections. Raw CLI data stays provider-side and is never exposed
+by the renderer's HTTP server.
 
 ## Experience
 

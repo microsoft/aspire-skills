@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import * as http from "node:http";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, toNamespacedPath } from "node:path";
+import { basename, dirname, join, resolve, toNamespacedPath } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { SourceTextModule, SyntheticModule, createContext } from "node:vm";
 import { test } from "node:test";
@@ -32,6 +32,19 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 const backgroundLogDirectory = (root) => join(root, process.platform === "win32"
     ? "aspire-apphosts-logs"
     : `aspire-apphosts-logs-${process.getuid()}`);
+// Each loaded provider registers shutdown handlers; keep them off the test runner's process.
+const ignoredProcessEvents = new Set(["SIGTERM", "SIGINT", "disconnect", "exit"]);
+const isolatedProcess = new Proxy(process, {
+    get(target, key) {
+        if (key === "once" || key === "on") {
+            return (event, listener) => {
+                if (!ignoredProcessEvents.has(event)) target[key](event, listener);
+                return isolatedProcess;
+            };
+        }
+        return Reflect.get(target, key);
+    },
+});
 const waitUntil = async (predicate, timeoutMs = 2000) => {
     const deadline = Date.now() + timeoutMs;
     while (!(await predicate())) {
@@ -172,7 +185,7 @@ test("workspace discovery rejects explicit network candidates with a visible war
         cliOverride: (args) => args[0] === "ls"
             ? ok([
                 { path: paths[0], status: "buildable" },
-                { path: "//server/share/AppHost.cs", status: "buildable" },
+                { path: "//network-policy-sentinel/share/AppHost.cs", status: "buildable" },
             ])
             : undefined,
     });
@@ -180,7 +193,7 @@ test("workspace discovery rejects explicit network candidates with a visible war
     const { state } = await h.request(opened, "/api/state");
     assert.match(state.error, /1 AppHost target was rejected.*network paths/);
     assert.ok(state.roots.length > 0, "local candidates remain available");
-    assert.doesNotMatch(JSON.stringify(state.roots), /server|share/);
+    assert.doesNotMatch(JSON.stringify(state.roots), /network-policy-sentinel/);
 });
 
 test("workspace discovery reuses cached ls until AppHost files change or the user refreshes", async (t) => {
@@ -329,6 +342,39 @@ test("switching a workspace panel to an explicit AppHost releases its workspace 
     assert.equal(lsCount(), 1);
 });
 
+test("shared ps startup seeds once and accepts any status casing", async (t) => {
+    let watcher;
+    const running = new Map([[paths[0], { appHostPath: paths[0], appHostPid: 10, status: "Running" }]]);
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps"
+            ? ok([...running.values()]) : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watcher = options; return { kill() {} }; },
+    });
+    const opened = await h.open();
+    await waitUntil(async () => (await h.request(opened, "/api/state")).state.status === "ready");
+    // Negative check: no observable event marks "no duplicate startup work", so allow a short window for one.
+    await new Promise((done) => setTimeout(done, 100));
+    const count = (command) => h.calls.filter(({ args }) => args[0] === command).length;
+    assert.equal(count("ps"), 1, "startup must not run a second ps seed");
+    assert.equal(count("describe"), 1, "startup must not duplicate describe");
+    assert.equal((await h.request(opened, "/api/state")).state.summary.running, 1);
+
+    running.set(paths[1], { appHostPath: paths[1], appHostPid: 20, status: "RUNNING" });
+    watcher.onLine(JSON.stringify(running.get(paths[1])));
+    await waitUntil(async () => (await h.request(opened, "/api/state")).state.summary.running === 2);
+    running.set(paths[1], { appHostPath: paths[1], appHostPid: 21 });
+    watcher.onLine(JSON.stringify(running.get(paths[1])));
+    // A later running host proves the status-less update above was published without stopping paths[1].
+    const sentinel = resolve("tests", "fixtures", "checkouts-three", "Demo.AppHost", "Demo.AppHost.csproj");
+    running.set(sentinel, { appHostPath: sentinel, appHostPid: 30, status: "running" });
+    watcher.onLine(JSON.stringify(running.get(sentinel)));
+    await waitUntil(async () => (await h.request(opened, "/api/state")).state.summary.running === 3);
+    running.delete(paths[1]);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[1], appHostPid: 21, status: "Stopped" }));
+    await waitUntil(async () => (await h.request(opened, "/api/state")).state.summary.running === 2);
+});
+
 test("switching a workspace panel to Global mode releases its workspace watcher", async (t) => {
     const h = await harness(t, {
         cliOverride: (args) => args[0] === "ls" ? ok([{ path: paths[0], status: "buildable" }]) : undefined,
@@ -419,6 +465,7 @@ test("AppHosts rejects network targets before stat, readdir, or target-file read
     await module.link(async (specifier) => {
         const exports = specifier === "node:fs/promises"
             ? {
+                access: async () => { filesystemCalls.push("access"); throw new Error("unexpected access"); },
                 open: async () => { filesystemCalls.push("open"); throw new Error("unexpected open"); },
                 stat: async () => { filesystemCalls.push("stat"); throw new Error("unexpected stat"); },
                 readdir: async () => { filesystemCalls.push("readdir"); throw new Error("unexpected readdir"); },
@@ -463,7 +510,8 @@ function describe(inputs = baseInputs, state = "Running") {
 }
 
 async function harness(t, {
-    listenGate, failListen = false, cliOverride, stream, tmpDirectory,
+    listenGate, failListen = false, cliOverride, stream, psStream, psReadyGate, tmpDirectory,
+    clock, cliCommand, cliEnv, platform, captureLifecycle = false,
     workingDirectory = process.cwd(),
     browserCanvases = [{ canvasId: "browser", extensionId: "host:builtins" }],
     browserListAvailable = true, browserListError, browserOpenError, systemBrowserError, noAttachApi = false,
@@ -529,6 +577,7 @@ async function harness(t, {
     const createServer = (handler) => {
         const server = http.createServer((request, response) => {
             handler(request, response);
+            controls.requestStarted?.(request.url);
             request.once("end", () => controls.requestEnded?.(request.url));
         });
         server.initialListeningListeners = server.listenerCount("listening");
@@ -548,16 +597,36 @@ async function harness(t, {
         return server;
     };
     const idleTimers = new Set();
+    const lifecycleHandlers = new Map();
+    const exitCodes = [];
+    const harnessProcess = new Proxy(isolatedProcess, {
+        get(target, key) {
+            if (key === "platform" && platform) return platform;
+            if (key === "env" && cliEnv) return cliEnv;
+            if (key === "getuid" && platform && typeof process.getuid !== "function") return () => 1;
+            if (key === "exit" && captureLifecycle) return (code) => { exitCodes.push(code); };
+            if (key === "once" && captureLifecycle) return (event, listener) => {
+                if (event === "disconnect") lifecycleHandlers.set(event, listener);
+                else target.once(event, listener);
+                return harnessProcess;
+            };
+            return Reflect.get(target, key);
+        },
+    });
+    // Long timers never fire in real time during a test; hold them so tests can inspect and fire them.
+    const heldTimers = new Set();
+    const idleDelay = Number(source.match(/const VIEWER_IDLE_GRACE_MS = ([\d_]+);/)[1].replaceAll("_", ""));
     const context = createContext({
-        URL, Buffer, process, console,
+        URL, Buffer, process: harnessProcess, console,
+        Date: clock ? class extends Date { static now() { return clock.now; } } : Date,
         setTimeout(callback, delay, ...args) {
-            if (delay !== 10_000) return setTimeout(callback, delay, ...args);
-            const timer = { callback, unref() {} };
-            idleTimers.add(timer);
+            if (delay < 5_000) return setTimeout(callback, delay, ...args);
+            const timer = { callback, delay, unref() {} };
+            (delay === idleDelay ? idleTimers : heldTimers).add(timer);
             return timer;
         },
         clearTimeout(timer) {
-            if (!idleTimers.delete(timer)) clearTimeout(timer);
+            if (!idleTimers.delete(timer) && !heldTimers.delete(timer)) clearTimeout(timer);
         },
         setInterval(callback) {
             const timer = { callback, unref() {} };
@@ -603,8 +672,26 @@ async function harness(t, {
     });
     await module.link(async (specifier) => {
         const exports = specifier === "@github/copilot-sdk/extension" ? sdk
-            : specifier === "./lib/app-model.mjs" ? { ...model, createAspireCliRunner: () => (stream ? { run, stream } : { run }) }
+            : specifier === "./lib/app-model.mjs" ? { ...model, createAspireCliRunner: () => (stream
+                ? { command: cliCommand, run, stream } : { command: cliCommand, run }) }
+                : specifier === "./lib/shared-stream.mjs" ? { createSharedCliRunner: (runner) => ({
+                    ...runner,
+                    ...(stream ? { stream: (args, options) => {
+                        if (args[0] !== "ps") return stream(args, options);
+                        if (psStream) {
+                            const handle = psStream(args, options);
+                            if (psReadyGate) psReadyGate.promise.then(() => options.onReady?.());
+                            else queueMicrotask(() => options.onReady?.());
+                            return handle;
+                        }
+                        queueMicrotask(() => options.onExit({
+                            code: 1, stderrTail: "Unrecognized command or argument '--follow'.",
+                        }));
+                        return { kill() {} };
+                    } } : {}),
+                }) }
                 : specifier === "./lib/workspace-discovery.mjs" ? (() => {
+                    // Tests drive AppHost file changes through controls.changeWorkspaceFiles().
                     const watchers = new Set();
                     controls.changeWorkspaceFiles = (filename = "apphost.ts") => {
                         for (const listener of [...watchers]) listener("change", filename);
@@ -634,12 +721,21 @@ async function harness(t, {
     await module.evaluate();
     const opened = new Set();
     const h = {
-        controls, calls, servers, intervals, idleTimers, attachments, canvasOpens, systemBrowserUrls, logs,
+        controls, calls, servers, intervals, idleTimers, heldTimers, attachments, canvasOpens, systemBrowserUrls, logs,
+        lifecycleHandlers, exitCodes,
         fireIdleTimers() {
             const due = [...idleTimers];
             idleTimers.clear();
             for (const timer of due) timer.callback();
         },
+        fireHeldTimer(delay) {
+            const timer = [...heldTimers, ...idleTimers].find((candidate) => candidate.delay === delay);
+            assert.ok(timer, `expected a pending ${delay}ms timer`);
+            heldTimers.delete(timer);
+            idleTimers.delete(timer);
+            timer.callback();
+        },
+        // Runs one poll tick and waits for every resulting refresh to finish.
         tick: () => Promise.all([...intervals].map((timer) => timer.callback())),
         async open(instanceId = "test", input = { viewMode: "global" }, directory = workingDirectory) {
             opened.add(instanceId);
@@ -1936,6 +2032,706 @@ test("initial describe stream reconciliation removes resources missing from a fr
     assert.equal(allNodes(state.roots).filter((node) => node.resourceName === "db").length, paths.length - 1);
 });
 
+test("ps follow applies start/stop events, is shared by panels, and lets nearby polls reuse its snapshot", async (t) => {
+    const watchers = [];
+    const running = new Map(paths.map((path, index) => [path, index + 10]));
+    let killed = 0;
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps" ? ok([...running].map(([appHostPath, appHostPid]) => ({
+            appHostPath, appHostPid, status: "running",
+        }))) : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: (args, options) => {
+            watchers.push({ args, ...options });
+            return { kill() { killed++; } };
+        },
+    });
+    const first = await h.open("first");
+    await waitUntil(async () => (await h.request(first, "/api/state")).state.status === "ready");
+    const second = await h.open("second");
+    await waitUntil(async () => (await h.request(second, "/api/state")).state.status === "ready");
+    assert.equal(watchers.length, 1);
+    assert.ok(watchers[0].args.includes("--follow"));
+    const psCalls = () => h.calls.filter(({ args }) => args[0] === "ps").length;
+    const beforePoll = psCalls();
+    await h.tick();
+    assert.equal(psCalls(), beforePoll, "a poll within half an interval of the last ps reuses its snapshot");
+
+    running.set(paths[0], 30);
+    watchers[0].onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 30, status: "running" }));
+    await delayForStream();
+    assert.equal((await h.request(first, "/api/state")).state.summary.running, 2, "a new PID replaces the previous run");
+    running.delete(paths[0]);
+    watchers[0].onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: "30", status: "stopped" }));
+    await waitUntil(async () => (await h.request(first, "/api/state")).state.summary.running === 1);
+    await waitUntil(async () => (await h.request(second, "/api/state")).state.summary.running === 1);
+    running.set(paths[0], 40);
+    watchers[0].onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 40, status: "running" }));
+    await waitUntil(async () => (await h.request(first, "/api/state")).state.summary.running === 2);
+    watchers[0].onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 10, status: "stopped" }));
+    await delayForStream();
+    assert.equal((await h.request(first, "/api/state")).state.summary.running, 2, "an old PID cannot remove a new run");
+
+    await h.action("refresh_model", {}, "first");
+    assert.ok(psCalls() > beforePoll, "explicit refresh still requests an authoritative snapshot");
+    await h.close("first");
+    assert.equal(killed, 0, "another panel still needs discovery");
+    await h.close("second");
+    assert.equal(killed, 1, "the final panel releases discovery");
+});
+
+const delayForStream = () => new Promise((done) => setTimeout(done, 250));
+
+test("ps follow replays events received during initial snapshot discovery", async (t) => {
+    const held = deferred();
+    const started = deferred();
+    let watcher;
+    let psCalls = 0;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] !== "ps") return undefined;
+            if (psCalls++) return ok([{ appHostPath: paths[1], appHostPid: 20, status: "running" }]);
+            started.resolve();
+            await held.promise;
+            return ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]);
+        },
+        stream: () => ({ kill() {} }),
+        psStream: (args, options) => { watcher = options; return { kill() {} }; },
+    });
+    const opened = await h.open();
+    await started.promise;
+    await waitUntil(() => watcher);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 10, status: "stopped" }));
+    watcher.onLine(JSON.stringify({ appHostPath: paths[1], appHostPid: 20, status: "running" }));
+    held.resolve();
+    await waitUntil(async () => (await h.request(opened, "/api/state")).state.status === "ready");
+    const state = (await h.request(opened, "/api/state")).state;
+    assert.equal(state.summary.running, 1);
+    assert.match(state.roots[0].identityHint, /checkouts-two/);
+});
+
+test("a ps event overlapping snapshot capture is reconciled when the current snapshot differs", async (t) => {
+    const held = deferred();
+    const started = deferred();
+    let watcher;
+    let psCalls = 0;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] !== "ps") return undefined;
+            if (psCalls++) return ok([]);
+            started.resolve();
+            await held.promise;
+            return ok([]);
+        },
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watcher = options; return { kill() {} }; },
+    });
+    t.after(() => held.resolve());
+    const open = await h.open();
+    await started.promise;
+    await waitUntil(() => watcher);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 10, status: "running" }));
+    held.resolve();
+    await waitUntil(async () => psCalls >= 2 && (await h.request(open, "/api/state")).state.summary.running === 0);
+});
+
+test("a conflicting running PID forces a fresh ps snapshot", async (t) => {
+    let watcher;
+    let psCalls = 0;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "ps") return undefined;
+            psCalls++;
+            return ok([{ appHostPath: paths[0], appHostPid: 20, status: "running" }]);
+        },
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watcher = options; return { kill() {} }; },
+    });
+    const open = await h.open();
+    await waitUntil(async () => (await h.request(open, "/api/state")).state.summary.running === 1);
+    const before = psCalls;
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 10, status: "running" }));
+    await h.tick();
+    assert.ok(psCalls > before, "a conflicting run cannot be trusted without another snapshot");
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 20, status: "stopped" }));
+    await waitUntil(async () => (await h.request(open, "/api/state")).state.summary.running === 0);
+});
+
+test("one AppHost path stays running until each of its ps processes stops", async (t) => {
+    let watcher;
+    const running = new Map([[10, paths[0]]]);
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps" ? ok([...running].map(([appHostPid, appHostPath]) => ({
+            appHostPath, appHostPid, status: "running",
+        }))) : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watcher = options; return { kill() {} }; },
+    });
+    const open = await h.open();
+    const summary = async () => (await h.request(open, "/api/state")).state.summary.running;
+    await waitUntil(async () => await summary() === 1);
+    running.set(11, paths[0]);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 11, status: "running" }));
+    await delayForStream();
+    assert.equal(await summary(), 1, "two processes for one path are one running AppHost");
+    running.delete(11);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 11, status: "stopped" }));
+    await delayForStream();
+    assert.equal(await summary(), 1, "stopping one process keeps the path running while another remains");
+    running.delete(10);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 10, status: "stopped" }));
+    await waitUntil(async () => await summary() === 0);
+});
+
+test("a ps follow event reaches the canvas over SSE without a state request", async (t) => {
+    let watcher;
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps"
+            ? ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]) : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watcher = options; return { kill() {} }; },
+    });
+    const open = await h.open();
+    await waitUntil(async () => (await h.request(open, "/api/state")).state.summary.running === 1);
+    const events = await sse(h, open);
+    await events.waitFor((event) => event.type === "state" && event.state.summary.running === 1);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[1], appHostPid: 20, status: "running" }));
+    const { state } = await events.waitFor((event) => event.type === "state" && event.state.summary.running === 2);
+    assert.ok(state.roots.some((root) => /checkouts-two/.test(root.identityHint)));
+});
+
+test("a surviving panel keeps events from a seed started by a closed panel", async (t) => {
+    const held = deferred();
+    const started = deferred();
+    let watcher;
+    let psCalls = 0;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] !== "ps") return undefined;
+            if (psCalls++) return ok([]);
+            started.resolve();
+            await held.promise;
+            return ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]);
+        },
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watcher = options; return { kill() {} }; },
+    });
+    await h.open("first");
+    await started.promise;
+    const second = await h.open("second");
+    await nextTurn();
+    await h.close("first");
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 10, status: "stopped" }));
+    held.resolve();
+    await waitUntil(async () => (await h.request(second, "/api/state")).state.summary.running === 0);
+    watcher.onLine(JSON.stringify({ appHostPath: paths[1], appHostPid: 20, status: "running" }));
+    await waitUntil(async () => (await h.request(second, "/api/state")).state.summary.running === 1);
+});
+
+test("authoritative ps snapshots capture in order across panels", async (t) => {
+    const gates = [deferred(), deferred()];
+    const starts = [deferred(), deferred()];
+    let gated = false;
+    let calls = 0;
+    const running = [{ appHostPath: paths[0], appHostPid: 10, status: "running" }];
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] !== "ps") return undefined;
+            if (!gated) return ok(running);
+            const index = calls++;
+            starts[index].resolve();
+            return ok(await gates[index].promise);
+        },
+        stream: () => ({ kill() {} }),
+        psStream: () => ({ kill() {} }),
+    });
+    const first = await h.open("first");
+    const second = await h.open("second");
+    t.after(() => { gates[0].resolve(running); gates[1].resolve([]); });
+    await waitUntil(async () => (await h.request(first, "/api/state")).state.summary.running === 1
+        && (await h.request(second, "/api/state")).state.summary.running === 1);
+    gated = true;
+    const older = h.action("refresh_model", {}, "first");
+    await starts[0].promise;
+    const newer = h.action("refresh_model", {}, "second");
+    await new Promise((done) => setTimeout(done, 100));
+    assert.equal(calls, 1, "the second capture must wait for the first");
+    gates[0].resolve(running);
+    await starts[1].promise;
+    gates[1].resolve([]);
+    await newer;
+    await older;
+    await waitUntil(async () => (await h.request(first, "/api/state")).state.summary.running === 0
+        && (await h.request(second, "/api/state")).state.summary.running === 0);
+});
+
+test("a failed ps refresh cannot revive a cached success", async (t) => {
+    const h = await harness(t, {
+        stream: () => ({ kill() {} }),
+        psStream: () => ({ kill() {} }),
+    });
+    const open = await h.open();
+    await waitUntil(async () => (await h.request(open, "/api/state")).state.status === "ready");
+    h.controls.failPs = true;
+    assert.equal((await h.action("refresh_model")).stale, true);
+    const before = h.calls.filter(({ args }) => args[0] === "ps").length;
+    assert.equal((await h.request(open, "/api/state")).state.stale, true);
+    assert.ok(h.calls.filter(({ args }) => args[0] === "ps").length > before);
+    h.controls.failPs = false;
+    assert.equal((await h.request(open, "/api/state")).state.stale, false);
+});
+
+test("cwd-dependent CLI resolution does not reuse another workspace's ps snapshot", async (t) => {
+    const firstDirectory = process.cwd();
+    const secondDirectory = join(firstDirectory, "another-workspace");
+    const h = await harness(t, {
+        platform: "linux", cliCommand: "./bin/aspire",
+        cliOverride: (args, options) => args[0] === "ps"
+            ? options.cwd === firstDirectory
+                ? ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }])
+                : fail("Aspire executable is unavailable in this workspace")
+            : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: () => ({ kill() {} }),
+    });
+    const first = await h.open("first", { viewMode: "global" }, firstDirectory);
+    await waitUntil(async () => (await h.request(first, "/api/state")).state.summary.running === 1);
+    const second = await h.open("second", { viewMode: "global" }, secondDirectory);
+    const state = (await h.request(second, "/api/state")).state;
+    assert.equal(state.status, "error");
+    assert.match(state.error, /unavailable/);
+});
+
+test("an absolute CLI with a relative PATH does not reuse another workspace's ps snapshot", async (t) => {
+    const firstDirectory = process.cwd();
+    const secondDirectory = join(firstDirectory, "another-workspace");
+    const h = await harness(t, {
+        platform: "linux", cliCommand: "/opt/aspire", cliEnv: { PATH: "/usr/bin:relative-bin" },
+        cliOverride: (args, options) => args[0] === "ps"
+            ? options.cwd === firstDirectory
+                ? ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }])
+                : fail("Aspire executable is unavailable in this workspace")
+            : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: () => ({ kill() {} }),
+    });
+    const first = await h.open("first", { viewMode: "global" }, firstDirectory);
+    await waitUntil(async () => (await h.request(first, "/api/state")).state.summary.running === 1);
+    const second = await h.open("second", { viewMode: "global" }, secondDirectory);
+    const state = (await h.request(second, "/api/state")).state;
+    assert.equal(state.status, "error");
+    assert.match(state.error, /unavailable/);
+});
+
+test("a successful stop refreshes discovery even when the follow event is missed", async (t) => {
+    let running = true;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] === "ps") return ok(running ? [{ appHostPath: paths[0], appHostPid: 10, status: "running" }] : []);
+            if (args[0] === "stop") { running = false; return ok({}); }
+            return undefined;
+        },
+        stream: () => ({ kill() {} }),
+        psStream: () => ({ kill() {} }),
+    });
+    const open = await h.open();
+    const initial = (await h.request(open, "/api/state")).state;
+    assert.equal(initial.summary.running, 1);
+    const result = await h.request(open, "/api/apphost-operation", {
+        appHostId: initial.roots[0].appHostId, operation: "stop",
+    });
+    assert.equal(result.ok, true);
+    assert.equal((await h.request(open, "/api/state")).state.summary.running, 0);
+});
+
+test("provider IPC disconnect waits for an in-flight deployment", async (t) => {
+    const started = deferred();
+    const release = deferred();
+    t.after(() => release.resolve());
+    const h = await harness(t, {
+        captureLifecycle: true,
+        cliOverride: async (args) => {
+            if (args[0] === "ps") return ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]);
+            if (args[0] === "deploy") {
+                started.resolve();
+                await release.promise;
+                return ok({});
+            }
+            return undefined;
+        },
+        stream: () => ({ kill() {} }),
+        psStream: () => ({ kill() {} }),
+    });
+    const open = await h.open();
+    const initial = (await h.request(open, "/api/state")).state;
+    await waitUntil(() => h.lifecycleHandlers.has("disconnect"));
+    const deploy = h.request(open, "/api/apphost-operation", {
+        appHostId: initial.roots[0].appHostId, operation: "deploy",
+    });
+    await started.promise;
+    h.lifecycleHandlers.get("disconnect")();
+    await nextTurn();
+    assert.deepEqual(h.exitCodes, []);
+    release.resolve();
+    assert.equal((await deploy).ok, true);
+    await waitUntil(() => h.exitCodes.length === 1);
+    assert.deepEqual(h.exitCodes, [0]);
+});
+
+test("provider IPC disconnect cancels an incomplete request body", async (t) => {
+    const started = deferred();
+    const h = await harness(t, { captureLifecycle: true });
+    const open = await h.open();
+    h.controls.requestStarted = (url) => { if (url === "/unknown") started.resolve(); };
+    const url = new URL("/unknown", open.url);
+    const request = http.request(url, { method: "POST", headers: { "content-length": 100 } });
+    request.on("error", () => {});
+    t.after(() => request.destroy());
+    request.write("{");
+    await started.promise;
+    h.lifecycleHandlers.get("disconnect")();
+    await waitUntil(() => h.exitCodes.length === 1);
+    assert.deepEqual(h.exitCodes, [0]);
+});
+
+test("provider registers IPC shutdown even when follow streams are unavailable", async (t) => {
+    const h = await harness(t, { captureLifecycle: true });
+    await h.open();
+    assert.equal(h.lifecycleHandlers.has("disconnect"), true);
+});
+
+test("provider IPC disconnect closes a panel still opening before exiting", async (t) => {
+    const gate = deferred();
+    let holdListen = false;
+    const listenGate = {
+        get promise() { return holdListen ? gate.promise : Promise.resolve(); },
+        resolve: gate.resolve,
+    };
+    const h = await harness(t, {
+        listenGate,
+        captureLifecycle: true,
+        stream: () => ({ kill() {} }),
+        psStream: () => ({ kill() {} }),
+    });
+    const first = await h.open("first");
+    await h.request(first, "/api/state");
+    await waitUntil(() => h.lifecycleHandlers.has("disconnect"));
+    holdListen = true;
+    const second = h.open("second").catch((error) => error);
+    await waitUntil(() => h.servers.length === 2);
+
+    h.lifecycleHandlers.get("disconnect")();
+    await nextTurn();
+    assert.deepEqual(h.exitCodes, []);
+    gate.resolve();
+    assert.equal((await second).code, "canvas_closed");
+    await waitUntil(() => h.exitCodes.length === 1);
+    assert.equal(h.servers.every((server) => !server.listening), true);
+    assert.deepEqual(h.exitCodes, [0]);
+});
+
+test("a stop event without a PID triggers fresh discovery", async (t) => {
+    let running = true;
+    let watcher;
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps"
+            ? ok(running ? [{ appHostPath: paths[0], appHostPid: 10, status: "running" }] : []) : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watcher = options; return { kill() {} }; },
+    });
+    const open = await h.open();
+    await waitUntil(async () => (await h.request(open, "/api/state")).state.summary.running === 1);
+    const before = h.calls.filter(({ args }) => args[0] === "ps").length;
+    running = false;
+    watcher.onLine(JSON.stringify({ appHostPath: paths[0], status: "stopped" }));
+    await waitUntil(async () => (await h.request(open, "/api/state")).state.summary.running === 0);
+    assert.ok(h.calls.filter(({ args }) => args[0] === "ps").length > before);
+});
+
+test("periodic reconciliation removes a host missed before the follow watcher attached", async (t) => {
+    const clock = { now: Date.now() };
+    const held = deferred();
+    let running = true;
+    let hold = false;
+    let psCalls = 0;
+    const h = await harness(t, {
+        clock,
+        cliOverride: async (args) => {
+            if (args[0] !== "ps") return undefined;
+            psCalls++;
+            if (hold) await held.promise;
+            return ok(running ? [{ appHostPath: paths[0], appHostPid: 10, status: "running" }] : []);
+        },
+        stream: () => ({ kill() {} }),
+        psStream: () => ({ kill() {} }),
+    });
+    const first = await h.open("first");
+    const second = await h.open("second");
+    await waitUntil(async () => (await h.request(first, "/api/state")).state.summary.running === 1
+        && (await h.request(second, "/api/state")).state.summary.running === 1);
+    const before = psCalls;
+    running = false;
+    hold = true;
+    clock.now += 30_000;
+    for (const interval of h.intervals) interval.callback();
+    await waitUntil(() => psCalls === before + 1);
+    held.resolve();
+    await waitUntil(async () => (await h.request(first, "/api/state")).state.summary.running === 0
+        && (await h.request(second, "/api/state")).state.summary.running === 0);
+    assert.equal(psCalls, before + 1, "panels share the reconciliation snapshot");
+});
+
+test("a surviving provider reconnects and receives live ps changes after its stream owner exits", async (t) => {
+    const watchers = [];
+    let psCalls = 0;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "ps") return undefined;
+            psCalls++;
+            return ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]);
+        },
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => {
+            watchers.push(options);
+            return { kill() {} };
+        },
+    });
+    const opened = await h.open();
+    const events = await sse(h, opened);
+    t.after(() => events.close());
+    await waitUntil(async () => watchers.length === 1
+        && (await h.request(opened, "/api/state")).state.summary.running === 1);
+    const before = psCalls;
+    watchers[0].onExit({ code: null, error: "The shared Aspire stream owner disconnected." });
+    await waitUntil(() => [...h.idleTimers, ...h.heldTimers].some((timer) => timer.delay === 10_000));
+    h.fireHeldTimer(10_000);
+    await waitUntil(async () => watchers.length === 2 && psCalls > before
+        && (await h.request(opened, "/api/state")).state.summary.running === 1);
+    watchers[1].onLine(JSON.stringify({ appHostPath: paths[1], appHostPid: 20, status: "running" }));
+    await waitUntil(async () => (await h.request(opened, "/api/state")).state.summary.running === 2);
+});
+
+test("closing before shared ps attachment does not launch a new discovery command", async (t) => {
+    const ready = deferred();
+    let watcher;
+    let kills = 0;
+    const h = await harness(t, {
+        stream: () => ({ kill() {} }),
+        psReadyGate: ready,
+        psStream: (args, options) => {
+            watcher = options;
+            return { kill() { kills++; } };
+        },
+    });
+    await h.open();
+    await waitUntil(() => watcher);
+    assert.equal(h.calls.length, 0, "the seed waits until the shared subscription is attached");
+    await h.close();
+    ready.resolve();
+    await delayForStream();
+    assert.equal(kills, 1);
+    assert.equal(h.calls.length, 0, "closed views must not start a delayed ps or describe");
+});
+
+test("unsupported ps follow falls back once, and idle views release the watcher", async (t) => {
+    let watcher;
+    let starts = 0;
+    let kills = 0;
+    const h = await harness(t, {
+        stream: () => ({ kill() {} }),
+        psStream: (args, options) => {
+            starts++;
+            watcher = options;
+            return { kill() { kills++; } };
+        },
+    });
+    const opened = await h.open();
+    await waitUntil(() => watcher);
+    await waitUntil(async () => (await h.request(opened, "/api/state")).state.status === "ready");
+    watcher.onExit({ code: 1, stderrTail: "Unrecognized command or argument '--follow'." });
+    const callsBefore = h.calls.filter(({ args }) => args[0] === "ps").length;
+    for (const interval of h.intervals) interval.callback();
+    await waitUntil(() => h.calls.filter(({ args }) => args[0] === "ps").length > callsBefore);
+    assert.equal(starts, 1);
+    assert.ok(h.logs.some((message) => /ps --follow is unavailable/.test(message)));
+    assert.equal(kills, 0, "an exited watcher is not killed again");
+
+    const active = await harness(t, {
+        stream: () => ({ kill() {} }),
+        psStream: () => ({ kill() { kills++; } }),
+    });
+    const activeOpen = await active.open();
+    await waitUntil(async () => (await active.request(activeOpen, "/api/state")).state.status === "ready");
+    active.fireIdleTimers();
+    assert.equal(kills, 1, "an idle canvas releases its running-host subscription");
+});
+
+test("ps follow recognizes unsupported flags reported on stdout", async (t) => {
+    let watcher;
+    let starts = 0;
+    const h = await harness(t, {
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { starts++; watcher = options; return { kill() {} }; },
+    });
+    const open = await h.open();
+    await waitUntil(async () => watcher && (await h.request(open, "/api/state")).state.status === "ready");
+    watcher.onLine("Unrecognized command or argument '--follow'. token=dummy-private");
+    watcher.onExit({ code: 1, stderrTail: "" });
+    await waitUntil(() => h.logs.some((message) => /ps --follow is unavailable/.test(message)));
+    assert.equal(starts, 1);
+    assert.doesNotMatch(JSON.stringify(h.logs), /dummy-private/);
+});
+
+test("ps follow retries without optional flags an older CLI rejects", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const watchers = [];
+    const h = await harness(t, {
+        tmpDirectory: root,
+        stream: () => ({ kill() {} }),
+        psStream: (args, options) => { watchers.push({ args, ...options }); return { kill() {} }; },
+    });
+    await h.open();
+    await waitUntil(() => watchers.length === 1);
+    assert.ok(watchers[0].args.includes("--nologo") && watchers[0].args.includes("--log-file"));
+    watchers[0].onLine("Unknown option '--nologo'.");
+    watchers[0].onExit({ code: 1 });
+    await waitUntil(() => watchers.length === 2);
+    assert.ok(!watchers[1].args.includes("--nologo"));
+    assert.ok(watchers[1].args.includes("--log-file"), "only the rejected flag is dropped");
+    watchers[1].onExit({ code: 1, stderrTail: "Unrecognized command or argument '--log-file'." });
+    await waitUntil(() => watchers.length === 3);
+    assert.ok(!watchers[2].args.includes("--log-file"));
+    assert.equal(h.heldTimers.size, 0, "flag fallbacks retry immediately instead of backing off");
+});
+
+test("a valid ps record mentioning a flag does not disable the watcher", async (t) => {
+    const watchers = [];
+    const h = await harness(t, {
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watchers.push(options); return { kill() {} }; },
+    });
+    const open = await h.open();
+    const events = await sse(h, open);
+    t.after(() => events.close());
+    await waitUntil(() => watchers.length === 1 && h.idleTimers.size === 0);
+    watchers[0].onLine(JSON.stringify({
+        appHostPath: join(process.cwd(), "unsupported --follow", "AppHost.cs"),
+        appHostPid: 10, status: "running",
+    }));
+    watchers[0].onExit({ code: 1, error: "connection lost" });
+    assert.ok(!h.logs.some((message) => message.includes("ps --follow is unavailable")));
+    h.fireHeldTimer(10_000);
+    await waitUntil(() => watchers.length === 2);
+});
+
+test("stream failure logs redact local executable paths", async (t) => {
+    let watcher;
+    const h = await harness(t, {
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watcher = options; return { kill() {} }; },
+    });
+    await h.open();
+    await waitUntil(() => watcher);
+    const executable = join(process.cwd(), "private-cli", "aspire");
+    watcher.onExit({ code: null, error: `Failed to launch ${executable}` });
+    assert.ok(h.logs.some((message) => message.includes("running-host stream disconnected")));
+    assert.ok(!h.logs.some((message) => message.includes(executable)));
+});
+
+test("ps follow restarts back off exponentially, cap at one minute, and reset after a healthy run", async (t) => {
+    const clock = { now: Date.now() };
+    const watchers = [];
+    const h = await harness(t, {
+        clock,
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => { watchers.push(options); return { kill() {} }; },
+    });
+    const opened = await h.open();
+    const events = await sse(h, opened);
+    t.after(() => events.close());
+    await waitUntil(() => watchers.length === 1 && h.idleTimers.size === 0);
+    for (const expected of [10_000, 20_000, 40_000, 60_000, 60_000]) {
+        const count = watchers.length;
+        watchers.at(-1).onExit({ code: 1, error: "synthetic failure" });
+        h.fireHeldTimer(expected);
+        await waitUntil(() => watchers.length === count + 1);
+    }
+    assert.ok(h.logs.some((message) => /running-host stream disconnected \(synthetic failure\)/.test(message)));
+
+    watchers.at(-1).onLine(JSON.stringify({ appHostPath: paths[0], status: "running" }));
+    clock.now += 5_000;
+    const count = watchers.length;
+    watchers.at(-1).onExit({ code: 1, error: "synthetic failure" });
+    h.fireHeldTimer(5_000);
+    await waitUntil(() => watchers.length === count + 1);
+});
+
+test("a released ps run keeps its log only when its process fails after release", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const watchers = [];
+    const h = await harness(t, {
+        tmpDirectory: root,
+        stream: () => ({ kill() {} }),
+        psStream: (args, options) => { watchers.push({ args, ...options }); return { kill() {} }; },
+    });
+    const logDirectory = backgroundLogDirectory(root);
+    const logOf = (watcher) => watcher.args[watcher.args.indexOf("--log-file") + 1];
+    const pendingTimers = () => h.idleTimers.size + h.heldTimers.size;
+    await h.open("first");
+    await waitUntil(() => watchers.length === 1);
+    await h.close("first");
+    await h.open("second");
+    await waitUntil(() => watchers.length === 2);
+
+    const failed = logOf(watchers[0]);
+    await writeFile(failed, "late failure");
+    const timers = pendingTimers();
+    watchers[0].onExit({ code: 1, error: "boom", afterRelease: true });
+    assert.equal(pendingTimers(), timers, "a released run's exit does not schedule a restart");
+    await waitUntil(async () => (await readdir(logDirectory)).includes(`failed-${basename(failed)}`));
+    assert.equal(watchers.length, 2, "the current run keeps streaming");
+    assert.ok(!h.logs.some((message) => /running-host stream disconnected/.test(message)));
+
+    await h.close("second");
+    await h.open("third");
+    await waitUntil(() => watchers.length === 3);
+    const stopped = logOf(watchers[1]);
+    await writeFile(stopped, "broker stop");
+    watchers[1].onExit({ code: null, cancelled: true });
+    await waitUntil(async () => !(await readdir(logDirectory)).includes(basename(stopped)));
+    assert.ok(!(await readdir(logDirectory)).includes(`failed-${basename(stopped)}`),
+        "a broker stop after release is not kept as a failure");
+});
+
+test("a released describe run keeps its log only when its process fails after release", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const watchers = [];
+    const h = await harness(t, {
+        tmpDirectory: root,
+        stream: (args, options) => { watchers.push({ args, ...options }); return { kill() {} }; },
+    });
+    const logDirectory = backgroundLogDirectory(root);
+    const logOf = (watcher) => watcher.args[watcher.args.indexOf("--log-file") + 1];
+    await h.open();
+    await waitUntil(() => watchers.length === paths.length);
+    await h.close();
+
+    const failed = logOf(watchers[0]);
+    await writeFile(failed, "late failure");
+    watchers[0].onExit({ code: 1, error: "boom", afterRelease: true });
+    await waitUntil(async () => (await readdir(logDirectory)).includes(`failed-${basename(failed)}`));
+
+    const stopped = logOf(watchers[1]);
+    await writeFile(stopped, "broker stop");
+    watchers[1].onExit({ code: null, cancelled: true });
+    await waitUntil(async () => !(await readdir(logDirectory)).includes(basename(stopped)));
+    assert.ok(!(await readdir(logDirectory)).includes(`failed-${basename(stopped)}`),
+        "a broker stop after release is not kept as a failure");
+});
+
 test("an idle workspace panel releases its workspace watcher until a view reconnects", async (t) => {
     const h = await harness(t, {
         cliOverride: (args) => args[0] === "ls" ? ok([{ path: paths[0], status: "buildable" }]) : undefined,
@@ -1998,6 +2794,46 @@ test("a workspace panel that resumes during a refresh reacquires its watcher wit
     assert.ok(h.controls.workspaceWatchers() > 0, "the resumed panel must keep watching its workspace");
 });
 
+test("a panel that resumes during a refresh rejoins the shared running-host stream", async (t) => {
+    const watchers = [];
+    let kills = 0;
+    const started = deferred();
+    const gate = deferred();
+    let gateNextPs = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] !== "ps") return undefined;
+            if (gateNextPs) {
+                gateNextPs = false;
+                started.resolve();
+                await gate.promise;
+            }
+            return ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]);
+        },
+        stream: () => ({ kill() {} }),
+        psStream: (_args, options) => {
+            watchers.push(options);
+            return { kill() { kills++; } };
+        },
+    });
+    const opened = await h.open();
+    await waitUntil(async () => watchers.length === 1
+        && (await h.request(opened, "/api/state")).state.summary.running === 1);
+    h.fireIdleTimers();
+    assert.equal(kills, 1, "the idle panel releases the running-host stream");
+    // This refresh starts while the panel is paused, so it skips the shared stream.
+    gateNextPs = true;
+    const pending = h.request(opened, "/api/state");
+    await started.promise;
+    const events = await sse(h, opened);
+    t.after(() => events.close());
+    await waitUntil(() => watchers.length === 2);
+    gate.resolve();
+    assert.equal((await pending).status, 200);
+    watchers[1].onLine(JSON.stringify({ appHostPath: paths[1], appHostPid: 20, status: "running" }));
+    await waitUntil(async () => (await h.request(opened, "/api/state")).state.summary.running === 2);
+});
+
 test("explicit refresh removes resources that a live describe stream never reports as gone", async (t) => {
     const streams = [];
     let shrunkPath = null;
@@ -2028,6 +2864,364 @@ test("explicit refresh removes resources that a live describe stream never repor
         return allNodes(state.roots).some((node) => node.resourceName === "api" && node.resource?.state === "Starting");
     });
     assert.equal(dbCount(state), paths.length - 1, "later stream upserts must not resurrect removed resources");
+});
+
+test("resource commands reconcile resources removed from a live stream", async (t) => {
+    const streams = [];
+    let removed = false;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] === "ps") return ok(paths.map((appHostPath) => ({ appHostPath, status: "running" })));
+            if (args[0] === "describe" && removed && args.includes(paths[0])) {
+                return ok({ resources: [describe([], "Running").resources[0]] });
+            }
+            return undefined;
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (args, options) => {
+            const stream = { args, ...options, reconciled: [] };
+            streams.push(stream);
+            return {
+                kill() {},
+                mark: (onStart) => { onStart(1); return 1; },
+                reconcile: (_mark, resources) => stream.reconciled.push(resources),
+            };
+        },
+    });
+    h.controls.inputs = [];
+    h.controls.loader = async () => ok([]);
+    h.controls.executor = async () => { removed = true; return ok({}); };
+    const open = await h.open();
+    await waitUntil(() => streams.length === 2);
+    for (const stream of streams) stream.onLine(JSON.stringify(describe([], "Running")));
+    const request = { ...await requestFor(h, open), arguments: {} };
+    assert.equal((await h.request(open, "/api/command-inputs", request)).ok, true);
+    const otherDescribes = () => h.calls.filter(({ args }) => args[0] === "describe" && args.includes(paths[1])).length;
+    const before = otherDescribes();
+    assert.equal((await h.request(open, "/api/command", request)).ok, true);
+    const state = (await h.request(open, "/api/state")).state;
+    const target = state.roots.find((root) => root.appHostId === request.appHostId);
+    assert.equal(allNodes([target]).some((node) => node.resourceName === "db"), false);
+    assert.deepEqual(streams.find(({ args }) => args.includes(paths[0])).reconciled.at(-1)?.map(({ name }) => name), ["api"]);
+    assert.equal(otherDescribes(), before, "the command should not redescribe another live AppHost");
+});
+
+test("a successful resource command remains successful when its refresh returns malformed data", async (t) => {
+    let malformed = false;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] === "ps") return ok([{ appHostPath: paths[0], status: "running" }]);
+            if (args[0] === "describe" && malformed) {
+                return ok({ resources: [{ name: "api", state: { toString: null, valueOf: null } }] });
+            }
+            return undefined;
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            queueMicrotask(() => options.onLine(JSON.stringify(describe([], "Running"))));
+            return { kill() {}, mark: (onStart) => { onStart(1); return 1; } };
+        },
+    });
+    h.controls.inputs = [];
+    h.controls.loader = async () => ok([]);
+    h.controls.executor = async () => { malformed = true; return ok({}); };
+    const open = await h.open();
+    const request = { ...await requestFor(h, open), arguments: {} };
+    assert.equal((await h.request(open, "/api/command-inputs", request)).ok, true);
+    const result = await h.request(open, "/api/command", request);
+    assert.equal(result.ok, true, "a completed command must not be reported as failed");
+    const state = (await h.request(open, "/api/state")).state;
+    assert.equal(state.stale, true);
+    assert.ok(state.error, "the failed refresh remains visible");
+});
+
+test("a successful resource command survives a concurrent refresh exception", async (t) => {
+    const started = deferred();
+    const release = deferred();
+    const commandStarted = deferred();
+    let failNext = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] === "ps" && failNext) {
+                started.resolve();
+                await release.promise;
+                throw new Error("Synthetic refresh exception");
+            }
+            if (args[0] === "ps") return ok([{ appHostPath: paths[0], status: "running" }]);
+            return undefined;
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            queueMicrotask(() => options.onLine(JSON.stringify(describe([], "Running"))));
+            return { kill() {}, mark: (onStart) => { onStart(1); return 1; } };
+        },
+    });
+    t.after(() => release.resolve());
+    h.controls.inputs = [];
+    h.controls.loader = async () => ok([]);
+    h.controls.executor = async () => { commandStarted.resolve(); return ok({}); };
+    const open = await h.open();
+    const request = { ...await requestFor(h, open), arguments: {} };
+    assert.equal((await h.request(open, "/api/command-inputs", request)).ok, true);
+    failNext = true;
+    const refresh = h.action("refresh_model");
+    await started.promise;
+    const command = h.request(open, "/api/command", request);
+    await commandStarted.promise;
+    await nextTurn();
+    failNext = false;
+    release.resolve();
+    const [, result] = await Promise.all([refresh, command]);
+    assert.equal(result.ok, true, "a completed command must not inherit another refresh's exception");
+    assert.ok(h.logs.some((message) => message.includes("Synthetic refresh exception")));
+});
+
+test("explicit refresh publishes its authoritative describe snapshot to the shared stream", async (t) => {
+    const streams = [];
+    let shrunkPath = null;
+    // A background refresh can also describe this AppHost, so count snapshots instead of flagging the first.
+    let describes = 0;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] === "describe" && args[args.indexOf("--apphost") + 1] === shrunkPath) {
+                describes += 1;
+                return ok({ resources: [describe().resources[0]] });
+            }
+            return undefined;
+        },
+        stream: (args, options) => {
+            const stream = { args, ...options, reconciled: [] };
+            streams.push(stream);
+            return {
+                kill() {},
+                mark: (onStart) => { const since = describes; onStart(since); return since; },
+                reconcile: (since, resources) => stream.reconciled.push({ since, resources, describes }),
+            };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => streams.length > 0);
+    const [stream] = streams;
+    stream.onLine(JSON.stringify(describe()));
+    shrunkPath = stream.args[stream.args.indexOf("--apphost") + 1];
+    await h.request(open, "/api/refresh", {});
+    const last = stream.reconciled.at(-1);
+    assert.ok(last, "the explicit refresh reconciles the shared stream");
+    assert.equal(last.since, last.describes - 1, "the mark is taken before the snapshot is requested");
+    assert.deepEqual(last.resources.map(({ name }) => name), [describe().resources[0].name],
+        "other subscribers and later replays must drop resources the snapshot no longer reports");
+});
+
+test("a stale broker replay is reconciled against the new panel's initial snapshot", async (t) => {
+    const reconciled = [];
+    let describes = 0;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] === "ps") return ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]);
+            if (args[0] === "describe") {
+                describes++;
+                return ok({ resources: [describe().resources[0]] });
+            }
+            return undefined;
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            queueMicrotask(() => {
+                options.onLine(JSON.stringify(describe()));
+                options.onReady?.();
+            });
+            return {
+                kill() {},
+                mark: (onStart) => { onStart(1); return 1; },
+                reconcile: (_mark, resources) => { reconciled.push(resources); },
+            };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => reconciled.length > 0);
+    const state = (await h.request(open, "/api/state")).state;
+    assert.ok(describes >= 2, "a replay that disagrees with the initial model is checked again");
+    assert.equal(allNodes(state.roots).some((node) => node.resourceName === "db"), false);
+    assert.deepEqual(reconciled.at(-1).map(({ name }) => name), ["api"]);
+});
+
+for (const replayCount of [0, 1]) {
+    test(`a ${replayCount ? "partial" : "missing"} broker replay is reconciled with the initial snapshot`, async (t) => {
+        const reconciled = [];
+        let describes = 0;
+        let stream;
+        const h = await harness(t, {
+            cliOverride: (args) => {
+                if (args[0] === "ps") return ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]);
+                if (args[0] === "describe") describes++;
+                return undefined;
+            },
+            psStream: () => ({ kill() {} }),
+            stream: (_args, options) => {
+                stream = options;
+                queueMicrotask(() => {
+                    for (const resource of describe().resources.slice(0, replayCount)) {
+                        options.onLine(JSON.stringify(resource));
+                    }
+                    options.onReady?.();
+                });
+                return {
+                    kill() {},
+                    mark: (onStart) => { onStart(1); return 1; },
+                    reconcile: (_mark, resources) => { reconciled.push(resources); },
+                };
+            },
+        });
+        const open = await h.open();
+        await waitUntil(() => reconciled.length > 0);
+        assert.deepEqual(reconciled.at(-1).map(({ name }) => name), ["api", "db"]);
+        const before = describes;
+        stream.onLine(JSON.stringify({ ...describe().resources[0], state: "Stopped" }));
+        await waitUntil(async () => allNodes((await h.request(open, "/api/state")).state.roots)
+            .some((node) => node.resourceName === "api" && node.resource?.state === "Stopped"));
+        assert.equal(describes, before, "live updates should not need another one-shot describe");
+    });
+}
+
+test("stale replays arriving during another AppHost's reconciliation are also reconciled", async (t) => {
+    const streams = [];
+    const secondDescribed = deferred();
+    const releaseFirst = deferred();
+    let reconciling = false;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] !== "describe") return undefined;
+            const path = args[args.indexOf("--apphost") + 1];
+            if (reconciling && path === paths[0]) await releaseFirst.promise;
+            if (reconciling && path === paths[1]) secondDescribed.resolve();
+            return ok({ resources: [describe().resources[0]] });
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (args, options) => {
+            const stream = { args, ...options, reconciled: [] };
+            streams.push(stream);
+            return {
+                kill() {},
+                mark: (onStart) => { onStart(1); return 1; },
+                reconcile: (_mark, resources) => stream.reconciled.push(resources),
+            };
+        },
+    });
+    t.after(() => releaseFirst.resolve());
+    const open = await h.open();
+    await waitUntil(() => streams.length === 2);
+    const first = streams.find(({ args }) => args.includes(paths[0]));
+    const second = streams.find(({ args }) => args.includes(paths[1]));
+    reconciling = true;
+    first.onLine(JSON.stringify(describe()));
+    first.onReady();
+    await secondDescribed.promise;
+    await nextTurn();
+    second.onLine(JSON.stringify(describe()));
+    second.onReady();
+    releaseFirst.resolve();
+
+    await waitUntil(() => second.reconciled.length > 0);
+    assert.deepEqual(second.reconciled.at(-1).map(({ name }) => name), ["api"]);
+    const state = (await h.request(open, "/api/state")).state;
+    assert.equal(allNodes(state.roots).some((node) => node.resourceName === "db"), false);
+});
+
+test("a malformed authoritative describe cannot clear the shared stream", async (t) => {
+    const streams = [];
+    let malformed;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] === "ps") return ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]);
+            if (args[0] === "describe" && malformed) return ok(malformed);
+            return undefined;
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            const stream = { ...options, reconciled: [] };
+            streams.push(stream);
+            return { kill() {}, mark: (onStart) => { onStart(1); return 1; }, reconcile: (...args) => stream.reconciled.push(args) };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => streams.length === 1);
+    streams[0].onLine(JSON.stringify(describe()));
+    for (const invalid of [{ warning: "not a resource snapshot" }, { resources: [{ error: "bad resource" }] }]) {
+        malformed = invalid;
+        const { state } = await h.request(open, "/api/refresh", {});
+        assert.equal(state.stale, true);
+        assert.ok(allNodes(state.roots).some((node) => node.resourceName === "api"));
+        assert.equal(streams[0].reconciled.length, 0);
+    }
+});
+
+test("a failed authoritative describe preserves concurrent stream updates", async (t) => {
+    const started = deferred();
+    const release = deferred();
+    let failDescribe = false;
+    let stream;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] === "ps") return ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]);
+            if (args[0] === "describe" && failDescribe) {
+                started.resolve();
+                await release.promise;
+                return fail("Describe failed");
+            }
+            return undefined;
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            stream = options;
+            return { kill() {}, mark: (onStart) => { onStart(1); return 1; }, reconcile() {} };
+        },
+    });
+    t.after(() => release.resolve());
+    const open = await h.open();
+    await waitUntil(() => stream);
+    stream.onLine(JSON.stringify(describe()));
+    failDescribe = true;
+    const refresh = h.request(open, "/api/refresh", {});
+    await started.promise;
+    stream.onLine(JSON.stringify({ ...describe().resources[0], state: "Stopped" }));
+    release.resolve();
+    const { state } = await refresh;
+    assert.equal(state.stale, true);
+    assert.equal(allNodes(state.roots).find((node) => node.resourceName === "api")?.resource?.state, "Stopped");
+});
+
+test("stream events received while a mark is acknowledged retain their broker ordering", async (t) => {
+    const markRequested = deferred();
+    const mark = deferred();
+    let stream;
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps"
+            ? ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]) : undefined,
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            stream = options;
+            return {
+                kill() {},
+                mark: (onStart) => {
+                    markRequested.resolve();
+                    return mark.promise.then((since) => { onStart(since); return since; });
+                },
+                reconcile() {},
+            };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => stream);
+    stream.onLine(JSON.stringify(describe()));
+    const refresh = h.request(open, "/api/refresh", {});
+    await markRequested.promise;
+    stream.onLine(JSON.stringify({ ...describe().resources[1], state: "Stopped" }), 5);
+    stream.onLine(JSON.stringify({ ...describe().resources[0], state: "Stopped" }), 7);
+    mark.resolve(6);
+    const { state } = await refresh;
+    const nodes = allNodes(state.roots);
+    assert.equal(nodes.find((node) => node.resourceName === "api")?.resource?.state, "Stopped");
+    assert.equal(nodes.find((node) => node.resourceName === "db")?.resource?.state, "Running");
 });
 
 test("explicit refresh keeps stream updates that arrive while other hosts reconcile", async (t) => {
@@ -2069,6 +3263,125 @@ test("explicit refresh keeps stream updates that arrive while other hosts reconc
     assert.equal(nodes.find((node) => node.resourceName === "api")?.resource?.state, "Stopped",
         "a stream update received during reconciliation must not be overwritten by the older snapshot");
     assert.equal(nodes.some((node) => node.resourceName === "db"), false, "the snapshot still drops removed resources");
+});
+
+test("a stream event overlapping snapshot capture is reconciled on the next poll", async (t) => {
+    const started = deferred();
+    const release = deferred();
+    let shrinking = false;
+    let stream;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] === "ps") return ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]);
+            if (args[0] === "describe" && shrinking) {
+                started.resolve();
+                await release.promise;
+                return ok({ resources: [describe().resources[0]] });
+            }
+            return undefined;
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            stream = options;
+            return {
+                kill() {},
+                mark: async (onStart) => { await onStart(1); return 1; },
+                reconcile() {},
+            };
+        },
+    });
+    t.after(() => release.resolve());
+    const open = await h.open();
+    await waitUntil(() => stream);
+    stream.onLine(JSON.stringify(describe()));
+    shrinking = true;
+    const refresh = h.request(open, "/api/refresh", {});
+    await started.promise;
+    stream.onLine(JSON.stringify({ ...describe().resources[1], state: "Stopped" }), 2);
+    release.resolve();
+    const { state } = await refresh;
+    assert.ok(allNodes(state.roots).some((node) => node.resourceName === "db"),
+        "the overlapping event is retained until its order is known");
+    await h.tick();
+    assert.equal(allNodes((await h.request(open, "/api/state")).state.roots)
+        .some((node) => node.resourceName === "db"), false);
+});
+
+test("a surviving panel reconciles when another subscriber reports an overlapping capture", async (t) => {
+    const streams = [];
+    let removed = false;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] === "ps") return ok([{ appHostPath: paths[0], status: "running" }]);
+            if (args[0] === "describe" && removed) return ok({ resources: [describe().resources[0]] });
+            return undefined;
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            streams.push(options);
+            return { kill() {}, mark: (onStart) => { onStart(1); return 1; }, reconcile() {} };
+        },
+    });
+    await h.open("first");
+    await waitUntil(() => streams.length === 1);
+    const second = await h.open("second");
+    await waitUntil(() => streams.length === 2);
+    for (const stream of streams) stream.onLine(JSON.stringify(describe()));
+    removed = true;
+    streams[1].onReconciliationRequired();
+    await h.close("first");
+    const before = h.calls.filter(({ args }) => args[0] === "describe").length;
+    await h.tick();
+    assert.ok(h.calls.filter(({ args }) => args[0] === "describe").length > before);
+    const state = (await h.request(second, "/api/state")).state;
+    assert.equal(allNodes(state.roots).some((node) => node.resourceName === "db"), false);
+});
+
+test("an overflowing reconciliation buffer preserves live state and retries", async (t) => {
+    const started = deferred();
+    const release = deferred();
+    const reconciled = [];
+    let holding = false;
+    let stream;
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] === "ps") return ok([{ appHostPath: paths[0], appHostPid: 10, status: "running" }]);
+            if (args[0] === "describe" && holding) {
+                started.resolve();
+                await release.promise;
+                holding = false;
+                return ok(describe(baseInputs, "Running"));
+            }
+            if (args[0] === "describe") return ok(describe(baseInputs, "Stopped"));
+            return undefined;
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            stream = options;
+            return {
+                kill() {},
+                mark: async (onStart) => { await onStart(1); return 1; },
+                reconcile: (_mark, resources) => reconciled.push(resources),
+            };
+        },
+    });
+    t.after(() => release.resolve());
+    const open = await h.open();
+    await waitUntil(() => stream);
+    stream.onLine(JSON.stringify(describe()));
+    holding = true;
+    const refresh = h.request(open, "/api/refresh", {});
+    await started.promise;
+    const padding = "x".repeat(512 * 1024);
+    for (let i = 0; i < 10; i++) {
+        stream.onLine(JSON.stringify({ ...describe().resources[0], state: "Stopped", padding, update: i }), i + 2);
+    }
+    release.resolve();
+    const { state } = await refresh;
+    assert.equal(allNodes(state.roots).find((node) => node.resourceName === "api")?.resource?.state, "Stopped");
+    assert.equal(reconciled.length, 0, "an incomplete event buffer cannot update the broker");
+    await h.tick();
+    assert.ok(reconciled.length > 0, "the next poll retries reconciliation");
 });
 
 test("explicit refresh that overlaps a poll still reconciles streamed hosts", async (t) => {
@@ -2136,8 +3449,9 @@ test("a describe stream that fails after data falls back to one-shot describe", 
 
 test("a stream failure during refresh queues a fresh one-shot model", async (t) => {
     const streams = [];
-    const describeStarted = deferred();
     const releaseDescribe = deferred();
+    t.after(() => releaseDescribe.resolve());
+    let describeStarted = false;
     let heldPath = null;
     let holdDescribe = false;
     let describeState = "Running";
@@ -2145,7 +3459,7 @@ test("a stream failure during refresh queues a fresh one-shot model", async (t) 
         cliOverride: async (args) => {
             if (holdDescribe && args[0] === "describe"
                 && args[args.indexOf("--apphost") + 1] === heldPath) {
-                describeStarted.resolve();
+                describeStarted = true;
                 await releaseDescribe.promise;
                 return ok(describe(baseInputs, describeState));
             }
@@ -2169,7 +3483,7 @@ test("a stream failure during refresh queues a fresh one-shot model", async (t) 
     heldPath = waitingStream.args[waitingStream.args.indexOf("--apphost") + 1];
     holdDescribe = true;
     [...h.intervals][0].callback();
-    await describeStarted.promise;
+    await waitUntil(() => describeStarted);
 
     describeState = "Stopped";
     h.controls.state = "Stopped";
@@ -2185,6 +3499,132 @@ test("a stream failure during refresh queues a fresh one-shot model", async (t) 
         return allNodes(state.roots).filter((node) => node.resourceName === "api"
             && node.resource?.state === "Stopped").length === paths.length;
     });
+});
+
+test("a failed describe retains the latest model when its stream exits", async (t) => {
+    let stream;
+    let hold = false;
+    let started = false;
+    let failing = false;
+    const release = deferred();
+    t.after(() => release.resolve());
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] === "ps") return ok([{ appHostPath: paths[0], status: "running" }]);
+            if (args[0] === "describe" && hold) {
+                started = true;
+                await release.promise;
+                return fail("describe unavailable");
+            }
+            if (args[0] === "describe" && failing) return fail("describe unavailable");
+            return undefined;
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            stream = options;
+            return { kill() {}, mark: (onStart) => { onStart(1); return 1; } };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => stream);
+    stream.onLine(JSON.stringify(describe(baseInputs, "Starting")));
+    await waitUntil(async () => allNodes((await h.request(open, "/api/state")).state.roots)
+        .some((node) => node.resourceName === "api" && node.resource?.state === "Starting"));
+    hold = true;
+    const refresh = h.action("refresh_model");
+    await waitUntil(() => started);
+    stream.onExit({ code: 1 });
+    hold = false;
+    failing = true;
+    release.resolve();
+    await refresh;
+    const state = (await h.request(open, "/api/state")).state;
+    assert.equal(state.stale, true);
+    assert.ok(allNodes(state.roots).some((node) => node.resourceName === "api"
+        && node.resource?.state === "Starting"), "the last live model remains visible");
+});
+
+test("an exited stream cannot mask later successful polling", async (t) => {
+    let stream;
+    let hold = false;
+    let started = false;
+    const release = deferred();
+    t.after(() => release.resolve());
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] === "ps") return ok([{ appHostPath: paths[0], status: "running" }]);
+            if (args[0] === "describe" && hold) {
+                started = true;
+                await release.promise;
+                return ok(describe(baseInputs, "Stopped"));
+            }
+            return undefined;
+        },
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            stream = options;
+            return { kill() {}, mark: (onStart) => { onStart(1); return 1; } };
+        },
+    });
+    const open = await h.open();
+    await waitUntil(() => stream);
+    stream.onLine(JSON.stringify(describe()));
+    hold = true;
+    const refresh = h.action("refresh_model");
+    await waitUntil(() => started);
+    stream.onExit({ code: 1 });
+    hold = false;
+    h.controls.state = "Stopped";
+    release.resolve();
+    await refresh;
+    h.controls.state = "Starting";
+    await h.tick();
+    const state = (await h.request(open, "/api/state")).state;
+    assert.ok(allNodes(state.roots).some((node) => node.resourceName === "api"
+        && node.resource?.state === "Starting"), "polling must replace the exited stream's snapshot");
+});
+
+test("closing a panel waiting for a describe mark does not start another describe", async (t) => {
+    const mark = deferred();
+    let stream;
+    let marking = false;
+    t.after(() => mark.resolve(null));
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps"
+            ? ok([{ appHostPath: paths[0], status: "running" }]) : undefined,
+        psStream: () => ({ kill() {} }),
+        stream: (_args, options) => {
+            stream = options;
+            return {
+                kill() { mark.resolve(null); },
+                mark() { marking = true; return mark.promise; },
+            };
+        },
+    });
+    await h.open();
+    await waitUntil(() => stream);
+    stream.onLine(JSON.stringify(describe()));
+    const refresh = h.action("refresh_model");
+    await waitUntil(() => marking);
+    const before = h.calls.filter(({ args }) => args[0] === "describe").length;
+    await Promise.all([h.close(), refresh]);
+    assert.equal(h.calls.filter(({ args }) => args[0] === "describe").length, before);
+});
+
+test("idle pause cancels discovery waiting for the ps stream to attach", async (t) => {
+    const ready = deferred();
+    let attached = false;
+    t.after(() => ready.resolve());
+    const h = await harness(t, {
+        psReadyGate: ready,
+        psStream: () => { attached = true; return { kill() {} }; },
+        stream: () => ({ kill() {} }),
+    });
+    await h.open();
+    await waitUntil(() => attached);
+    h.fireIdleTimers();
+    await new Promise((done) => setTimeout(done, 100));
+    assert.equal(h.calls.filter(({ args }) => ["ps", "describe"].includes(args[0])).length, 0);
 });
 
 test("failed background logs are kept under a bounded prefix without touching active logs", async (t) => {
