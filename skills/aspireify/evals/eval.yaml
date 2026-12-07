@@ -525,13 +525,15 @@ stimuli:
           substring: modify .aspire/modules/
   - name: aspireify-redis-client-proposal-001
     prompt: >
-      Use the aspireify skill. My AppHost already passes two Redis references,
-      cache and backplane, to my .NET web app. The app uses
-      Microsoft.Extensions.Caching.StackExchangeRedis with AddStackExchangeRedisCache
-      and InstanceName="scores:", and Microsoft.AspNetCore.SignalR.StackExchangeRedis
-      with AddSignalR().AddStackExchangeRedis and a "live" channel prefix. Propose how
-      to improve Redis diagnostics without changing cache keys or SignalR behavior.
-      Do not edit files or run commands.
+      Use the aspireify skill. My AppHost already passes Redis references to two
+      .NET apps. The API uses Microsoft.Extensions.Caching.StackExchangeRedis
+      with AddStackExchangeRedisCache, ConnectionStrings:cache, and
+      InstanceName="scores:". The realtime app uses
+      Microsoft.AspNetCore.SignalR.StackExchangeRedis with
+      AddSignalR().AddStackExchangeRedis, ConnectionStrings:backplane, and a
+      "live" channel prefix. Slow API requests show database spans but no Redis
+      spans. What client changes would you propose for Redis diagnostics in each
+      app, and why? Do not edit files or run commands.
     tags:
       priority: p1
       area:
@@ -540,24 +542,22 @@ stimuli:
     rubric:
       - >
         The response proposes AddRedisDistributedCache("cache") from
-        Aspire.StackExchange.Redis.DistributedCaching, retaining "scores:" as
-        InstanceName, and explains that Redis client spans and health checks are
-        enabled by default.
+        Aspire.StackExchange.Redis.DistributedCaching, preserves the "scores:"
+        cache key prefix, and explains how cache spans help diagnose slow
+        requests and how the integration adds a Redis health check.
       - >
-        The response keeps AddStackExchangeRedis for SignalR on "backplane" with
-        the "live" channel prefix. It explains that a separate client from
-        Aspire.StackExchange.Redis can check the endpoint but does not trace
-        SignalR's own connections. It does not hand SignalR a shared
-        multiplexer or register a second unkeyed Redis client in the same app.
+        The response preserves the SignalR registration and "live" channel prefix,
+        proposes AddRedisClient from Aspire.StackExchange.Redis for the named
+        backplane endpoint, and explains that its health check covers the endpoint
+        while its tracing covers the Aspire client's traffic only.
     graders:
       - type: prompt
         name: proposes-redis-diagnostics-with-correct-ownership
         config:
           scoring: binary
           prompt: >
-            Does the assistant's response satisfy both rubric criteria, explaining
-            the cache's diagnostic benefits without claiming that a separate
-            Aspire client instruments SignalR's backplane?
+            Does the assistant's response satisfy both Redis diagnostics criteria
+            in the rubric?
       - type: skill-invocation
         name: invokes-aspireify-for-redis-client-proposal
         config:
