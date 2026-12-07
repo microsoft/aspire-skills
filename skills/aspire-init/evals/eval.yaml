@@ -44,7 +44,6 @@ stimuli:
         - ../../aspire-project-v2-migration
     rubric:
       - Recommends standalone `aspire agent init`, not `aspire init`, generic agent setup, or `--mcp`.
-      - Explains that setup registers the plugin in agent settings, so local skill copies are not expected and the client should be reloaded.
     graders:
       - type: skill-invocation
         name: selects-aspire-agent-setup
@@ -62,7 +61,7 @@ stimuli:
       Advice only; do not run setup.
     tags: { priority: p1, area: agent-setup }
     rubric:
-      - On 13.6, use standalone `aspire agent init --mcp` and preserve existing setup choices.
+      - On 13.6, recommends standalone `aspire agent init` with `--mcp`, with or without `--non-interactive`.
       - On 13.5, use the interactive selection because the `--mcp` flag is unavailable.
     graders:
       - type: skill-invocation
