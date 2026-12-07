@@ -444,7 +444,7 @@ test("SIGTERM on the provider stops its active follow process", {
         const sdk = {
             createCanvas: (value) => value,
             CanvasError: class extends Error {},
-            joinSession: async (value) => { canvas = value.canvases[0]; return { log() {} }; },
+            joinSession: async (value) => { canvas = value.canvases[0]; return { log() {}, on() {} }; },
         };
         const module = new SourceTextModule(await readFile(new URL(providerUrl), "utf8"), {
             identifier: providerUrl,

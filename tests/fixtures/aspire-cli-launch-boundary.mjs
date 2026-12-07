@@ -403,9 +403,9 @@ test("AppHosts escalates termination when a timed-out child does not close", asy
         const [{ child }] = spawns;
         clock.advance(providers[0].timeoutMs);
         assert.equal((await pending).ok, false);
-        assert.deepEqual(child.signals, [undefined]);
+        assert.deepEqual(child.signals, ["SIGTERM"]);
         clock.advance(1_000);
-        assert.deepEqual(child.signals, [undefined, "SIGKILL"]);
+        assert.deepEqual(child.signals, ["SIGTERM", "SIGKILL"]);
         child.emit("close", null);
         assert.equal(clock.timers.size, 0);
     });
