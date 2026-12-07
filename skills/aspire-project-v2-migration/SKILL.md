@@ -3,7 +3,7 @@ name: aspire-project-v2-migration
 description: >-
   **WORKFLOW SKILL** - Safely migrates eligible Aspire 13.6+ AppHosts from legacy
   ProjectResource APIs to experimental DotnetProjectResource APIs after a
-  per-resource assessment and explicit approval of exact edits.
+  per-resource assessment and explicit edit approval.
   USE FOR: assess or migrate existing AddProject, addProject, AddCSharpApp,
   addCSharpApp, or AddBlazorGateway resources to Project v2; migrate
   ProjectResource to DotnetProjectResource; clean up the resulting obsolete
@@ -27,11 +27,10 @@ Migrate supported legacy .NET project resources to the experimental
 This skill first applies to AppHosts targeting **Aspire 13.6 or newer**.
 
 > **Approval boundary:** A request such as "migrate to Project v2" authorizes an
-> assessment, not edits. Always show the user the exact per-resource and per-file
-> plan before editing. Explicit advance approval counts for edits within its stated
-> scope, even if it did not enumerate them. For example, advance approval for
-> AppHost source and package-reference edits does not cover application code or
-> project-reference cleanup.
+> assessment, not edits. Present the exact per-resource and per-file plan before
+> editing. Explicit advance approval counts for edits within its stated scope.
+> Approval for AppHost source and package references does not cover application
+> code, project-reference cleanup, preparation, or validation.
 
 ## Hard gates
 
@@ -72,8 +71,8 @@ user says they maintain it. Use this skill, tell the user the copy is stale, and
 Keep the assessment read-only in the application workspace. Inspect source and
 already-resolved metadata; do not restore, build, run, or regenerate SDK files
 before approval, even for capability discovery. If preparation is necessary to
-verify eligibility or APIs, describe it and obtain separate approval for any
-preparation not explicitly authorized in advance.
+verify eligibility or APIs, describe that prerequisite and request approval for
+it rather than silently modifying the workspace.
 
 Inspect the selected AppHost and every legacy candidate:
 
@@ -108,25 +107,25 @@ label as proof of the installed API.
 
 Read and follow the
 [restore preparation, probe, and failure rules](references/compatibility-and-validation.md#bounded-unchanged-apphost-restore)
-before checking or requesting restore approval.
+before requesting restore approval.
 
-1. Require bounded preparation approval for restoring the **unchanged exact AppHost once**.
+1. Request bounded preparation approval for restoring the **unchanged exact AppHost once**.
    Include npm integration-host program execution and its runtime effects, or
-   require verified isolation, before restore or probe. Keep the assessment
-   read-only if any required scope is not already approved.
+   require verified isolation, before restore or probe.
+   Keep the assessment read-only while waiting.
 2. After approval, run that exact restore once. If it fails, stop and include
    the exact command, working directory, exit code, and actual diagnostic in
    your response.
 3. On success, inspect the resolved integration graph and generated API read-only
    within the user's permitted scope. A successful restore is not capability proof.
-   If `Aspire.Hosting.Dotnet` is absent, require a
+   If `Aspire.Hosting.Dotnet` is absent, request a
    separately approved capability probe in a disposable copy; in any handback or
    offline plan, state explicitly that this probe requires separate approval and
    never add the integration in place.
 4. Require the resolved `addDotnetProject(name, path, options?)` with flat `DotnetProjectOptions`
    and every other needed capability. Missing/older APIs remain a capability stop.
    Once verified, return to **Classify and propose** (workflow step 2) for the exact
-   per-resource/per-file plan and check migration-edit approval.
+   per-resource/per-file plan.
 
 Preparation approval is not migration-edit, application-runtime, or publish approval. Run only
 the approved preparation; never hand-edit generated modules or upgrade implicitly.
@@ -156,10 +155,8 @@ Explain:
 - Exactly which files and resource subset would change and which legacy resources
   would remain.
 
-If explicit approval covers the entire plan, proceed after presenting it without
-asking again. Otherwise, pause before editing and request approval for the
-uncovered changes. Do not silently drop them and migrate a "safe-looking" subset;
-apply a subset only if explicitly approved and the plan identifies what will stay.
+Do not migrate a "safe-looking" subset until the subset and retained resources
+are explicitly approved.
 
 For a Blazor gateway, approval of the API replacement or "Dockerfile to SDK"
 switch alone is not approval of an implicit framework, base-image, or process-user
@@ -182,9 +179,10 @@ it must explicitly ask the user to choose gateway bounded discovery or gateway
 retention plus owned publishing-policy review. Never end with only API-edit
 approval while the gateway is still decision-required.
 
-When approval is missing, end the assessment with an explicit request for it.
-Use the host's user-question tool when available and wait for an answer before
-editing. An unavailable user is not approval.
+If explicit approval covers the plan, proceed without asking again. Otherwise,
+explicitly ask for approval of the uncovered changes. Use the host's
+user-question tool when available and wait for the answer before editing.
+An unavailable user is not approval.
 
 After approval, capture the legacy behavior in a disposable copy when validation
 is authorized and feasible. Use the same qualified toolchain before and after;
@@ -249,7 +247,7 @@ build-environment properties.
 
 ### 6. Validate and report
 
-After editing, run only authorized validation stages:
+After approved edits:
 
 1. Restore/build through repository conventions.
 2. Start the exact AppHost with `aspire start --non-interactive --isolated
@@ -259,8 +257,8 @@ After editing, run only authorized validation stages:
 4. Validate preserved names, paths, arguments, environment, endpoints, references,
    waits, replicas, launch profiles, and publishing intent.
 5. Separate compile, local-run, generated publish artifacts, and image-build
-   evidence. `aspire publish` is not proof that an image was built. Never push
-   images or deploy as an implicit check.
+   evidence. `aspire publish` is not proof that an image was built. Run only the
+   authorized validation stages; never push images or deploy as an implicit check.
    Do not claim unexecuted, skipped, or unavailable checks passed.
    For approved gateway image changes, verify the exact accepted target contract
    and unchanged behavior separately. Report the intentional differences, not

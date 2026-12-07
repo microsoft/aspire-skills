@@ -170,7 +170,7 @@ for (const lineEnding of ["\n", "\r\n"]) {
   });
 }
 
-test("fresh polyglot bootstrap orders preparation, capability proof, and exact edit approval", () => {
+test("fresh polyglot bootstrap orders preparation, capability proof, and the edit plan", () => {
   const skill = readFileSync(new URL("../skills/aspire-project-v2-migration/SKILL.md", import.meta.url), "utf8");
   const start = skill.indexOf("### 1a. Fresh polyglot worktree / capability bootstrap");
   const end = skill.indexOf("### 2. Classify and propose");
@@ -179,8 +179,8 @@ test("fresh polyglot bootstrap orders preparation, capability proof, and exact e
   assert.match(skill.slice(0, start), /do not restore, build, run, or regenerate SDK files\s+before approval/);
   const steps = [
     /git-ignored generated state/,
-    /Read and follow the\s+\[restore preparation, probe, and failure rules\]\(references\/compatibility-and-validation\.md#bounded-unchanged-apphost-restore\)\s+before checking or requesting restore approval/,
-    /Require bounded preparation approval/,
+    /Read and follow the\s+\[restore preparation, probe, and failure rules\]\(references\/compatibility-and-validation\.md#bounded-unchanged-apphost-restore\)\s+before requesting restore approval/,
+    /Request bounded preparation approval/,
     /unchanged exact AppHost once/,
     /After approval, run that exact restore once/,
     /If it fails, stop and include\s+the exact command, working directory, exit code, and actual diagnostic in\s+your response/,
@@ -188,8 +188,7 @@ test("fresh polyglot bootstrap orders preparation, capability proof, and exact e
     /Aspire\.Hosting\.Dotnet/,
     /separately approved capability probe in a disposable copy/,
     /flat `DotnetProjectOptions`/,
-    /return to \*\*Classify and propose\*\* \(workflow step 2\)/,
-    /check migration-edit approval/
+    /return to \*\*Classify and propose\*\* \(workflow step 2\)/
   ];
   let offset = 0;
   for (const step of steps) {

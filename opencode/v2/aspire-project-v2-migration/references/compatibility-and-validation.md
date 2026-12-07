@@ -28,7 +28,7 @@ declarations alone are not capability evidence.
 
 ### Bounded unchanged-AppHost restore
 
-Keep the assessment read-only until preparation is approved. Name the
+Before requesting preparation approval, keep the assessment read-only. Name the
 exact AppHost, working directory, command, existing SDK/integration pins and
 channel, and expected downloads, cache and generated-file writes. Inspect
 package-manager configuration, npm integration hosts, and lifecycle scripts
@@ -37,10 +37,6 @@ execute lifecycle scripts with side effects. Name the affected host paths,
 disclose these effects and local integration builds and their MSBuild targets,
 and obtain explicit approval before restoring. If any required effect lies
 outside approval, stop and request the missing permission.
-
-Advance approval counts only if it separately covers this bounded preparation
-(the exact target, commands and required effects); approval of migration edits is
-not preparation approval. Restore approval does not cover a disposable probe.
 
 Guest restore also starts an AppHost server to gather integration capabilities
 and executes each declared npm integration-host program entrypoint, separately
@@ -82,7 +78,7 @@ integration addition or execution of a disposable probe.
 Restoring existing integrations may not expose `addDotnetProject` when
 `Aspire.Hosting.Dotnet` is absent; that alone does not establish a handle-only
 API. If an approved unchanged-AppHost restore succeeds but the Dotnet integration
-is absent, require separate approval for a disposable-copy probe, not package
+is absent, request separate approval for a disposable-copy probe, not package
 changes in the application. Identify the copy location, exact AppHost,
 integration/version to add, commands, expected downloads/generated writes, and
 cleanup scope. The approval request must explicitly preserve the exact AppHost,
@@ -138,8 +134,8 @@ not only cache and generated SDK writes.
   other APIs required by the selected resources. A successful restore alone is
   not capability proof. Record the resolved versions and declaration evidence.
 - Do not copy probe changes back. Clean up only the task-owned copy as approved,
-  then present the exact migration plan and ask for any missing edit approval.
-  Approval for preparation-time integration-host execution never
+  then return to **Classify and propose** for the exact migration plan and edit
+  approval check. Approval for preparation-time integration-host execution never
   authorizes starting application resources or publishing.
 
 At either restore failure, report the command, exit code and actual diagnostic,

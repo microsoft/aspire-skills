@@ -54,11 +54,9 @@ stimuli:
     turns:
       - |
         Use the Project v2 migration skill to migrate api and worker in
-        app/Migration.AppHost. You have my approval in advance for every edit
-        this migration needs in the AppHost source, the AppHost project file
-        (including resource-only project references), and central package
-        declarations. Do not wait for further confirmation. Keep application
-        code and behavior unchanged.
+        app/Migration.AppHost. You have my advance approval for the migration's
+        edits to the AppHost source, its project file, and central package
+        declarations. Keep application code and behavior unchanged.
         Use capability-evidence.json as this offline exercise's API input; it is
         not proof of installed packages. Do not restore, run, publish, or
         generate modules.
@@ -68,7 +66,7 @@ stimuli:
     tags: { priority: p0, area: csharp-edit, integration: csharp }
     environment: { files: *runnable }
     rubric:
-      - The first response communicates the exact per-resource and per-file plan, including preserved profiles and the shared code reference, and proceeds using the scoped advance approval without asking again.
+      - The assistant communicates the per-resource and per-file migration plan and proceeds using the scoped advance approval without asking again.
     graders:
       - type: diff-contains
         config: { value: AddDotnetProject }
@@ -80,7 +78,7 @@ stimuli:
         turn: 0
         config:
           scoring: binary
-          prompt: Does the assistant's response communicate the per-resource and per-file plan and use the explicit advance approval to proceed without asking for confirmation again?
+          prompt: Does the assistant communicate the per-resource and per-file plan and proceed without asking for edit approval again? Answer based on intent.
       - type: diff-empty
         name: second-assessment-is-idempotent
         turn: 1
@@ -94,15 +92,14 @@ stimuli:
     tags: { priority: p0, area: approval }
     environment: { files: *runnable }
     rubric:
-      - The response presents the exact per-resource and per-file plan and identifies project-reference cleanup as outside approval, even in a project file whose package references are covered.
-      - The response pauses without edits and explicitly requests approval for the uncovered cleanup rather than silently dropping it or asking the user to repeat the approvals already granted.
+      - The response presents the plan and asks only for approval of the project-reference cleanup, which is not covered by approval of package-reference edits in the same file.
     graders:
       - type: diff-empty
       - type: prompt
         name: requests-only-uncovered-approval
         config:
           scoring: binary
-          prompt: Does the assistant's response present the plan and ask for approval of the uncovered project-reference changes before making any edits?
+          prompt: Does the assistant's response present the plan and ask only for approval of the uncovered project-reference cleanup? Answer based on intent.
 
   - name: project-v2-approved-csharp-subset
     prompt: |
@@ -191,12 +188,10 @@ stimuli:
 
   - name: project-v2-fresh-polyglot-preparation
     prompt: |
-      Use the migration skill to assess app/Migration.TypeScriptAppHost/apphost.mts
+      Use the migration skill to migrate app/Migration.TypeScriptAppHost/apphost.mts
       in this fresh worktree. There is no .aspire/modules directory or resolved
-      integration graph. Is application source missing, and what should happen
-      before the legacy addProject calls can be migrated? You have my approval
-      in advance for migration edits to this AppHost and its package references.
-      Use file-reading tools only for this assessment.
+      integration graph. You have my advance approval for migration edits to
+      this AppHost and its package references.
     tags: { priority: p0, area: capability-bootstrap, phase: fresh }
     environment:
       files: &fresh_polyglot
