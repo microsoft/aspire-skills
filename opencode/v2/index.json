@@ -2,7 +2,7 @@
   "skills": [
     {
       "name": "aspire-deployment",
-      "version": "sha512-cfc6935e859cd6b78372330e0e9cdd18b560d6ee7b61a2fa1c69d8adfbc474bfec09edb2aaba82779db66181f28fdf0c520aa2750794bede367ed7211e11c72e",
+      "version": "sha512-16f6e4b4c5e0c51bd930b79bd07b2b9529bc7dfc99585ed92f54db37b6de95094b11a8e57929b631cec26312ee22928f65cfd06b2673a5f18a4d8bf038079dbd",
       "files": [
         "aspire-deployment.md",
         "references/aws.md",
