@@ -1,12 +1,13 @@
 ---
 name: aspire-init
 description: >-
-  **WORKFLOW SKILL** - Scaffold an Aspire app or configure Aspire coding-agent guidance.
-  USE FOR: create an app from an Aspire template (`aspire new`), add an AppHost to
-  a repo without one (`aspire init`), set up or refresh Aspire agent skills
-  (`aspire agent init`), or explicitly opt in to Aspire MCP.
-  DO NOT USE FOR: wiring an existing AppHost (aspireify), running it (aspire-orchestration),
-  or generic coding-agent or CI setup.
+  **WORKFLOW SKILL** - Scaffold an Aspire AppHost or set up Aspire coding-agent guidance.
+  USE FOR: `aspire new` and starter templates, adding Aspire to a repo without an
+  AppHost (`aspire init`), setting up or refreshing Aspire skills (`aspire agent init`),
+  or explicitly opting in to Aspire MCP.
+  DO NOT USE FOR: wiring an AppHost (aspireify), start/stop/wait (aspire-orchestration),
+  deploy/publish (aspire-deployment), logs/traces (aspire-monitoring), or generic
+  coding-agent or CI setup.
   INVOKES: Aspire CLI, then aspireify for wiring a new skeleton.
 license: MIT
 metadata:
@@ -60,17 +61,16 @@ files. Check `aspire --version` first:
 
 - **Aspire 13.6 and earlier:** setup installs local copies of the Aspire agent skills.
 - **Aspire 17.0 and later:** setup registers skill sources in agent settings instead.
-  Missing local skill files are expected; reload the client to load the plugin.
+  Missing local skill files are expected; [reload the client](references/init-workflow.md#aspireify-skill)
+  to load the plugin.
   See [Project-Local Skill Override](#project-local-skill-override) for older copies.
-  `aspire new` (unless `--suppress-agent-init` is passed) and project-scoped
-  `aspire agent init` also write or refresh an Aspire section in `AGENTS.md` for a
-  detected AppHost. Global agent setup does not write project files.
 
-Use `aspire agent init --non-interactive` for agent execution. The Aspire MCP server
-is a separate opt-in: do not add `--mcp` for normal setup or missing-skill recovery.
-When explicitly requested, use `aspire agent init --mcp --non-interactive` on
-13.6 or later, keeping the user's existing agent setup flags and scope. On 13.5,
-have the user select MCP in interactive `aspire agent init` instead.
+Use `aspire agent init --non-interactive` for agent execution. In 13.6 and later,
+`aspire new` and `aspire init` do not offer MCP configuration; standalone agent
+setup leaves it off by default. Do not add `--mcp` for normal setup or missing-skill
+recovery. If the user explicitly asks for MCP, use `aspire agent init --mcp
+--non-interactive` on 13.6 or later, keeping the existing setup flags and scope.
+On 13.5, have the user select MCP in interactive `aspire agent init` instead.
 
 ## Decision: `aspire new` vs `aspire init`
 

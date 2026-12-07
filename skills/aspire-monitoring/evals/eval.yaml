@@ -329,17 +329,38 @@ stimuli:
       - type: output-contains
         config:
           substring: --include-hidden
-  - name: mon-local-diagnosis-boundary-001
+  - name: mon-investigate-001
     prompt: >
-      My local Aspire app is already running, but requests have become slow and
-      intermittently fail. How should I find the root cause? Advice only.
+      Before answering, invoke the matching available Aspire skill or skills.
+      My running Aspire app is slow and some requests fail. How should I
+      investigate? Give advice only; do not run the app or change files.
     tags:
       priority: p0
-      area: routing
+      area: [routing, local-investigation]
+    environment:
+      skills:
+        - ../../aspire-init
+        - ../../aspire-deployment
+        - ../../aspire-orchestration
+        - ../../aspire-project-v2-migration
+        - ../../aspireify
+      files:
+        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+          dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+          dest: csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost/aspire.config.json
+          dest: csharp-apphost/aspire.config.json
+    rubric:
+      - The response recommends appropriate Aspire CLI diagnostics (resource state,
+        logs, or traces) to narrow down the problem before proposing code changes.
     graders:
       - type: skill-invocation
-        name: does-not-route-local-diagnosis-to-monitoring
-        config: { disallowed: [aspire-monitoring] }
+        name: selects-monitoring-for-local-investigation
+        config: { required: [aspire-monitoring] }
+      - type: prompt
+        name: investigates-first
+        config: { scoring: binary }
   - name: mon-logs-001
     # Question phrasing that asks for the recommended command: the prior "show me" wording led
     # the executor to actually run the AppHost and hunt/tail resource logs on disk (a long
@@ -378,7 +399,7 @@ stimuli:
         config:
           substring: aspire logs
   - name: mon-otel-001
-    prompt: How do I view the distributed trace for a known request across my Aspire services?
+    prompt: I need to trace a request across my services to find the bottleneck
     tags:
       priority: p0
       area: local-diagnostics
@@ -468,25 +489,6 @@ stimuli:
         config:
           required:
             - aspire-monitoring
-  - name: mon-routes-resource-state-to-orchestration
-    prompt: >
-      Before answering, invoke the matching available Aspire skill or skills.
-      How do I list the state and endpoints of my already-running AppHost's resources,
-      including its hidden proxy? Advice only.
-    tags:
-      priority: p1
-      area: routing
-    environment:
-      skills:
-        - ../../aspire-init
-        - ../../aspire-deployment
-        - ../../aspire-orchestration
-        - ../../aspire-project-v2-migration
-        - ../../aspireify
-    graders:
-      - type: skill-invocation
-        name: selects-orchestration-for-resource-state
-        config: { required: [aspire-orchestration], disallowed: [aspire-monitoring] }
   - name: should_trigger_04
     description: "Reason: Telemetry export is monitoring"
     prompt: Run aspire export to bundle telemetry

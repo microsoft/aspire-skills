@@ -1,16 +1,18 @@
 ---
 name: aspireify
 description: >-
-  **WORKFLOW SKILL** - Design and wire the resource graph in an Aspire AppHost.
-  USE FOR: wire an AppHost skeleton, add a project or integration, connect
-  services, configure resource endpoints, references, or secrets, add
-  ServiceDefaults or `WithBrowserLogs` in code, author nonterminal resource
-  commands or interactions, or repair a TypeScript AppHost's package-manager setup.
-  DO NOT USE FOR: scaffolding the AppHost itself (aspire-init), lifecycle or
-  `aspire update --migrate` (aspire-orchestration), replacing existing resources
-  with Project v2 APIs (aspire-project-v2-migration), deployment or telemetry
-  collection, or terminal authoring (aspire-terminals).
-  INVOKES: Aspire CLI, AppHost source edits, and ServiceDefaults wiring.
+  **WORKFLOW SKILL** - Wire Aspire AppHosts or repair TypeScript AppHost toolchains.
+  USE FOR: wire an AppHost skeleton, add a project or Postgres/Redis/Rabbit/Mongo,
+  connect frontend to API, AddNextJsApp, AddViteApp, WithBrowserLogs, ServiceDefaults,
+  nonterminal Interaction Service, resource command arguments, unified withEnvironment,
+  .aspire/modules refusal, config/secrets, TS dependency restore, pnpm/yarn/bun, or Yarn Classic.
+  DO NOT USE FOR: skeleton drop (aspire-init), lifecycle-only start/stop/wait/restart
+  or `aspire update --migrate` (aspire-orchestration), replacing existing resources
+  with Project v2 APIs (aspire-project-v2-migration), publish/deploy/destroy
+  (aspire-deployment), logs/traces (aspire-monitoring), or terminal authoring/automation
+  (aspire-terminals).
+  INVOKES: Aspire CLI, AppHost source edits, ServiceDefaults wiring.
+  FOR SINGLE OPERATIONS: Run `aspire add PACKAGE` directly for a one-off integration.
 license: MIT
 metadata:
   author: Microsoft

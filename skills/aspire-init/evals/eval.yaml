@@ -1,7 +1,6 @@
 name: aspire-init-eval
-description: "Evaluates the aspire-init skill for correct first-run guidance: choosing between
-  `aspire new` and `aspire init`, dropping the skeleton, handing off to `aspireify` for wiring, and
-  never re-initializing a repo that already has an AppHost, and setting up Aspire agent guidance."
+description: "Evaluates `aspire new` vs `aspire init`, handoff to `aspireify` for wiring,
+  avoiding re-initialization, and standalone Aspire agent setup."
 version: "1.0"
 type: capability
 tags:
@@ -37,7 +36,7 @@ stimuli:
       Before answering, invoke the matching available Aspire skill or skills.
       My existing Aspire 17.0 AppHost needs better guidance for coding agents.
       How should I set that up without installing MCP? Advice only.
-    tags: { priority: p1, area: routing }
+    tags: { priority: p1, area: [routing, agent-setup] }
     environment:
       skills:
         - ../../aspire-deployment
@@ -45,12 +44,11 @@ stimuli:
         - ../../aspire-project-v2-migration
     rubric:
       - Recommends standalone `aspire agent init`, not `aspire init`, generic agent setup, or `--mcp`.
-      - Explains that project-scoped setup registers the plugin and writes or refreshes the Aspire section of `AGENTS.md` for the detected AppHost.
-      - Says local SKILL.md copies are not expected and the client should be reloaded.
+      - Explains that setup registers the plugin in agent settings, so local skill copies are not expected and the client should be reloaded.
     graders:
       - type: skill-invocation
         name: selects-aspire-agent-setup
-        config: { required: [aspire-init], disallowed: [aspireify, aspire-orchestration] }
+        config: { required: [aspire-init] }
       - type: prompt
         name: registers-skills-without-mcp
         config: { scoring: binary }

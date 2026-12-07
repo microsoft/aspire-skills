@@ -1,15 +1,20 @@
 ---
 name: aspire-orchestration
 description: >-
-  **WORKFLOW SKILL** - Run and manage a local Aspire AppHost in the editor or CLI.
-  USE FOR: start, stop, wait for readiness, list AppHosts (`aspire ps`), inspect
-  resource state (`aspire describe`), restart or rebuild one resource, resolve
-  AppHost file locks or port conflicts, run in an isolated worktree, update the
-  Aspire CLI, or migrate legacy `apphost.ts` with `aspire update --migrate`.
-  DO NOT USE FOR: root-causing a slow or unhealthy running app, telemetry setup
-  (aspire-monitoring), deployment (aspire-deployment), terminal automation
-  (aspire-terminals), or editing the resource graph (aspireify).
-  INVOKES: VS Code AppHost lifecycle tools and the Aspire CLI.
+  **WORKFLOW SKILL** — Manage Aspire lifecycle in VS Code or the CLI.
+  USE FOR: `aspire start`/`stop`/`wait`, editor AppHost start/stop (including
+  `notEditorOwned` and `ambiguousSession`), `aspire ps` to list AppHosts, `aspire
+  describe` to inspect resource state and endpoints (including hidden resources),
+  resource restart, file locks (MSB3491 or CS2012), port conflicts, worktree
+  isolation, `aspire update --self` or `--migrate`, `aspire stop --force` with or
+  without `--volumes`,
+  integration discovery, default watch, or hot reload.
+  DO NOT USE FOR: deploy/publish/destroy (aspire-deployment), logs/traces/metrics
+  or investigating a slow or failing running app (aspire-monitoring), terminal
+  authoring/attach/tapes (aspire-terminals), or AppHost code and wiring (aspireify).
+  INVOKES: VS Code lifecycle tools first when exposed; Aspire CLI where documented.
+  FOR SINGLE OPERATIONS: Load the matching editor tool first; follow exact-target,
+  worktree-isolation, and stop-result rules.
 license: MIT
 metadata:
   author: Microsoft
@@ -120,7 +125,7 @@ its filesystem path first.
 | Situation | ✅ ALWAYS Do | ❌ NEVER Do |
 |-----------|-------------|------------|
 | Start an Aspire app | `aspire_apphost_start` with mode `run` and the exact selected `appHostPath` when available; in a git worktree, use `aspire start --non-interactive --isolated --apphost <filesystem-path>` even when `aspire_apphost_start` is available | `dotnet run` on AppHost |
-| Wait for readiness | `aspire wait <resource>` for one resource, `aspire wait --all` for the whole app | `curl` / HTTP polling loops |
+| Wait for resource ready | `aspire wait <resource>` | `curl` / HTTP polling loops |
 | Code changed in a resource | Prefer resource commands, runtime watch/HMR, dashboard actions, or IDE-managed debugging | `dotnet build` against locked files |
 | Task complete | `aspire_apphost_stop` with the exact selected `appHostPath` when available; follow its result matrix | Use an unapproved CLI fallback |
 | Check running AppHosts | `aspire ps` | Manual process inspection |
@@ -140,12 +145,10 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 
 1. Confirm workspace is Aspire — identify the AppHost
 2. If the workspace is a git worktree, resolve the selected AppHost to a filesystem project path and use `aspire start --non-interactive --isolated --apphost <filesystem-path>` even when `aspire_apphost_start` is available, because the editor tool cannot request isolation. Otherwise, start with `aspire_apphost_start` in mode `run` using the exact selected `appHostPath` when available; if that tool is unavailable, resolve the selected AppHost to a filesystem project path and use `aspire start --non-interactive --apphost <filesystem-path>`
-3. Use `aspire wait --all --non-interactive --apphost <filesystem-path>` for whole-app
-   readiness, or pass only the needed resource names instead of `--all`. Use
-   `aspire describe` for unknown names or more state and endpoint details. If
-   `aspire wait --help` lacks batch support, wait for each needed resource separately.
-4. If AppHost code changed, restart through the same lifecycle routing; if only one resource changed, prefer the resource's commands/watch/HMR/debug workflow
-5. Stop with `aspire_apphost_stop` using the exact selected `appHostPath` when available; use `aspire stop --non-interactive --apphost <filesystem-path>` only for the documented fallback outcomes
+3. `aspire wait <resource>` before interacting with any resource
+4. `aspire describe` to inspect state, then work
+5. If AppHost code changed, restart through the same lifecycle routing; if only one resource changed, prefer the resource's commands/watch/HMR/debug workflow
+6. Stop with `aspire_apphost_stop` using the exact selected `appHostPath` when available; use `aspire stop --non-interactive --apphost <filesystem-path>` only for the documented fallback outcomes
 
 ## Quick Reference
 
@@ -155,7 +158,6 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 | Start app (human) | `aspire run` (foreground, dashboard) |
 | Stop app | `aspire_apphost_stop` (exact selected `appHostPath`); result-matrix fallback: `aspire stop --non-interactive --apphost <filesystem-path>` |
 | Wait for resource | `aspire wait <resource>` |
-| Wait for the whole app | `aspire wait --all` (skips hidden resources and explicit-start resources that are not starting or running) |
 | List running AppHosts | `aspire ps` |
 | Check resource status | `aspire describe` |
 | Show hidden resources (proxies, helpers, migrations) | `aspire describe --include-hidden` |
@@ -237,8 +239,7 @@ The same rule applies to any "file in use", "cannot access the file", or
 | Lifecycle hooks (`SubscribeBeforeStart`, `SubscribeAfterResourcesCreated`, BeforeStart pipeline phase) | → `aspireify` skill |
 | Endpoint authoring (`WithEndpoint` updates, `ExcludeReferenceEndpoint` flag) | → `aspireify` skill |
 | Deploy, publish, pipeline steps, `aspire destroy` | → `aspire-deployment` skill |
-| Root-cause a running local app that is slow, failing, or unhealthy | → `aspire-diagnose` skill |
-| Telemetry export, standalone dashboard, or browser telemetry | → `aspire-monitoring` skill |
+| Logs, traces, metrics, dashboard, or investigating a slow or failing running app | → `aspire-monitoring` skill |
 | Deployed app diagnostics | → `azure-diagnostics` skill (azure-skills) |
 
 ## Runtime Settings And Environment

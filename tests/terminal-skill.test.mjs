@@ -122,7 +122,7 @@ test("dashboard guidance supports the discovery rubrics and separates log invest
   assert.match(repl, /separate authenticated client in the terminal dock/);
   assert.match(reference, /separate resource shell needs an\s+explicitly configured command/);
   assert.match(terminal, /navigating between\s+the dashboard Terminal and Console logs views/);
-  assert.match(terminal, /ordinary console logs, traces, or browser telemetry \(aspire-monitoring\)/);
+  assert.match(terminal, /retrieving or investigating\s+console logs, traces, or browser telemetry \(aspire-monitoring\)/);
   assert.match(monitoring, /navigating between\s+Terminal and Console logs views \(aspire-terminals\)/);
 
   const logs = spec.stimuli.find(item => item.name === "terminal-worker-logs-monitoring");

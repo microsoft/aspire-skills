@@ -1,16 +1,18 @@
 ---
 name: aspire-monitoring
 description: >-
-  **ANALYSIS SKILL** - Configure, export, and view Aspire telemetry.
-  USE FOR: OTLP configuration or export (`aspire export`), standalone dashboard
-  (`aspire dashboard run`), browser telemetry, a direct request to view a known
-  log or trace, or finding telemetry from deployed apps (App Insights, AKS pod
-  logs, Azure Container Apps logs, or Docker Compose logs).
-  DO NOT USE FOR: finding why a running local app is slow, failing, or unhealthy
-  (aspire-diagnose), local lifecycle and resource state (aspire-orchestration),
-  AppHost wiring (aspireify), or navigating between
+  **ANALYSIS SKILL** - Observe and troubleshoot running Aspire apps.
+  USE FOR: slow or failing requests, `aspire logs`, `aspire otel` logs/traces/spans,
+  metrics, OTLP configuration or export (`aspire export`), the standalone dashboard
+  (`aspire dashboard run`), browser telemetry and DevTunnel URLs, or deployed logs
+  (App Insights, AKS, Azure Container Apps, or Docker Compose).
+  DO NOT USE FOR: start/stop/wait or standalone resource state and endpoint
+  inspection (aspire-orchestration), deploy/publish/destroy (aspire-deployment),
+  AppHost code edits such as `WithBrowserLogs` (aspireify), Azure provisioning
+  (azure-prepare), or terminal authoring, input, tapes or navigating between
   Terminal and Console logs views (aspire-terminals).
-  INVOKES: Aspire CLI, azure-diagnostics, kubectl, or Docker as appropriate.
+  INVOKES: Aspire CLI, azure-diagnostics (deployed Azure), kubectl + Container Insights.
+  FOR SINGLE OPERATIONS: Run the Aspire CLI command directly for a quick log lookup.
 license: MIT
 metadata:
   author: Microsoft
@@ -50,11 +52,9 @@ metadata:
 
 See [diagnostics-bridge.md](references/diagnostics-bridge.md) for detailed routing.
 
-## Collecting Local Telemetry
+## Investigation Workflow
 
-For a local app that is slow, failing, or unhealthy, use `aspire-diagnose` to find
-the cause before editing code. For a requested telemetry capture, scope the
-collection to the relevant resource and use only the commands you need:
+When something is wrong, investigate before editing code:
 
 1. `aspire describe` — check resource state and endpoints
 2. `aspire otel logs <resource>` — structured logs first
@@ -218,7 +218,7 @@ The Aspire CLI talks to a *running AppHost* through a local backchannel socket a
 
 | Scenario | Route To |
 |----------|----------|
-| Start/stop/wait/rebuild lifecycle | → `aspire-orchestration` skill |
+| Start/stop/wait/rebuild or standalone resource state inspection | → `aspire-orchestration` skill |
 | Deploy, publish, pipeline steps, AppHost compute environment binding | → `aspire-deployment` skill |
 | AppHost code changes (`WithBrowserLogs()`, custom commands, `WithHttpCommand`) | → `aspireify` skill |
 | Deployed Azure resource health (App Insights, Front Door, NSP, private endpoint, ACA, App Service) | → `azure-diagnostics` skill (azure-skills) |
