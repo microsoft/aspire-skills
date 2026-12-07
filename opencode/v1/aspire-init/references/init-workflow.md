@@ -59,21 +59,15 @@ to the solution instead of creating a single-file AppHost.
 
 #### Central Package Management
 
-Before init, check which `Directory.Packages.props` applies at the intended
-AppHost location and whether it enables `ManagePackageVersionsCentrally`. Warn
-that inline package versions conflict with CPM (`NU1008`).
+When the applicable `Directory.Packages.props` enables CPM, inline package
+versions can cause `NU1008`. Reuse compatible central versions or add missing
+`PackageVersion` entries to that file:
 
-- For file-based C#, run `aspire init --language csharp --file-based --non-interactive`.
-  The flag selects the scaffold; it does not convert it to CPM. Use versionless
-  directives such as `#:package Aspire.Hosting.AppHost` and supply the version
-  through the applicable `Directory.Packages.props`.
-- If a solution project is required, use `aspire init --language csharp --non-interactive`.
-  The template's restore can report `NU1008`. Remove inline `Version` values from
-  the generated project's `PackageReference` items, put missing `PackageVersion`
-  items in the applicable `Directory.Packages.props`, then retry restore.
-
-Reuse existing compatible central versions in either case. Do not disable CPM
-or change the repository's versions for unrelated projects.
+- For file-based C#, add `--file-based` to `aspire init`. Remove versions from
+  `#:package` directives; this needs a CLI that
+  [detects versionless AppHost directives](https://github.com/microsoft/aspire/pull/22082).
+- For a solution AppHost project, use the normal C# init command. Remove inline
+  `Version` values from the generated `PackageReference` items, then retry restore.
 
 ### TypeScript Path (`--language typescript`)
 
@@ -134,7 +128,7 @@ C# has two sub-modes the agent may encounter:
 
 1. **Pre-flight** — verify no AppHost already exists. If one does, stop and route to
    `aspireify` or `aspire-orchestration`. For C#, check for
-   [central package management](#central-package-management) before choosing the init command.
+   [central package management](#central-package-management).
 2. **Run init** (use the CPM variant above if applicable):
    ```bash
    aspire init --language <csharp|typescript|go> --non-interactive

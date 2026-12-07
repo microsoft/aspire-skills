@@ -48,7 +48,7 @@ of the following before running `aspire init`:
 | Signal | How to Detect | Meaning |
 |--------|---------------|---------|
 | No C# AppHost | No `.csproj` containing `Aspire.AppHost.Sdk` | OK to init |
-| No file-based AppHost | No `apphost.cs` with `#:sdk Aspire.AppHost.Sdk` | OK to init |
+| No file-based AppHost | No `apphost.cs` with `#:package Aspire.Hosting.AppHost` or legacy `#:sdk Aspire.AppHost.Sdk` | OK to init |
 | No TypeScript AppHost | No current `apphost.mts` or legacy `apphost.ts` in the repo | OK to init |
 | No Go AppHost | No `apphost.go` in the repo (a Go service with only `main.go` and `go.mod` is not an AppHost) | OK to init |
 | No Aspire config | No `aspire.config.json` in repo root | OK to init |
@@ -92,12 +92,11 @@ For repositories that already contain services (Express API, .NET API, Python se
 and need an AppHost added alongside them:
 
 1. Verify the [Detection](#detection) table — confirm **no** AppHost is present.
-2. Choose the AppHost language explicitly. Before C# init, check the applicable
-   `Directory.Packages.props` for `ManagePackageVersionsCentrally=true`. If CPM
-   is enabled, warn about `NU1008` from inline versions and follow the
-   [CPM setup](references/init-workflow.md#central-package-management) instead of
-   the default C# command below. For a file-based AppHost, add `--file-based` and
-   make the scaffold's package directives versionless.
+2. Choose the language explicitly. Before C# init, check whether the applicable
+   `Directory.Packages.props` enables `ManagePackageVersionsCentrally`. If it
+   does, flag the `NU1008` risk from inline versions and follow the
+   [CPM steps](references/init-workflow.md#central-package-management) instead of
+   the default C# command below.
 
    ```bash
    aspire init --language csharp --non-interactive

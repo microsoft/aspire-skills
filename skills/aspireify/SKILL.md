@@ -73,11 +73,11 @@ approach the user wants, then implement that choice without complaint.
 
 ### Verify APIs before writing AppHost code
 
-Follow verified patterns in the selected AppHost and consumer. If the integration ID
-or API is unclear, look up only that detail: use `aspire integration search <query>`
-for package IDs and `aspire docs api search <query> --language csharp|typescript|go`
-(`go` needs the 17.0 CLI) or `aspire docs api get <id>` for API shape. Do not invent
-packages, methods, overloads, or command shapes.
+Follow verified patterns in the selected AppHost and consumer. Look up only what
+is missing: `aspire integration search <query>` for package IDs, `aspire docs search
+<topic>` / `aspire docs get <slug>` for workflow guidance, or `aspire docs api search
+<query> --language csharp|typescript|go` (`go` needs the 17.0 CLI) and
+`aspire docs api get <id>` for API shape. Do not guess package IDs or APIs.
 
 ### Account for configuration without forcing migration
 
@@ -129,31 +129,22 @@ If `.agents/skills/aspireify/SKILL.md` exists, check `aspire --version`.
 
 ## Add One Integration to an Existing AppHost
 
-For one requested dependency and a known consumer, inspect the AppHost and the
-consumer's package references and startup code. Skip the repo-wide scan and proposal
-canvas; keep approvals in chat. Ask before any service change the user hasn't approved.
+For one local dependency and a known consumer, inspect the AppHost and consumer.
+Skip the full scan and proposal workflow below; keep existing approval and safety rules.
 
 1. If the hosting package is missing, run
-   `aspire add <package-id> --non-interactive --apphost <path>` with the exact ID
-   (or exact friendly name), not a search term. Preserve the AppHost's version
-   selection and package-management conventions.
-2. Declare the dependency and wire the consuming resource with `WithReference`.
-   Pair it with `WaitFor` for local infrastructure (use language equivalents).
-   Register the client in the consuming project using the matching resource name.
-3. If running state is unknown, check `aspire ps`. Restart the selected AppHost
-   using [lifecycle routing](../aspire-orchestration/SKILL.md#vs-code-apphost-lifecycle):
-   stop the existing instance if authorized, then start. If you cannot stop it,
-   do not run `start` over it. CLI commands are
-   `aspire stop --non-interactive --apphost <path>` and
-   `aspire start --non-interactive --apphost <path>` (add `--isolated` in a git worktree).
-   Do not substitute `aspire resource <name> restart` for an AppHost restart.
-4. Validate only the changed resources in one command, e.g.
-   `aspire wait cache api --apphost <path>`. Use `aspire describe --apphost <path>`
-   only to diagnose a name or wiring problem. Stop a validation-only instance
-   after checking it, even on failure; otherwise restore the prior running state.
+   `aspire add <package-id> --non-interactive --apphost <path>`. Use the exact
+   package ID or friendly name, not a search term. Preserve the AppHost's version
+   selection.
+2. Add the dependency, wire the consumer with `WithReference` and `WaitFor`
+   (or language equivalents), and register the client in the consuming project
+   using the same resource name.
+3. Restart the selected AppHost following `aspire-orchestration` lifecycle guidance.
+   Run `aspire wait <resource> --apphost <path>` for the changed resources only.
+   If the CLI accepts multiple names, pass them together. Stop any instance
+   started only for validation.
 
-If blocked, open only the reference for that step. Keep the approval, external
-dependency, and persistent-data safeguards below.
+If a step is blocked, open only the reference for that step.
 
 ## Prerequisites
 
@@ -191,8 +182,7 @@ the app → `aspire-orchestration`. If the user wants to **deploy** → `aspire-
 | **TypeScript** | Current `apphost.mts` or legacy `apphost.ts` with generated `.aspire/modules/` | Configured AppHost entry point only — **never edit `.aspire/modules/`** |
 | **Go** (Aspire 17.0+) | `apphost.go` next to `aspire.config.json` with `appHost.language` = `go` | `apphost.go` only; **never edit `.aspire/modules/`** |
 
-For unfamiliar authoring patterns, see the matching reference:
-[references/csharp-authoring.md](references/csharp-authoring.md),
+For unfamiliar authoring patterns, see [references/csharp-authoring.md](references/csharp-authoring.md),
 [references/typescript-authoring.md](references/typescript-authoring.md), and
 [references/go-authoring.md](references/go-authoring.md).
 
@@ -236,11 +226,11 @@ command matrix and resolver details.
 1. SCAN     → discover projects, services, dependencies, integration candidates
 2. PROPOSE  → resource graph + integration list, confirm with user
 3. EDIT     → wire AppHost, add ServiceDefaults + OTel + health checks
-4. VALIDATE → start → one aspire wait for the local resources in scope
+4. VALIDATE → aspire start --non-interactive → aspire wait <each local resource>
 5. DEACTIVATE → confirm clean start, hand off to aspire-orchestration
 ```
 
-Open only the reference for a step that is unclear or failed; do not preload them:
+If a step is blocked, open only the reference for that step; do not preload them:
 
 - [apphost-wiring.md](references/apphost-wiring.md) — full AppHost wiring workflow, API lookup, endpoint/parameter patterns, validation, solution updates, and cleanup.
 - [docker-compose.md](references/docker-compose.md) — docker-compose migration, profiles, image mapping, ports, volumes, and `depends_on`.
@@ -283,13 +273,17 @@ Apply the proposed graph. Use the right authoring style for the AppHost language
 
 ### 4. Validate
 
-For whole-graph wiring, start the AppHost and pass the approved local resource
-names to one `aspire wait` command. Use `aspire wait --all` only for deliberate
-whole-AppHost validation when its auto-start resources match that scope. Verify
-the proposed graph with `aspire describe`. See [validation](references/validation.md)
-for lifecycle routing and recovery. Exclude external resources from default
-waits. Their readiness checks and startup gates require explicit agreement under the
+```bash
+aspire start --non-interactive --format Json
+aspire wait <resource>          # repeat for each local project, container, and other runnable resource
+aspire describe --format Json   # sanity check graph
+```
+
+Exclude external-service resources from default validation waits; their readiness
+checks and startup gates require explicit agreement under the
 [external modeling policy](references/apphost-wiring.md#external-dependency-modeling).
+
+Full validation flow + recovery in [references/validation.md](references/validation.md).
 
 ### 5. Self-Deactivate
 
@@ -386,7 +380,7 @@ Full flow in [references/validation.md](references/validation.md).
 
 | Scenario | Route To |
 |----------|----------|
-| AppHost skeleton not yet dropped | → `aspire-init`; for C#, check for central package management before running `aspire init` |
+| AppHost skeleton not yet dropped | → `aspire-init` skill |
 | Day-to-day start/stop/wait/restart | → `aspire-orchestration` skill |
 | Publish, deploy, destroy, pipeline steps | → `aspire-deployment` skill |
 | Logs, traces, metrics, dashboard, browser log inspection | → `aspire-monitoring` skill |

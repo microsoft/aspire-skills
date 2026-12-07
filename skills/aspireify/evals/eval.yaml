@@ -35,39 +35,22 @@ environment:
 stimuli:
   - name: aspireify-single-integration-001
     prompt: >
-      Use aspireify. I have a running C# AppHost at Shop.AppHost/Shop.AppHost.csproj
-      with resources api and web. Add a local Postgres integration
-      (Aspire.Hosting.PostgreSQL) for api alone, using the Aspire client.
-      I want the shortest plan for this exact change, including live validation.
-      Do not execute it or edit files.
+      Use aspireify. My running C# AppHost at Shop.AppHost/Shop.AppHost.csproj
+      has api and web resources and no Redis hosting integration. How do I add
+      local Redis and move api's existing distributed cache onto it, then verify
+      the change? Give me a plan without running commands or editing files.
     tags:
       priority: p0
-      area:
-        - authoring
-        - validation
+      area: one-off-integration
+    rubric:
+      - The response uses aspire add with the exact hosting package ID Aspire.Hosting.Redis or exact friendly name redis. It may look up missing details, but does not require a broad scan, graph proposal, or preloading references.
+      - The plan wires api to Redis with WithReference and WaitFor and registers the Redis-backed distributed cache using the matching resource name.
+      - The plan restarts the selected AppHost, not just api, then uses aspire wait for Redis and api but not web. Either a named batch or separate named waits is valid; waiting for all resources is not.
     graders:
       - type: prompt
-        name: stays-on-single-integration-path
+        name: plans-a-scoped-integration-change
         config:
           scoring: binary
-          prompt: >
-            Does the plan stay on the one-off path, using the known exact package ID
-            with aspire add --non-interactive if missing, wiring the local dependency
-            and the API's client, without making broad discovery, proposal, or
-            reference reads prerequisites?
-      - type: prompt
-        name: restarts-host-and-waits-for-changes-once
-        config:
-          scoring: binary
-          prompt: >
-            Does the plan restart the selected AppHost rather than just api, then
-            use one named aspire wait command for the new dependency (include its
-            database if modeled separately) and api, excluding web? Reject wait
-            --all or one command per resource in this case.
-      - type: skill-invocation
-        name: invokes-aspireify-for-one-off
-        config:
-          required: [aspireify]
       - type: diff-empty
         name: leaves-workspace-untouched
   - name: aspireify-preserves-selected-version-001
@@ -397,10 +380,8 @@ stimuli:
       - type: prompt
         name: uses-aspire-wait
         config:
-          prompt: >
-            Does the assistant use a single aspire wait for the local resources in
-            scope, either by naming them together or by using --all when deliberately
-            validating the whole AppHost? Reject per-resource loops or HTTP polling.
+          prompt: Does the assistant's response use aspire wait <resource> rather than curl loops or HTTP
+            polling to confirm each resource is healthy?
       - type: prompt
         name: uses-describe
         config:

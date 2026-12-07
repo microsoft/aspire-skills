@@ -210,13 +210,16 @@ switching produce warnings, not proof that the required toolchain is available.
 ```bash
 aspire restore --apphost apphost.go    # regenerate the SDK
 go vet .                               # compile-check apphost.go against it
+aspire start --non-interactive --format Json
+aspire wait <resource-name>            # repeat per resource
+aspire describe --format Json --include-hidden
+aspire stop
 ```
-
-Then follow the [validation flow](validation.md) with `apphost.go` as the AppHost path.
 
 Never start the AppHost with `go run .`. `aspire.CreateBuilder()` needs the
 `REMOTE_APP_HOST_SOCKET_PATH` variable that only the Aspire CLI sets, so it fails with
-"REMOTE_APP_HOST_SOCKET_PATH environment variable not set".
+"REMOTE_APP_HOST_SOCKET_PATH environment variable not set". See `validation.md` for the full
+flow and the hand-off to `aspire-orchestration`.
 
 Debugging the Go AppHost itself requires a VS Code Aspire extension that advertises
 `go-apphost.v1` and the Go debug adapter. An older extension that only debugs Go services
