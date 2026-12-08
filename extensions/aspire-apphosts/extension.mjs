@@ -2827,16 +2827,18 @@ const DEFAULT_SESSION_GUIDANCE =
     CANVAS_AVAILABLE_GUIDANCE + " Open it when " +
     "the user wants to inspect or operate Aspire AppHosts and resources. " + CANVAS_TRAITS_GUIDANCE;
 const VSCODE_SESSION_GUIDANCE =
-    CANVAS_AVAILABLE_GUIDANCE + " This session runs in VS Code, where the Aspire VS Code extension can already show " +
-    "AppHosts and resources. Answer AppHost and resource requests in chat and do not open the AppHosts canvas " +
-    "unless the user explicitly asks for it. When the user explicitly asks for the canvas, always open it. " +
+    CANVAS_AVAILABLE_GUIDANCE + " This workspace was created by VS Code; that does not identify the currently attached client. " +
+    "If this session currently runs in VS Code, where the Aspire VS Code extension can already show AppHosts and resources, " +
+    "answer AppHost and resource requests in chat and do not open the AppHosts canvas unless the user explicitly asks for it. " +
+    "Outside VS Code, open the canvas when the user wants to inspect or operate Aspire AppHosts and resources. " +
+    "When the user explicitly asks for the canvas, always open it. " +
     CANVAS_TRAITS_GUIDANCE;
 const VSCODE_FALLBACK_GUIDANCE =
-    "Aspire AppHosts canvas update: this supersedes the earlier instruction for this VS Code session not to open " +
+    "Aspire AppHosts canvas update: this supersedes the earlier instruction not to open " +
     "the AppHosts canvas unless asked. 'aspire doctor' reports that the Aspire VS Code extension " +
-    "(microsoft-aspire.aspire-vscode) is not installed, so VS Code has no Aspire AppHosts view. Open the canvas " +
+    "(microsoft-aspire.aspire-vscode) is not installed on this machine. Open the canvas " +
     "with 'open_aspire_apphosts' when the user wants to inspect or operate Aspire AppHosts and resources, and always " +
-    "open it when the user explicitly asks for it.";
+    "open it when the user explicitly asks for it. " + CANVAS_TRAITS_GUIDANCE;
 const VSCODE_CLIENT_NAME = "vscode-agent-host";
 const VSCODE_EXTENSION_CHECK = "vscode-extension";
 const WORKSPACE_LOOKUP_TIMEOUT_MS = 1_000;
@@ -2844,12 +2846,13 @@ const DOCTOR_TIMEOUT_MS = 120_000;
 
 let resolveSessionReady;
 const sessionReady = new Promise((resolve) => { resolveSessionReady = resolve; });
-let canvasGuidance = { generation: 0, vscode: false, extensionInstalled: undefined, fallbackDelivered: false };
+let canvasGuidance = { generation: 0, vscode: false, extensionInstalled: undefined };
 
 function isSubagentHook(input) {
     return Boolean(input?.agentId || input?.parentAgentId);
 }
 
+// client_name identifies the workspace creator, not necessarily its currently attached client.
 // The workspace API is experimental; any failure or delay keeps the default guidance.
 async function lookupClientName() {
     let timer;
@@ -2895,28 +2898,36 @@ async function onSessionStart(input) {
     observeSessionWorkingDirectory(input?.workingDirectory);
     if (!isSubagentHook(input)) {
         const generation = canvasGuidance.generation + 1;
-        canvasGuidance = { generation, vscode: false, extensionInstalled: undefined, fallbackDelivered: false };
+        canvasGuidance = { generation, vscode: false, extensionInstalled: undefined };
         const vscode = await lookupClientName() === VSCODE_CLIENT_NAME;
         if (canvasGuidance.generation === generation && vscode) {
             canvasGuidance.vscode = true;
             void checkVscodeExtension(generation);
         }
     }
-    return { additionalContext: canvasGuidance.vscode ? VSCODE_SESSION_GUIDANCE : DEFAULT_SESSION_GUIDANCE };
+    return onSubagentStart();
+}
+
+function onSubagentStart() {
+    if (!canvasGuidance.vscode) {
+        return { additionalContext: DEFAULT_SESSION_GUIDANCE };
+    }
+    return { additionalContext: canvasGuidance.extensionInstalled === false
+        ? VSCODE_FALLBACK_GUIDANCE : VSCODE_SESSION_GUIDANCE };
 }
 
 function onUserPromptSubmitted() {
-    if (!canvasGuidance.vscode || canvasGuidance.extensionInstalled !== false || canvasGuidance.fallbackDelivered) {
+    if (!canvasGuidance.vscode || canvasGuidance.extensionInstalled !== false) {
         return undefined;
     }
-    canvasGuidance.fallbackDelivered = true;
+    // Submission is not acceptance: a later hook can block the prompt, including a child's.
     return { additionalContext: VSCODE_FALLBACK_GUIDANCE };
 }
 
 sessionRef = await joinSession({
     canvases: [appHostsCanvas],
     tools: [openTool],
-    hooks: { onSessionStart, onUserPromptSubmitted },
+    hooks: { onSessionStart, onSubagentStart, onUserPromptSubmitted },
 });
 resolveSessionReady(sessionRef);
 sessionRef.on("session.context_changed", (event) => observeSessionWorkingDirectory(event.data?.cwd));

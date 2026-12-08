@@ -8,16 +8,26 @@ commands, parameters, resource dependencies, and Dashboard-backed diagnostics.
 Open the canvas with `open_aspire_apphosts`, or use canvas ID `aspire-apphosts`
 with `open_canvas`.
 
-At session start, the extension tells Copilot when the canvas is worth opening.
-VS Code sessions (`vscode-agent-host`) answer AppHost and resource requests in
-chat, because the Aspire VS Code extension already shows them. The extension
-runs `aspire doctor` once in the background. If the `vscode-extension` check
-reports `extensionInstalled: false`, the next prompt lets Copilot use the canvas
-as a fallback. An installed extension, a missing check (older CLIs), a failed
-run, or a pending run leaves the chat-first guidance in place. Other clients,
-and sessions where the client can't be identified, keep the default guidance:
-open the canvas to inspect or operate AppHosts and resources. Copilot always
-opens the canvas when the user asks for it.
+At session and subagent start, the extension tells Copilot when the canvas is
+worth opening. For workspaces created by VS Code (`vscode-agent-host`), the
+guidance is conditional: answer AppHost and resource requests in chat if the
+session currently runs in VS Code, where the Aspire VS Code extension can
+already show them; otherwise keep the default canvas guidance.
+The SDK's `workspace.client_name` records the workspace creator, not necessarily
+the currently attached client. This is a hint, not verified current-host
+detection; cross-client resumes and a real VS Code host remain unverified.
+A missing, failed, or one-second timed-out workspace lookup uses default guidance.
+
+For that VS Code creator hint, the extension runs `aspire doctor` once in the
+background. If the `vscode-extension` check reports `extensionInstalled: false`,
+subsequent prompts let Copilot use the canvas as a fallback. The context is
+repeated for parent and child prompts: submitting a prompt does not prove it
+was accepted, and a later extension can block it. No shared one-shot delivery
+flag is consumed. Subagents receive the current policy at startup without
+restarting doctor. An installed extension, a missing check (older CLIs), a
+failed run, or a pending run leaves the conditional chat-first guidance in
+place. Other creator hints keep the default guidance: open the canvas to inspect
+or operate AppHosts and resources. Copilot always opens it when the user asks.
 
 ## Data contract
 
