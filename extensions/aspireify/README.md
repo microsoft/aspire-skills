@@ -31,8 +31,9 @@ The canvas only:
 7. tracks up to 50 saved proposal edits per AppHost so users can undo and redo
    resource and connection changes, reset all generated resource fields together,
    or reset an edited generated connection;
-8. identifies every invalid or duplicate resource name on the map and in the inspector, explains the
-   violated naming rule, and prevents invalid edits from being saved;
+8. identifies every invalid or duplicate resource name on the map and in the
+   inspector, explains the violated naming rule, and prevents invalid edits from
+   being saved;
 9. keeps unresolved implementation tradeoffs in chat rather than inventing new
    canvas data; and
 10. returns the confirmed choices, unmapped services (`notProposed`), plan,
@@ -68,46 +69,27 @@ Explicit UNC/network paths are rejected before filesystem access. Mapped drives,
 mounted shares, and local aliases to remote storage are not detected.
 
 Connections are directed: `from` references, waits for, or is a child of `to`.
-The topology shows each included resource once. Child resources are nested;
-solid arrows represent references and dashed arrows represent waits. Shared
-dependencies and cycles connect the same nodes without duplicating resources.
-Roots and children retain proposal order within their layout positions; up to
-three columns group sources and dependencies, with cycles sharing a column.
-Selecting a node highlights its connections and opens its inspector, where
-incoming and outgoing connections can be edited.
+The topology shows each included resource once, with children nested inside
+their parent. Solid arrows are references and dashed arrows are waits. Sources
+sit to the left of their dependencies, in up to three columns. Select a resource
+to highlight its connections and edit them in the inspector. **Hide inspector**
+gives the map the full width, and pan buttons appear when the map is wider than
+its frame. **Connections overview** lists every placed connection as text.
 
-**Hide inspector** gives the map the full review width. Scroll horizontally or
-use **Pan left** / **Pan right** to trace wider graphs. On narrow screens the
-confirmation controls follow the map instead of covering it. The expandable
-**Connections overview** lists every placed connection in words, including
-parent relationships and disconnected resources, without selecting each node.
-Unplaced connections and their reasons remain directly below it.
+Connections the map can't place are listed below it with the reason: a missing,
+excluded, or ambiguously named endpoint, or conflicting or cyclic parents.
+Before confirmation, **Edit** repairs or removes them (rename duplicate
+resources first). Connections to missing or excluded resources are left out of
+the confirmed plan unless repaired. After confirmation the list is read-only.
 
-Before confirmation, **Needs your attention** links to resource validation
-errors, unsaved edits, omissions, and unplaced connections. **Blocks confirmation**
-uses the same validation as Confirm; informational omissions and placement
-warnings do not add new approval requirements. Deferred or excluded items remain
-agent-supplied review evidence, not proof of prior chat agreement.
+**Needs your attention** links to anything worth reviewing before confirmation.
+Only items under **Blocks confirmation** stop Confirm; the rest are
+informational and add no approval requirements.
 
-Endpoint IDs keep connections attached to the correct resource even while names
-collide. Ambiguous name-only endpoints, missing or excluded endpoints, and
-conflicting or cyclic parent relationships are listed below the map rather than
-attributed or nested speculatively. Before confirmation, **Edit** lets you choose
-both endpoints explicitly or remove the connection; duplicate names must first
-be made unique. Missing or excluded endpoints are omitted from the confirmed
-plan unless repaired. The list remains visible but read-only after confirmation.
-
-Use Up/Down, Home/End, or a first letter to select a resource in the listed
-order; Right moves to its first child and Left moves to its parent. Enter or
-Space activates a node, and F2 focuses a connection action in the inspector.
-On narrow screens activation moves focus to the inspector; **Back to topology**
-returns it to the selected node. Selection survives normal snapshot updates and
-resets when changing AppHosts. Selecting a node does not itself edit the plan,
-but leaving a changed field can trigger its usual change event, creating a
-revision and undo step. Pending saves still block confirmation.
-Hiding the inspector persists while navigating or refreshing the same target;
-activating a resource or pressing F2 reveals it. The connection editor flags an
-existing source/kind/target combination and disables Save until it is changed.
+Up/Down, Home/End, or a first letter moves between resources in reading order;
+Right and Left move to a child or its parent. Enter or Space opens the resource
+in the inspector, and F2 jumps to its connections. On narrow screens,
+**Back to topology** returns focus to the map.
 
 The AppHost style is read-only in this surface. Loading only indicates that the
 generated proposal snapshot is being received. Scanning, clarification, proposal

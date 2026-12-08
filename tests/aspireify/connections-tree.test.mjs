@@ -5,7 +5,7 @@ import { freezeSnapshot, stableProposalHash } from "../../extensions/aspireify/p
 
 const resource = (id) => ({ id: `id:${id}`, name: id, type: "Container", include: true });
 const edge = (from, to, kind = "reference") => ({ id: `${from}:${kind}:${to}`, from, to, kind });
-test("topology projection preserves the snapshot and proposal root ordering", () => {
+test("topology projection preserves the snapshot and orders roots column by column", () => {
     const proposal = freezeSnapshot({
         generatedAt: "2026-01-01T00:00:00.000Z",
         resources: ["db", "api", "worker", "isolated"].map(resource),
@@ -13,7 +13,8 @@ test("topology projection preserves the snapshot and proposal root ordering", ()
     });
     const before = stableProposalHash({ proposalGeneration: 2, proposal });
     const graph = projectTopology(proposal.resources, proposal.edges);
-    assert.deepEqual(graph.roots, ["id:db", "id:api", "id:worker", "id:isolated"]);
+    assert.deepEqual(graph.roots, ["id:api", "id:worker", "id:isolated", "id:db"]);
+    assert.deepEqual(graph.roots.map((id) => graph.nodes.get(id).column), [0, 0, 0, 1]);
     assert.equal(graph.nodes.size, proposal.resources.length);
     assert.deepEqual(graph.connections.map((connection) => connection.edge), proposal.edges);
     assert.equal(graph.nodes.get("id:isolated").disconnected, true);

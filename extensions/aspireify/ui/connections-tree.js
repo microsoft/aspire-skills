@@ -265,9 +265,11 @@ export function projectTopology(resources, edges) {
         nodes.get(root).rowSpan = size.get(root);
     }
     const columnCount = Math.max(1, byColumn.length);
+    // Keep DOM and keyboard order the same as the visual reading order.
+    const ordered = byColumn.flat();
     return {
         nodes,
-        roots,
+        roots: ordered,
         connections,
         unplaced,
         columnWidths: Array.from({ length: columnCount }, (_, index) => columnWidths[index] ?? 232),
