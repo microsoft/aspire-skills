@@ -112,6 +112,9 @@ if ($nodeCommand) {
         if ([int]$Matches[1] -lt 22) {
             Write-Warning "Node.js $nodeVersion is older than the repository's required Node.js 22."
         }
+        if ($nodeVersion -match '-') {
+            Write-Warning "Node.js $nodeVersion is a prerelease; repository CI uses stable Node.js 22."
+        }
     }
     else {
         $nodeVersion = "unrecognized: $nodeVersion"

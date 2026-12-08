@@ -57,14 +57,31 @@ into a unique temporary prefix only when passed `-InstallVally`. For example:
   -InstallVally
 ```
 
+If isolated installation is blocked, pass an already-installed Vally 0.16.0
+executable instead of `-InstallVally`; the helper verifies its version:
+
+```powershell
+& .github\skills\pr-testing\scripts\Invoke-PrSkillEval.ps1 `
+  -WorktreePath $test.worktreePath `
+  -HeadSha $test.headSha `
+  -ExpectedSkillName aspireify `
+  -EvalSpec @('skills\aspireify\evals\eval.yaml') `
+  -VallyExecutable C:\tools\vally\node_modules\.bin\vally.cmd
+```
+
+This does not authorize `-AllowRemoteForVallyInstall` or changes to npm policy.
+
 Include all applicable nested specs. The helper reports `testDirectory` for its
 isolated tools and results. After testing, inspect and remove those temporary files.
 Remove a clean worktree with:
 
 ```powershell
 & .github\skills\pr-testing\scripts\Remove-PrTestWorktree.ps1 `
-  -WorktreePath $test.worktreePath -Confirm
+  -WorktreePath $test.worktreePath
 ```
+
+In a noninteractive host, `-Confirm` prompts fail; after reviewing the clean
+worktree path, pass `-Confirm:$false` instead.
 
 The cleanup helper refuses tracked, untracked, and ignored files. Inspect them and
 remove only known disposable files first; it does not force-delete them.
@@ -80,7 +97,8 @@ this isolated install; do not broaden that setting in user or machine configurat
 
 ## Model-backed evals
 
-Run only after the user approves the model-backed test. Use Node.js 22+, the exact
+Run only after the user approves the model-backed test. Use stable Node.js 22 or
+later (CI uses 22; report prerelease runtimes as an environment difference), the exact
 PR worktree, the intended spec(s), and the repository's pinned Vally version. Evals
 under `skills/<skill>/evals/` load the local skill source through `environment.skills`;
 confirm that the spec declares the skill under test and any transitive skills it

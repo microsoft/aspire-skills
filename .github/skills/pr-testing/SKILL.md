@@ -129,8 +129,11 @@ specific temporary paths created for this run. Ask before retaining them.
 Report:
 
 - PR URL, base, tested full head SHA, and test time.
-- If CI ran on a synthetic merge commit, report that full SHA separately from the PR
-  head SHA. A CI result for the merge commit is not an exact-head local test.
+- The full SHA each inspected CI run checked out. If it is a synthetic merge commit,
+  label it separately from the PR head SHA; it is not an exact-head local test.
+- For a failed eval, whether the grader expectation is consistent with the fixture
+  (for example, a capability-blocked case graded as an approval request), and
+  whether a baseline run exists before calling it a regression.
 - Changed areas and the scenarios actually run.
 - Each command or live action with a clear pass, fail, skipped, or blocked status.
 - Evidence paths or artifact links and the observed behavior, not just "green".

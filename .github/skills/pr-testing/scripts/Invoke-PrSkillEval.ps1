@@ -68,6 +68,9 @@ $nodeVersion = (& node --version 2>&1 | Select-Object -First 1).Trim()
 if ($nodeVersion -notmatch '^v(\d+)\.' -or [int]$Matches[1] -lt 22) {
     throw "Node.js 22 or later is required; found '$nodeVersion'."
 }
+if ($nodeVersion -match '-') {
+    Write-Warning "Node.js $nodeVersion is a prerelease; repository CI uses stable Node.js 22. Report it as an environment difference."
+}
 
 $npm = Get-Command npm -ErrorAction SilentlyContinue
 if ($InstallVally -and -not $npm) {
@@ -152,8 +155,9 @@ if ($InstallVally) {
     }
     $npmArguments += '@microsoft/vally-cli@0.16.0'
     $installOutput = & npm @npmArguments 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "Isolated Vally installation failed. No persistent npm configuration was changed. Temporary directory: $testRoot`n$($installOutput -join [Environment]::NewLine)"
+    $installExitCode = $LASTEXITCODE
+    if ($installExitCode -ne 0) {
+        throw "Isolated Vally installation failed with exit code $installExitCode. Command: npm $($npmArguments -join ' ')`nNo persistent npm configuration was changed. Temporary directory: $testRoot`n$($installOutput -join [Environment]::NewLine)"
     }
 
     $executableName = if ($env:OS -eq 'Windows_NT') { 'vally.cmd' } else { 'vally' }
