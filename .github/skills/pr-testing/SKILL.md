@@ -136,7 +136,8 @@ sharing; never include tokens, credentials, private user data, or sensitive fixt
 content. Preserve useful artifacts until the report is complete, then clean only the
 specific temporary paths created for this run. Ask before retaining them.
 
-Report:
+Write the report to `pr-<number>-testing-report.md` in the temporary test directory,
+following [the report template](references/report-template.md). The report must cover:
 
 - PR URL, base, tested full head SHA, and test time.
 - The full SHA each inspected CI run checked out. If it is a synthetic merge commit,
@@ -152,5 +153,20 @@ Report:
 - CI status separately from local results; list material checks not inspected.
 - Environment failures and residual limitations.
 
-Do not claim the whole PR is verified if a relevant track was skipped. Do not post a
-PR comment, review, or other external report unless the user explicitly asks you to.
+Do not claim the whole PR is verified if a relevant track was skipped.
+
+## 6. Offer to post the report
+
+After the report file is written, ask the user whether to post it as a comment on the
+PR. Default the question to yes, but post only after explicit confirmation, and never
+post a review or approval. Before posting, reread the file for tokens, credentials,
+local user paths, private data, and sensitive fixture content, and replace any with
+placeholders. If the user confirms:
+
+```powershell
+gh pr comment <number> --repo microsoft/aspire-skills --body-file <report-path>
+```
+
+If the user declines, or no PR was resolved, do not post. In the final response, give
+a short summary, the report path, and the comment status: posted (with the comment
+URL), declined, skipped, or failed (with the error).
