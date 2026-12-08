@@ -156,13 +156,19 @@ export function projectTopology(resources, edges) {
         }
         for (const id of path) visited.add(id);
     }
+    const rejected = new Set();
     for (const [child, reason] of invalidParents) {
         parentOf.delete(child);
         for (const connection of parentConnections.get(child)) {
+            rejected.add(connection);
             unplaced.push({ edge: connection.edge, index: connection.index, reason });
             unresolvedPeers.add(connection.fromId);
             unresolvedPeers.add(connection.toId);
         }
+    }
+    // A connection is either placed or unplaced, never both.
+    if (rejected.size) {
+        connections.splice(0, connections.length, ...connections.filter((entry) => !rejected.has(entry)));
     }
     unplaced.sort((left, right) => left.index - right.index);
 
@@ -211,8 +217,6 @@ export function projectTopology(resources, edges) {
         const nearest = Math.min(...[...targets].map((target) => columns.get(target)));
         columns.set(root, Math.max(columns.get(root), nearest - 1));
     }
-    const used = [...new Set(columns.values())].sort((left, right) => left - right);
-    for (const root of roots) columns.set(root, used.indexOf(columns.get(root)));
 
     const columnWidths = [];
     const byColumn = [];

@@ -830,7 +830,7 @@ body.is-loading .progress > span {
 }
 
 /*
- * Lines stay neutral until a resource is selected; its connections then take
+ * Lines stay neutral except the selected resource's connections, which take
  * their relationship color. Shape (solid or dashed) always carries the kind.
  */
 .topology-edge {

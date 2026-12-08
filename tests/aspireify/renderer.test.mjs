@@ -685,6 +685,33 @@ test("pan buttons scroll the named map viewport without changing selection", asy
     assert.equal(renderer.requests.length, 0);
 });
 
+test("pan controls appear only while the map overflows its viewport", async () => {
+    const renderer = await createRenderer(graphReview(), { renderPlan: true });
+    const viewport = renderer.node("topology-scroll");
+    renderer.node("topology-surface").bounds = { left: 0, top: 0, width: 900, height: 300 };
+    for (const [scrollWidth, hidden] of [[1000, false], [400, true]]) {
+        Object.assign(viewport, { scrollWidth, clientWidth: 400 });
+        renderer.evaluate("drawTopologyConnections()");
+        assert.equal(renderer.node("topology-pan").hidden, hidden);
+    }
+});
+
+test("arrow keys follow the map's column-by-column reading order", async () => {
+    // y2 is drawn above y1 because x1 points at it, so the keyboard visits it first.
+    const renderer = await createRenderer(graphReview(["x1", "x2", "y1", "y2"], [
+        { id: "x1-y2", from: "x1", to: "y2", kind: "reference" },
+        { id: "x2-y1", from: "x2", to: "y1", kind: "reference" },
+    ]), { renderPlan: true });
+    renderer.select("x1");
+    const visited = ["x1"];
+    for (let step = 0; step < 3; step++) {
+        renderer.press("ArrowDown");
+        visited.push(renderer.document.activeElement.dataset.resourceId);
+    }
+    assert.deepEqual(visited, ["x1", "x2", "y2", "y1"]);
+    assert.deepEqual(renderer.nodes().map((node) => node.dataset.resourceId), visited);
+});
+
 test("attention separates authoritative blockers from linked omissions and unplaced connections", async () => {
     const initial = graphReview(["api", "db"], [
         { id: "missing", from: "api", to: "gone", kind: "reference" },

@@ -72,8 +72,9 @@ Connections are directed: `from` references, waits for, or is a child of `to`.
 The topology shows each resource once, nests children inside their parent, and
 draws references as solid arrows and waits as dashed ones. Select a resource to
 edit its connections in the inspector. Connections that can't be placed on the
-map are listed below it; unless repaired, those to missing or excluded resources
-are left out of the confirmed plan.
+map are listed below it. Unless repaired, those to missing or excluded resources
+are left out of the confirmed plan, and multiple or cyclic parents block
+confirmation.
 
 The AppHost style is read-only in this surface. Loading only indicates that the
 generated proposal snapshot is being received. Scanning, clarification, proposal

@@ -121,6 +121,38 @@ test("browser snapshots retain endpoint IDs before duplicate names can be confir
     assert.ok(snapshot.validation.issues.length > 0);
 });
 
+test("multiple parents and parent cycles block confirmation instead of reaching the AppHost", async (t) => {
+    const h = await setup(t, "parent-blockers");
+    const resources = ["api", "pg", "sql", "a", "b"].map((id) => ({ id, name: id, type: "Container" }));
+    for (const [edges, pattern, flagged] of [
+        [[
+            { id: "api-pg", from: "api", to: "pg", kind: "parent" },
+            { id: "api-sql", from: "api", to: "sql", kind: "parent" },
+        ], /Resource "api": Has more than one parent \("pg", "sql"\)/, ["api"]],
+        [[
+            { id: "a-b", from: "a", to: "b", kind: "parent" },
+            { id: "b-a", from: "b", to: "a", kind: "parent" },
+        ], /Parent connections form a cycle: "(a|b)" → "(a|b)" → "(a|b)"/, ["a", "b"]],
+    ]) {
+        const before = await h.review();
+        await action("set_proposal", {
+            appHostPath: h.appHostPath, proposalGeneration: before.proposalGeneration, resources, edges,
+        }, "parent-blockers");
+        const snapshot = await h.review();
+        assert.ok(snapshot.validation.issues.some((issue) => pattern.test(issue)), snapshot.validation.issues.join("\n"));
+        assert.deepEqual(Object.keys(snapshot.validation.resourceIssues).sort(), flagged);
+        assert.notEqual((await h.post("/api/confirm", snapshot)).status, 200);
+    }
+    const before = await h.review();
+    await action("set_proposal", {
+        appHostPath: h.appHostPath, proposalGeneration: before.proposalGeneration, resources,
+        edges: [{ id: "api-pg", from: "api", to: "pg", kind: "parent" }],
+    }, "parent-blockers");
+    const valid = await h.review();
+    assert.deepEqual(valid.validation.issues, []);
+    assert.equal((await h.post("/api/confirm", valid)).status, 200);
+});
+
 test("renderer tokens and claimed approval fields cannot replace the host's user decision", async (t) => {
     const unconfirmed = await setup(t, "host-required-confirm");
     const confirmed = await setup(t, "host-required-restart");

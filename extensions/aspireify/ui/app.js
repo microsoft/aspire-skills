@@ -933,6 +933,8 @@ function renderUnplacedConnections(unplaced, nodes) {
             status += snapshot.confirmed
                 ? "; not included in the confirmed proposal"
                 : "; omitted on confirmation unless repaired";
+        } else if ((reason === "multiple-parents" || reason === "parent-cycle") && !snapshot.confirmed) {
+            status += "; blocks confirmation until repaired";
         }
         const item = createElement("li", {
             className: `connections-unplaced-item connection-${EDGE_LABELS[edge.kind]?.tone ?? "reference"}`,
@@ -2193,10 +2195,10 @@ function renderReviewAttention() {
     for (const { edge, reason } of topology?.unplaced ?? []) {
         omissions.push({
             text: `${edge.from} ${relationshipText({ edge, direction: "outgoing", peer: edge.to })}: ${
-                reason === "missing" ? "endpoint missing or excluded; may be omitted on confirmation"
+                reason === "missing" ? "endpoint missing or excluded; left out of the confirmed plan unless repaired"
                     : reason === "ambiguous" ? "ambiguous endpoint"
-                    : reason === "parent-cycle" ? "parent cycle; cannot nest"
-                    : "multiple parents; cannot nest"
+                    : reason === "parent-cycle" ? "parent cycle; blocks confirmation until repaired"
+                    : "multiple parents; blocks confirmation until repaired"
             }. Review placement.`,
             targetId: `unplaced-${domIdToken(edge.id)}`,
         });

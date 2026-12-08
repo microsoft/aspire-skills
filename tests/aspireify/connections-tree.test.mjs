@@ -139,7 +139,40 @@ test("topology reports multiple parents and ownership cycles instead of inventin
     assert.equal(graph.nodes.get("id:b").parentId, null);
     assert.equal(graph.nodes.get("id:c").parentId, null);
     assert.equal(graph.nodes.get("id:d").parentId, "id:b");
-    assert.equal(graph.connections.length, edges.length);
+    // Rejected parent edges are unplaced only, so no edge is listed twice.
+    assert.deepEqual(graph.connections.map(({ index }) => index), [4]);
+    const unplacedEdges = new Set(graph.unplaced.map(({ edge }) => edge));
+    assert.equal(graph.connections.some(({ edge }) => unplacedEdges.has(edge)), false);
+});
+
+test("sources sit next to their nearest target and a source with inputs stays put", () => {
+    const resources = ["a", "b", "c", "d", "e"].map(resource);
+    const graph = projectTopology(resources, [
+        edge("a", "b"), edge("b", "c"), edge("d", "c"), edge("e", "a"),
+    ]);
+    // d only points at c (column 2 after e → a → b), so it moves to column 1 beside b.
+    assert.deepEqual(["e", "a", "b", "c", "d"].map((id) => graph.nodes.get(`id:${id}`).column), [0, 1, 2, 2, 1]);
+});
+
+test("columns are ordered to reduce crossings and roots follow reading order", () => {
+    const resources = ["x1", "x2", "y1", "y2"].map(resource);
+    const graph = projectTopology(resources, [edge("x1", "y2"), edge("x2", "y1")]);
+    assert.ok(graph.nodes.get("id:y2").row < graph.nodes.get("id:y1").row);
+    assert.deepEqual(graph.roots, ["id:x1", "id:x2", "id:y2", "id:y1"]);
+});
+
+test("a parent with children spans one row per resource and widens its column", () => {
+    const resources = ["api", "pg", "db1", "db2", "cache"].map(resource);
+    const graph = projectTopology(resources, [
+        edge("db1", "pg", "parent"), edge("db2", "pg", "parent"),
+        edge("api", "db1"), edge("api", "cache"),
+    ]);
+    assert.equal(graph.nodes.get("id:pg").rowSpan, 3);
+    assert.equal(graph.nodes.get("id:cache").rowSpan, 1);
+    const [pg, cache] = ["pg", "cache"].map((id) => graph.nodes.get(`id:${id}`));
+    assert.equal(pg.column, cache.column);
+    assert.ok(cache.row >= pg.row + 3 || pg.row >= cache.row + 1);
+    assert.ok(graph.columnWidths[pg.column] > graph.columnWidths[0]);
 });
 
 test("topology projection remains iterative on large cyclic graphs", () => {

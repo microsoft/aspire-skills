@@ -857,7 +857,62 @@ function validateProposalDetails(proposal) {
             issues.push(`Connection "${edge.from}" cannot target itself.`);
         }
     }
+    issues.push(...parentRelationshipIssues(included, proposal.edges, resourceIssues));
     return { issues, resourceIssues };
+}
+
+// Confirmation keeps every edge between included resources, so a child with
+// several parents or a parent cycle would reach the AppHost as written. Block both.
+function parentRelationshipIssues(included, edges, resourceIssues) {
+    const byId = new Map(included.map((resource) => [resource.id, resource]));
+    const byName = new Map(included.map((resource) => [resource.name, resource]));
+    const resolve = (id, name) => (id ? byId.get(id) : byName.get(name));
+    const parentsOf = new Map();
+    for (const edge of edges) {
+        if (edge.kind !== "parent") continue;
+        const child = resolve(edge.fromId, edge.from);
+        const parent = resolve(edge.toId, edge.to);
+        if (!child || !parent || child === parent) continue;
+        if (!parentsOf.has(child.id)) parentsOf.set(child.id, new Map());
+        parentsOf.get(child.id).set(parent.id, parent);
+    }
+    const issues = [];
+    const flag = (resource, message) => {
+        (resourceIssues[resource.id] ??= []).push(message);
+    };
+    const parentOf = new Map();
+    for (const [childId, parents] of parentsOf) {
+        if (parents.size > 1) {
+            const child = byId.get(childId);
+            const names = [...parents.values()].map((parent) => `"${parent.name}"`).join(", ");
+            const message = `Has more than one parent (${names}); keep one.`;
+            flag(child, message);
+            issues.push(`Resource "${child.name}": ${message}`);
+        } else {
+            parentOf.set(childId, [...parents.keys()][0]);
+        }
+    }
+    const settled = new Set();
+    for (const start of parentOf.keys()) {
+        const path = [];
+        let current = start;
+        while (parentOf.has(current) && !settled.has(current) && !path.includes(current)) {
+            path.push(current);
+            current = parentOf.get(current);
+        }
+        if (path.includes(current)) {
+            const cycle = path.slice(path.indexOf(current)).map((id) => byId.get(id));
+            const message = "Parent connections form a cycle; remove one of them.";
+            for (const resource of cycle) flag(resource, message);
+            issues.push(
+                `Parent connections form a cycle: ${[...cycle, cycle[0]]
+                    .map((resource) => `"${resource.name}"`)
+                    .join(" → ")}.`,
+            );
+        }
+        for (const id of path) settled.add(id);
+    }
+    return issues;
 }
 
 function validateProposal(proposal) {
