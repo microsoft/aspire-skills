@@ -2356,6 +2356,11 @@ function openConnectionDialog(edgeId = "", initialFrom = "") {
         return;
     }
     const edge = snapshot.proposal.edges.find((candidate) => candidate.id === edgeId);
+    if (edgeId && !edge) {
+        // A refresh, undo, or reset removed this connection after its Edit control rendered.
+        showInlineError(new Error("That connection no longer exists because the proposal was updated."));
+        return;
+    }
     const resources = snapshot.proposal.resources.filter((resource) => resource.include);
     if (resources.length < 2) {
         showInlineError(new Error("Include at least two resources before adding a connection."));
