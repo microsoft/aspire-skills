@@ -255,6 +255,7 @@ process.exit(Number(env.TEST_EXIT || 0));
   assert.match(summary.turns[0].fixtureChanges.join("\n"), /A\s+created\.txt/);
   assert.equal(summary.turns[1].fixtureChanges.length, 0);
   assert.ok(existsSync(join(summary.evidenceDirectory, "turn-0.patch")));
+  assert.ok(existsSync(join(summary.fixtureDirectory, "created.txt")));
   assert.ok(!readFileSync(join(summary.evidenceDirectory, "turn-1.jsonl"), "utf8").includes("scenario-test-token"));
 
   const outside = invoke("-Confirm:$false", { TEST_SKILL_PATH: join(temp, "installed", "aspire", "SKILL.md") });
@@ -269,4 +270,61 @@ process.exit(Number(env.TEST_EXIT || 0));
   assert.equal(failedSummary.runStatus, "failed");
   assert.equal(failedSummary.turnsRun, 1);
   assert.equal(failedSummary.activationVerified, false);
+});
+
+test("PR canvas helpers stage resolved extension files and restore only their own settings change", { skip: !canRun }, t => {
+  const temp = mkdtempSync(join(tmpdir(), "pr-canvas-helpers-"));
+  const runRoot = join(temp, "run");
+  const worktree = join(runRoot, "source");
+  const home = join(temp, "copilot-home");
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+  mkdirSync(join(home, "session-state", "s1"), { recursive: true });
+  execFileSync("git", ["worktree", "add", "--quiet", "--detach", worktree, sha], { cwd: repo });
+  t.after(() => {
+    spawnSync("git", ["worktree", "remove", "--force", worktree], { cwd: repo, encoding: "utf8" });
+    rmSync(temp, { recursive: true, force: true });
+  });
+  writeFileSync(join(runRoot, "pr-test.json"), JSON.stringify({
+    repository: "microsoft/aspire-skills", pullRequest: 175, headSha: sha, worktreePath: worktree
+  }));
+  const settingsPath = join(home, "settings.json");
+  writeFileSync(settingsPath, JSON.stringify({ model: "m", extensions: { disabledExtensions: ["plugin:other:x"] } }));
+  const env = { ...process.env, TEMP: temp, TMP: temp };
+  const run = command => {
+    const result = runPowerShell(`$ErrorActionPreference='Stop'; ${command} | ConvertTo-Json -Depth 6`, env);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return JSON.parse(result.stdout);
+  };
+  const enable = `& ${quote(join(helpers, "Enable-PrCanvasExtension.ps1"))} -WorktreePath ${quote(worktree)} -ExtensionName aspireify -SessionId s1 -CopilotHome ${quote(home)} -Confirm:$false`;
+
+  const loaded = run(enable);
+  const staged = join(home, "session-state", "s1", "extensions", "aspireify-pr175");
+  assert.equal(loaded.sessionExtensionId, "session:s1:aspireify-pr175");
+  assert.equal(loaded.addedDisabledExtension, true);
+  const theme = execFileSync("git", ["show", `${sha}:assets/canvas/theme.css`], { cwd: repo, encoding: "utf8" });
+  assert.equal(readFileSync(join(staged, "ui", "canvas-theme.css"), "utf8").replaceAll("\r\n", "\n"), theme);
+  assert.deepEqual(JSON.parse(readFileSync(settingsPath, "utf8")).extensions.disabledExtensions,
+    ["plugin:other:x", "plugin:aspire:aspireify"]);
+
+  const check = `& ${quote(join(helpers, "Test-PrCanvasExtension.ps1"))} -StatePath ${quote(loaded.statePath)}`;
+  assert.equal(run(check).passed, true);
+  writeFileSync(join(staged, "extension.mjs"), "tampered");
+  const tampered = run(check);
+  assert.equal(tampered.passed, false);
+  assert.match(tampered.problems.join("\n"), /extension\.mjs/);
+
+  const restored = run(`& ${quote(join(helpers, "Restore-PrCanvasExtension.ps1"))} -StatePath ${quote(loaded.statePath)} -Confirm:$false`);
+  assert.equal(restored.reenabledInstalledExtension, true);
+  assert.equal(existsSync(staged), false);
+  assert.equal(existsSync(loaded.statePath), false);
+  const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+  assert.equal(settings.model, "m");
+  assert.deepEqual(settings.extensions.disabledExtensions, ["plugin:other:x"]);
+
+  writeFileSync(settingsPath, JSON.stringify({ extensions: { disabledExtensions: ["plugin:aspire:aspireify"] } }));
+  const preDisabled = run(enable);
+  assert.equal(preDisabled.addedDisabledExtension, false);
+  const kept = run(`& ${quote(join(helpers, "Restore-PrCanvasExtension.ps1"))} -StatePath ${quote(preDisabled.statePath)} -Confirm:$false`);
+  assert.equal(kept.installedExtensionStillDisabled, true);
+  assert.deepEqual(JSON.parse(readFileSync(settingsPath, "utf8")).extensions.disabledExtensions, ["plugin:aspire:aspireify"]);
 });

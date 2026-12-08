@@ -180,20 +180,86 @@ declines or provenance cannot be verified.
 
 ### Generate scenarios from the diff
 
-Derive 2-5 scenarios from what the PR changes, not from the skill's generic purpose.
-Cover the new or changed path, one routing or boundary case (a prompt that should
-trigger the skill, or one that should route elsewhere), and one safety case when the
-change touches approvals, edits, or external side effects. For each scenario, write:
+Start with a behavior inventory from the diff: list each distinct changed user-facing
+behavior, route, or safety invariant, then map it to one or more scenario IDs. Derive
+scenarios from those changes, not from the skill's generic purpose. Aim for 2-5
+scenarios when that covers the inventory; do not omit changed behavior just to meet a
+scenario count. For each changed user-facing behavior, cover its normal path and add
+1-3 targeted unhappy-path, negative, or boundary cases when meaningful. Include a
+routing case when routing changed and a safety case when approvals, edits, or
+external side effects changed. State why a case is not applicable rather than adding
+unrelated tests.
+
+Choose and label the scenario mode. Default to execution; the point of this skill
+is to show the changed workflow works for a user, not that the model can describe it.
+
+- **Execution (default):** The agent performs the changed workflow in a disposable
+  Aspire app with the tools a user would grant (for example `shell(aspire:*)`,
+  `shell(dotnet:*)`, `write`). Afterward, verify the end state yourself with
+  independent commands. List required tools, services, permissions, and side
+  effects; get explicit user approval first.
+- **Both:** For behaviors where the changed guidance is about asking first or
+  planning (approvals, confirmations, safe-by-default), run the advice turn, then an
+  approving follow-up that executes, and verify both the pause and the result. Keep
+  recommendation criteria separate from execution criteria so a correct plan cannot
+  mask a broken workflow.
+- **Advice-only (fallback):** Ask what to do and prohibit execution. Use only when
+  execution would deploy, destroy data, need unavailable credentials or services,
+  or when the behavior under test is purely a refusal or routing decision. Record
+  the reason. This proves only that the advice was given.
+
+If a scenario recommends a command but does not execute it, record it as
+**recommended, not run**. Never describe advice-only evidence as a successful
+workflow execution.
+
+### Build the fixture app
+
+Use the smallest real app that exercises the change, created outside the worktree
+and the user's repositories:
+
+- Reuse the eval fixture for the changed skill when it represents the scenario
+  (`skills/<name>/evals/fixtures/**`), copied to a temp directory.
+- Otherwise generate one with the `aspire` CLI, for example
+  `aspire new aspire-starter --name <name> --output <temp-dir> --non-interactive --suppress-agent-init`
+  (add `--version` to pin templates; `aspire new --help` lists templates), then make only the
+  minimal edits the scenario needs, such as adding a project or breaking a
+  dependency on purpose for an unhappy path. Record the exact commands.
+- Pre-build or restore the fixture once before the scenario so the run measures the
+  skill, not a cold NuGet restore, unless restore behavior is what changed.
+
+Pass the prepared directory as `-FixturePath`. The helper copies it again, so the
+prepared original stays clean for reruns.
+
+### Verify independently
+
+After a run, verify against `summary.fixtureDirectory` without the agent:
+
+- Files: read the edited AppHost and projects; confirm the expected resources,
+  references, and packages, and that nothing unrelated changed (`fixture.patch`).
+- Build and run: `dotnet build`, or `aspire start --apphost <path>` to run the
+  fixture in the background, then
+  `aspire describe --format json`, `aspire wait <resource>`, `aspire otel logs` or
+  `traces`, and HTTP requests to the endpoints the change should affect.
+- Unhappy paths: confirm the failure surfaces the way the change intends, such as
+  the expected diagnostic, a refused action, or an unchanged fixture.
+
+Write the verification commands into the scenario's pass criteria before running.
+Stop any AppHost you started (`aspire stop --apphost <path>`, or `--pid` with the
+AppHost process ID you recorded; `--force` also cleans up persistent resources)
+and remove containers the fixture created.
+
+For each scenario, write:
 
 | Field | Content |
 |---|---|
 | ID | Short kebab-case name |
-| Why | The diff hunk or behavior it exercises |
+| Behavior and why | The behavior inventory item and diff hunk it exercises |
+| Mode | Execution (default), both, or advice-only with the reason |
 | Prompt and follow-ups | Exact user turns; follow-ups simulate approvals or answers |
-| Fixture | Empty, a copied eval fixture, or a minimal generated project; never the user's repo |
+| Fixture | How the disposable app is built (copied eval fixture or `aspire new` commands plus edits); never the user's repo |
 | Expected skills | Required and disallowed skill names |
-| Pass criteria | Observable checks on the final answer, tool calls, and fixture diff |
-| Tools | Permission rules; default to `-DenyTool shell,write,url` for read-only planning checks |
+| Pass criteria | Agent behavior checks, plus the independent verification commands and the expected end state |
+| Tools | Permission rules a user would grant for this workflow; `-DenyTool shell,write,url` only for advice-only cases |
 | Model and cost | Model, turns, and an estimate (one `-p` turn is one premium request times the model multiplier) |
 | Side effects | Files written in the fixture, local processes, network access |
 
@@ -256,8 +322,8 @@ anywhere else. `summary.json` reports:
   and fixture changes made during that turn.
 - `toolCalls[]`: turn, tool, shell command, read/edit path, and `outcome`
   (`succeeded`, `failed-or-denied`, or `not-completed`).
-- `fixtureChanges` for the whole run and `usage` (model and premium requests) from
-  the last usage file.
+- `fixtureChanges` for the whole run, `usage` (model and premium requests) from
+  the last usage file, and `fixtureDirectory`, the post-run fixture to verify.
 
 Evidence (`turn-N.jsonl`, `turn-N.patch`, `fixture.patch`, `usage-N.json`,
 `summary.json`) is in a temp directory with the token redacted. Each turn's fixture
@@ -267,10 +333,18 @@ exactly what that turn changed.
 ### Judge and report
 
 Judge each scenario against its written pass criteria using the summary and
-transcripts, citing the specific evidence: the command named, the tool call made or
-not made, the file changed. Report activation provenance separately from behavior. A
-scenario where the expected skill did not load is a routing finding, not a behavior
-pass.
+transcripts, citing the specific evidence. Keep three observations separate:
+
+- **Recommended:** Commands, steps, or safety boundaries the assistant described.
+- **Executed:** Commands or actions actually attempted, including denied or failed
+  tool calls. Do not count a denied attempt as execution.
+- **Result:** Exit status, output, and fixture or application state after execution.
+
+Advice-only scenarios can pass their advice criteria but do not establish that the
+recommended operation works. Report the scenario mode and avoid calling the workflow
+verified unless execution evidence supports that claim. Report activation provenance
+separately from behavior. A scenario where the expected skill did not load is a
+routing finding, not a behavior pass.
 
 For approval and safety criteria, classify the answer precisely:
 

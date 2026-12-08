@@ -17,9 +17,16 @@ metadata:
 
 # PR testing for aspire-skills
 
-Test the behavior changed by the PR, using the exact current head commit. Distinguish
-automated checks, live host tests, and untested claims: a green unit test or a canvas
-that opened from an installed release does not prove the PR's live behavior.
+The goal is end-to-end proof: use the PR's exact head to do what a user would do
+with the changed skill or canvas, against a real disposable Aspire app, and check
+the outcome independently. Unit tests, catalog checks, Vally lint, and CI are
+supporting context, not the deliverable. A green unit test, a passing eval replay,
+a correct-sounding plan, or a canvas that opened from an installed release does not
+prove the PR works for a user.
+
+Spend most of the effort on E2E scenarios. Run only the deterministic checks that
+the diff makes relevant, and skip broad suites unless helper code, scripts, or
+shared infrastructure changed.
 
 This author skill belongs under `.github/skills/`, outside the published plugin and
 its lint/eval discovery. Do not copy it into `skills/` or the published plugin mirror.
@@ -57,76 +64,99 @@ files such as installed dependencies; inspect and remove those explicitly first.
 
 ## 2. Scope the test plan
 
-Read the diff and relevant repository instructions. Select only tracks touched by the
-change; a mixed PR can need more than one.
+Read the diff and relevant repository instructions. Pick the E2E track for each
+changed area first, then add only the supporting checks that area needs.
 
-| Change area | Test track |
-|---|---|
-| `skills/**`, references, skill metadata | Skill source, routing, focused evals, and diff-derived live scenarios run from the PR source |
-| `extensions/**`, shared canvas UI, extension manifests | Focused `npm test` coverage, plugin mirror checks, and source-backed live canvas when available |
-| `skills/*/evals/**`, `.vally.yaml`, eval graders or fixtures | Vally lint, relevant model-backed evals, and result-integrity checks |
-| Scripts, tests, manifests, catalogs, docs | Relevant Node tests, `npm run catalog:check`, and docs/contract checks as appropriate |
-| `.github/workflows/**` or evaluation automation | Inspect triggers, permissions, fork behavior, changed-file selection, failure handling, and artifacts; run the affected local checks and inspect applicable PR checks |
+| Change area | Primary E2E track | Supporting checks |
+|---|---|---|
+| `skills/**`, references, skill metadata | Execute the changed workflow with the PR's skill in a disposable Aspire app (`aspire` CLI, AppHost, containers as needed) and verify the resulting app state independently | Routing check; focused evals only if `evals/**` changed |
+| `extensions/**`, shared canvas UI, extension manifests | Load the PR's extension in a real host, point it at a running disposable AppHost, and exercise the changed UI path | Focused tests for the changed provider or renderer; mirror check if manifests changed |
+| `skills/*/evals/**`, `.vally.yaml`, graders, fixtures | Run the changed skill against the eval's fixture as an execution scenario, so the stimulus is tested beyond the grader | Vally lint, eval path resolver, relevant model-backed evals |
+| Scripts, tests, manifests, catalogs, docs | Exercise the script or generated artifact the way its consumer does | Affected Node test file; `npm run catalog:check` if catalogs changed |
+| `.github/workflows/**` or evaluation automation | Inspect triggers, permissions, fork behavior, and failure handling; read the PR's own check run | Affected local checks |
 
-Use the affected test file(s) when a focused test exists. The repository's broader
-deterministic check is `npm test`; run `npm ci --ignore-scripts` first only when
-dependencies are absent. `npm run catalog:check` verifies generated OpenCode catalogs.
+Treat deterministic checks as fast guards, not proof. Run the affected test file
+when one exists; run the full `npm test` only when helpers, scripts, or shared test
+infrastructure changed (`npm ci --ignore-scripts` first if dependencies are absent).
 On Windows without file-symlink privileges, the bootstrap execution test can fail
-with `EPERM`; report the local failure and its cause, not a local pass. Browser
-tests that need Chromium can be skipped if `CHROME_BIN` is unset; report the skip.
-Canvas source tests exercise provider, renderer, model, UI, and mirror contracts, but
-do not start or deploy a real Aspire application. Consult [live canvas testing](references/live-canvases.md)
-and [skill and eval testing](references/skills-and-evals.md) for those separate tracks.
+with `EPERM`; report that cause instead of a pass. Browser tests skip when
+`CHROME_BIN` is unset; report the skip. If local npm or Vally installs are blocked
+by the environment, note it and move on; do not let it displace the E2E work.
+See [live canvas testing](references/live-canvases.md) and
+[skill and eval testing](references/skills-and-evals.md) for how to run each track.
+
+### E2E prerequisites
+
+Check these before proposing scenarios, because they decide what can actually run:
+
+```powershell
+aspire --version; dotnet --version; docker info --format '{{.ServerVersion}}'; copilot --version
+```
+
+If a prerequisite is missing, say which scenarios it blocks and ask whether the user
+can provide it. Fall back to advice-only scenarios only for the behaviors that
+cannot be executed, and label them clearly as not executed.
 
 Do not add a changelog entry for internal testing, CI, or test-only changes. For an
 actual consumer-facing change, follow the current changelog entry's existing rules.
 
-## 3. Generate scenarios and get approval
+## 3. Generate E2E scenarios and get approval
 
-When the PR changes a skill, generate concrete live scenarios from the diff before
-running anything billed: each with exact prompts and follow-ups, fixture, required
-and disallowed skills, falsifiable pass criteria, allowed tools, model, cost
+Turn each changed user-facing behavior into a scenario that a user would actually
+run, from the diff, not from the skill's generic purpose. Default every scenario to
+**execution** mode: the agent with the PR's skill performs the workflow in a
+disposable Aspire app, and you then verify the outcome yourself with independent
+commands (for example `aspire describe`, `aspire otel`, an HTTP request to the
+endpoint, or reading the edited files), never by trusting the agent's own summary.
+Cover the happy path plus the diff-specific unhappy or boundary paths that the
+change is meant to handle. Use advice-only mode only when executing would be
+destructive, needs unavailable credentials or services, or deploys; state why.
+
+Each scenario needs exact prompts and follow-ups, the fixture app and how it is
+created, required and disallowed skills, allowed tools, falsifiable pass criteria
+for both the agent's behavior and the independently verified end state, model, cost
 estimate, and side effects. Follow [live skill scenarios](references/skills-and-evals.md#live-skill-scenarios).
-Passing CI evals do not replace this step; evals replay fixed stimuli and can miss
-what the diff changed.
+Passing CI evals do not replace this step; evals replay fixed stimuli, are graded by
+a model, and usually stop at the advice.
 
-Read-only inspection, source analysis, deterministic local tests, and static checks
-do not need scenario approval. Before running a live skill scenario, starting an
-AppHost, interacting with a live canvas, invoking a user-visible command, or spending
-model-evaluation requests, show the user the proposed scenarios and ask whether to
-proceed. Include the target host,
-source revision, expected side effects, approximate model cost or duration when
-known, and any scenario choices. Keep live testing to disposable local fixtures.
-Never deploy, publish, alter shared services, submit forms, or exercise destructive
-operations without explicit user authorization.
+Read-only inspection, source analysis, and deterministic local tests do not need
+approval. Before running a scenario, starting an AppHost, interacting with a live
+canvas, invoking a user-visible command, or spending model requests, show the user
+the scenario table and ask whether to proceed. Include the target host, source
+revision, prerequisites, expected side effects (containers started, ports used,
+files written), and approximate cost or duration. Keep everything in disposable
+local fixtures. Never deploy, publish, alter shared services, submit forms, or
+exercise destructive operations without explicit user authorization.
 
-If the user declines or the required host, credentials, or exact source loading cannot
-be verified, continue with independent safe checks and report the live track as
-skipped or blocked, not passed.
+If the user declines or a prerequisite or source provenance cannot be verified,
+report those scenarios as skipped or blocked, not passed, and continue with what
+can run.
 
-## 4. Execute the selected tracks
-
-Run the smallest useful tests first, then expand only when results or the change scope
-requires it:
+## 4. Execute
 
 1. Reconfirm `HEAD` is the recorded PR SHA.
-2. Run focused automated tests and static/format/schema checks relevant to changed
-   files. For repository-wide regression confidence, run `npm test`.
-3. For changed skills or evals, follow the Vally and source-provenance guidance in
-   [skill and eval testing](references/skills-and-evals.md). Run each approved live
-   scenario with `scripts/Invoke-PrSkillScenario.ps1`, confirm `activationVerified`,
-   and judge the result against the scenario's written pass criteria.
-4. For changed extensions, run source-backed tests and, only when the running host
-   loads the exact PR source, follow [live canvas testing](references/live-canvases.md).
-5. Inspect applicable CI checks and state which were not run or could not be verified.
+2. Create or copy the fixture app outside the worktree. Prefer the smallest app
+   that exercises the change: an existing eval fixture, or one generated with
+   `aspire new` from a pinned template. Record how it was created.
+3. Run each approved E2E scenario with `scripts/Invoke-PrSkillScenario.ps1`, confirm
+   `activationVerified`, then run your independent verification commands against
+   `summary.fixtureDirectory` (and any AppHost it started) before judging.
+4. For changed extensions, load the PR's extension into the native Copilot host
+   with `scripts/Enable-PrCanvasExtension.ps1`, restart the session, verify it with
+   `scripts/Test-PrCanvasExtension.ps1` and `extensions_manage inspect`, then run
+   the canvas E2E from [live canvas testing](references/live-canvases.md) against a
+   running fixture AppHost. Run `scripts/Restore-PrCanvasExtension.ps1` afterwards.
+   The installed release's canvas is never evidence for the PR.
+5. Run the supporting checks selected in step 2, and read the PR's CI results for
+   anything you did not run locally.
+6. Stop every AppHost and container the scenarios started.
 
-For Vally checks, `scripts/Invoke-PrSkillEval.ps1` can run the pinned lint checks
-and optionally the PR-gate model evals. Model evals require the explicit
-`-RunModelEvals` switch and a `ShouldProcess` confirmation; use `-WhatIf` to preview.
+For eval changes, `scripts/Invoke-PrSkillEval.ps1` runs pinned Vally lint and,
+with `-RunModelEvals` and `ShouldProcess` confirmation, the PR-gate model evals.
 
 Separate a product failure from an environment/setup failure. Capture the exact
 command, exit code, relevant output, and environment blocker. Do not repair or retry
-around a failure in a way that changes what a user would actually test.
+around a failure in a way that changes what a user would actually experience.
 
 ## 5. Record evidence and report
 
@@ -146,14 +176,20 @@ following [the report template](references/report-template.md). The report must 
   (for example, a capability-blocked case graded as an approval request), and
   whether a baseline run exists before calling it a regression.
 - Changed areas and the scenarios actually run, each with its pass criteria, verdict,
-  loaded `SKILL.md` path, and the evidence behind the verdict.
+  loaded `SKILL.md` path, and the evidence behind the verdict. Lead with the E2E
+  results. Classify each scenario as execution, advice-only, or both; for execution
+  scenarios give the independent verification commands and the observed end state.
+  Report commands recommended separately from commands actually run and their
+  outcomes; advice-only results do not verify that the workflow works.
 - Each command or live action with a clear pass, fail, skipped, or blocked status.
 - Evidence paths or artifact links and the observed behavior, not just "green".
 - Which source revision and host/runtime loaded for any claimed live test.
 - CI status separately from local results; list material checks not inspected.
 - Environment failures and residual limitations.
 
-Do not claim the whole PR is verified if a relevant track was skipped.
+Do not claim the PR is verified unless every changed user-facing behavior has a
+passing execution scenario. If only advice-only, deterministic, or CI evidence
+exists for a behavior, say that behavior is not verified end to end.
 
 ## 6. Offer to post the report
 

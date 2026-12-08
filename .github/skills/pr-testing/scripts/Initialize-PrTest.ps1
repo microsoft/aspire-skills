@@ -147,7 +147,7 @@ foreach ($entry in $sourceSymlinkEntries) {
 
 if ($symlinkProblems.Count -gt 0) {
     $examples = @($symlinkProblems | Select-Object -First 5)
-    Write-Warning "Found $($symlinkProblems.Count) source symlink checkout issue(s). Live loading through plugin or extension mirrors is blocked; Invoke-PrSkillScenario.ps1 loads canonical skills/ and is unaffected. Examples: $($examples -join '; '). See pr-test.json for the full list."
+    Write-Warning "Found $($symlinkProblems.Count) source symlink checkout issue(s). Do not load the plugin mirror from this checkout. Invoke-PrSkillScenario.ps1 loads canonical skills/, and Enable-PrCanvasExtension.ps1 resolves extension symlinks from Git, so both are unaffected. Examples: $($examples -join '; '). See pr-test.json for the full list."
 }
 
 $manifest = [ordered]@{

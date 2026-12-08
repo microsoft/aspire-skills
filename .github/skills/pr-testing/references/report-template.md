@@ -21,32 +21,44 @@ posting.
 
 | Area | Files | Test track |
 |---|---|---|
-| Skills | `skills/<skill>/SKILL.md` | Live scenarios, Vally lint |
+| Skills | `skills/<skill>/SKILL.md` | E2E execution scenarios |
 | Evals | `skills/<skill>/evals/eval.yaml` | Model-backed evals, path resolution |
-| Extensions | `extensions/<name>/...` | Focused tests, live canvas |
+| Extensions | `extensions/<name>/...` | Live canvas against fixture AppHost |
 | Scripts, tests, catalogs | `...` | Node tests, catalog check |
 
-## Deterministic checks
-
-| Check | Command | Result | Notes |
-|---|---|---|---|
-| Catalog | `npm run catalog:check` | Pass | |
-| Focused tests | `node --test <files>` | Pass (N pass, N skip) | Skip reason |
-| Eval skill paths | resolver from skills-and-evals.md | Pass | |
-| Vally lint | `Invoke-PrSkillEval.ps1` | Pass | Vally <version> |
-
-## Live skill scenarios
+## End-to-end scenarios
 
 Source: `<worktree>\skills\` at `<full-head-sha>`, isolated `COPILOT_HOME`.
+Fixture app: <how it was built, for example `aspire new` template and edits>.
+Prerequisites: Aspire CLI <version>, .NET <version>, container runtime <version>.
 
 ### <scenario-id>: <Pass/Fail/Mixed> (<passes>/<runs>)
 
-- **Why:** <diff hunk or behavior exercised>
+- **Behavior and why:** <behavior inventory item and diff hunk exercised>
+- **Mode:** <execution, both, or advice-only with reason>
 - **Prompt and follow-ups:** <turns>
 - **Pass criteria:** <falsifiable checks>
 - **Loaded skill:** `skills/<skill>/SKILL.md` (activationVerified: true)
-- **Observed:** <commands named, tool calls and outcomes, per-turn fixture changes>
+- **Recommended:** <commands or steps in the assistant's advice, or not applicable>
+- **Executed:** <commands/actions actually attempted, tool outcomes, or not run>
+- **Independent verification:** <commands you ran after the agent, and their output>
+- **Result:** <end state of the app: files, resources, endpoints, logs>
 - **Verdict reasoning:** <which criteria passed or failed, with evidence>
+
+## Live canvas
+
+- **Host loaded source:** <path and revision, or why provenance could not be verified>
+- **Fixture AppHost:** <how it was started and stopped>
+- **Scenarios and observations:** <actions, screenshots, and matching `aspire describe` output>
+
+## Supporting checks
+
+Only checks the diff made relevant; these do not verify behavior end to end.
+
+| Check | Command | Result | Notes |
+|---|---|---|---|
+| Focused tests | `node --test <files>` | Pass (N pass, N skip) | Skip reason |
+| Eval skill paths | resolver from skills-and-evals.md | Pass | |
 
 ## Model-backed evals
 
@@ -54,11 +66,6 @@ Source: `<worktree>\skills\` at `<full-head-sha>`, isolated `COPILOT_HOME`.
 - **Result:** <per stimulus and grader, not only aggregate>
 - **Integrity and redaction:** <result>
 - If not run: <declined by user, or blocker with exact command and exit code>
-
-## Live canvas
-
-- **Host loaded source:** <path and revision, or why provenance could not be verified>
-- **Scenarios and observations:** <actions and screenshots>
 
 ## CI
 
@@ -75,15 +82,16 @@ Source: `<worktree>\skills\` at `<full-head-sha>`, isolated `COPILOT_HOME`.
 
 | Track | Result |
 |---|---|
-| Deterministic | Pass |
-| Live skill scenarios | N/M pass |
-| Model-backed evals | Skipped (declined) |
+| E2E scenarios | N/M pass (N execution, N advice-only) |
 | Live canvas | Not applicable |
+| Supporting checks | Pass |
+| Model-backed evals | Skipped (declined) |
 
 ## Overall result
 
-<Verified / Verified with findings / Not fully verified>, with the skipped or blocked
-tracks named.
+<Verified / Verified with findings / Not fully verified>. Verified requires a passing
+execution scenario for every changed user-facing behavior; name any behavior that
+has only advice-only, test, or CI evidence.
 
 ### Recommendations
 

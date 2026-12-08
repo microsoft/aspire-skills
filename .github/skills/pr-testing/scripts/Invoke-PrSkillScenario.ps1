@@ -405,6 +405,7 @@ $summary = [pscustomobject]@{
     finalMessage = if ($turnResults.Count -gt 0) { $turnResults[-1].finalMessage } else { $null }
     usage = $usage
     testDirectory = $testRoot
+    fixtureDirectory = $fixture
     evidenceDirectory = $evidence
 }
 $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $evidence 'summary.json') -Encoding utf8
