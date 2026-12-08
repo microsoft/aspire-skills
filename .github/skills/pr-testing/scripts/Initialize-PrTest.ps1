@@ -147,7 +147,7 @@ foreach ($entry in $sourceSymlinkEntries) {
 
 if ($symlinkProblems.Count -gt 0) {
     $examples = @($symlinkProblems | Select-Object -First 5)
-    Write-Warning "Found $($symlinkProblems.Count) source symlink checkout issue(s). Affected live source loading is blocked; examples: $($examples -join '; '). See pr-test.json for the full list."
+    Write-Warning "Found $($symlinkProblems.Count) source symlink checkout issue(s). Live loading through plugin or extension mirrors is blocked; Invoke-PrSkillScenario.ps1 loads canonical skills/ and is unaffected. Examples: $($examples -join '; '). See pr-test.json for the full list."
 }
 
 $manifest = [ordered]@{

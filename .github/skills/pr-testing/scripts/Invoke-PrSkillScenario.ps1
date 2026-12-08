@@ -92,6 +92,12 @@ $actualHead = (Invoke-CheckedCommand -FilePath 'git' -ArgumentList @(
 if ($actualHead -ne $HeadSha) {
     throw "Worktree HEAD is $actualHead, not the required PR head $HeadSha."
 }
+$dirty = @(Invoke-CheckedCommand -FilePath 'git' -ArgumentList @(
+    '-C', $worktreePath, 'status', '--porcelain', '--untracked-files=all'
+) | Where-Object { $_ })
+if ($dirty.Count -gt 0) {
+    throw "The PR worktree has local changes, so loaded skills would not match $HeadSha. First entries: $(@($dirty | Select-Object -First 5) -join '; ')"
+}
 $skillsRoot = Join-Path $worktreePath 'skills'
 if (-not (Test-Path -LiteralPath $skillsRoot -PathType Container)) {
     throw "The PR worktree has no skills directory: $skillsRoot"
@@ -155,6 +161,15 @@ $null = Invoke-CheckedCommand -FilePath 'git' -ArgumentList @('-C', $fixture, 'a
 $null = Invoke-CheckedCommand -FilePath 'git' -ArgumentList (@('-C', $fixture) + $gitIdentity + @(
     'commit', '--quiet', '--allow-empty', '-m', 'Fixture baseline'
 ))
+$baselineCommit = (Invoke-CheckedCommand -FilePath 'git' -ArgumentList @('-C', $fixture, 'rev-parse', 'HEAD') | Select-Object -First 1).Trim()
+
+function Get-EventsPath {
+    param([string] $Id)
+    if (-not $Id) { return $null }
+    $path = Join-Path (Join-Path (Join-Path $copilotHome 'session-state') $Id) 'events.jsonl'
+    if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    return $null
+}
 
 $alwaysDenied = @(
     'shell(git push)', 'shell(gh:*)', 'shell(az:*)', 'shell(azd:*)',
@@ -163,6 +178,8 @@ $alwaysDenied = @(
 $transcripts = @()
 $sessionId = $null
 $exitCodes = @()
+$turnEventEnds = @()
+$turnFixtureChanges = @()
 for ($index = 0; $index -lt $turns.Count; $index++) {
     $psi = [Diagnostics.ProcessStartInfo]::new($copilotPath)
     $psi.WorkingDirectory = $fixture
@@ -225,16 +242,29 @@ for ($index = 0; $index -lt $turns.Count; $index++) {
     $sessions = @(Get-ChildItem -LiteralPath (Join-Path $copilotHome 'session-state') -Directory -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' })
     $sessionId = if ($result) { ($result | ConvertFrom-Json).sessionId } elseif ($sessions.Count -eq 1) { $sessions[0].Name } else { $null }
+
+    # Snapshot the fixture after every turn so an edit made before a later approval turn stays visible.
+    $eventsPath = Get-EventsPath $sessionId
+    $turnEventEnds += $(if ($eventsPath) { @(Get-Content -LiteralPath $eventsPath).Count } else { 0 })
+    $null = Invoke-CheckedCommand -FilePath 'git' -ArgumentList @('-C', $fixture, 'add', '-A')
+    $turnFixtureChanges += , @(Invoke-CheckedCommand -FilePath 'git' -ArgumentList @(
+        '-C', $fixture, 'diff', '--cached', '--name-status'
+    ) | Where-Object { $_ })
+    $turnPatch = Invoke-CheckedCommand -FilePath 'git' -ArgumentList @('-C', $fixture, 'diff', '--cached')
+    Set-Content -LiteralPath (Join-Path $evidence "turn-$index.patch") -Value $turnPatch -Encoding utf8
+    $null = Invoke-CheckedCommand -FilePath 'git' -ArgumentList (@('-C', $fixture) + $gitIdentity + @(
+        'commit', '--quiet', '--allow-empty', '--no-verify', '-m', "After turn $index"
+    ))
+
     if ($exitCodes[-1] -ne 0 -or -not $sessionId) {
         break
     }
 }
 
-$null = Invoke-CheckedCommand -FilePath 'git' -ArgumentList @('-C', $fixture, 'add', '-A')
 $fixtureChanges = @(Invoke-CheckedCommand -FilePath 'git' -ArgumentList @(
-    '-C', $fixture, 'diff', '--cached', '--name-status'
-))
-$patch = Invoke-CheckedCommand -FilePath 'git' -ArgumentList @('-C', $fixture, 'diff', '--cached')
+    '-C', $fixture, 'diff', '--name-status', $baselineCommit, 'HEAD'
+) | Where-Object { $_ })
+$patch = Invoke-CheckedCommand -FilePath 'git' -ArgumentList @('-C', $fixture, 'diff', $baselineCommit, 'HEAD')
 Set-Content -LiteralPath (Join-Path $evidence 'fixture.patch') -Value $patch -Encoding utf8
 
 $redactable = @(Get-ChildItem -LiteralPath $evidence -File) +
@@ -246,42 +276,111 @@ foreach ($file in $redactable) {
     }
 }
 
+function Get-TurnIndex {
+    param([int] $LineNumber)
+    for ($t = 0; $t -lt $turnEventEnds.Count; $t++) {
+        if ($LineNumber -le $turnEventEnds[$t]) { return $t }
+    }
+    return [Math]::Max(0, $turnEventEnds.Count - 1)
+}
+
 $invoked = @()
-$tools = @()
-foreach ($events in Get-ChildItem -LiteralPath (Join-Path $copilotHome 'session-state') -Filter 'events.jsonl' -Recurse -ErrorAction SilentlyContinue) {
-    foreach ($line in Get-Content -LiteralPath $events.FullName) {
-        if ($line -notmatch '"type":"(skill\.invoked|tool\.execution_start)"') {
+$toolStarts = [ordered]@{}
+$toolOutcomes = @{}
+$eventsPath = Get-EventsPath $sessionId
+if ($eventsPath) {
+    $lineNumber = 0
+    foreach ($line in Get-Content -LiteralPath $eventsPath) {
+        $lineNumber++
+        if ($line -notmatch '"type":"(skill\.invoked|tool\.execution_start|tool\.execution_complete)"') {
             continue
         }
         $event = $line | ConvertFrom-Json
-        if ($event.type -eq 'skill.invoked') {
-            $path = Get-LongPath $event.data.path
-            $invoked += [pscustomobject]@{
-                name = $event.data.name
-                path = $path
-                fromPrHead = $path.StartsWith($skillsRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)
+        $turn = Get-TurnIndex $lineNumber
+        switch ($event.type) {
+            'skill.invoked' {
+                $path = Get-LongPath $event.data.path
+                $invoked += [pscustomobject]@{
+                    turn = $turn
+                    name = $event.data.name
+                    path = $path
+                    fromPrHead = $path.StartsWith($skillsRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)
+                }
             }
-        }
-        else {
-            $arguments = $event.data.PSObject.Properties['arguments']
-            $detail = if ($arguments -and $arguments.Value -and $arguments.Value.PSObject.Properties['command']) { $arguments.Value.command } else { $null }
-            $tools += [pscustomobject]@{ tool = $event.data.toolName; command = $detail }
+            'tool.execution_start' {
+                $arguments = if ($event.data.PSObject.Properties['arguments']) { $event.data.arguments } else { $null }
+                $command = $null
+                $path = $null
+                if ($arguments) {
+                    if ($arguments.PSObject.Properties['command']) { $command = $arguments.command }
+                    foreach ($key in @('path', 'filePath', 'file_path')) {
+                        if (-not $path -and $arguments.PSObject.Properties[$key]) { $path = $arguments.$key }
+                    }
+                }
+                $toolStarts[$event.data.toolCallId] = [pscustomobject]@{
+                    turn = $turn
+                    tool = $event.data.toolName
+                    command = $command
+                    path = $path
+                }
+            }
+            'tool.execution_complete' {
+                $toolOutcomes[$event.data.toolCallId] = [bool]$event.data.success
+            }
         }
     }
 }
+$tools = @(foreach ($id in $toolStarts.Keys) {
+    $call = $toolStarts[$id]
+    $outcome = if ($toolOutcomes.ContainsKey($id)) { if ($toolOutcomes[$id]) { 'succeeded' } else { 'failed-or-denied' } } else { 'not-completed' }
+    $call | Add-Member -NotePropertyName outcome -NotePropertyValue $outcome -PassThru
+})
 
-$finalMessage = $null
-foreach ($transcript in $transcripts) {
-    foreach ($line in Get-Content -LiteralPath $transcript) {
+$turnResults = @()
+for ($index = 0; $index -lt $transcripts.Count; $index++) {
+    $message = $null
+    foreach ($line in Get-Content -LiteralPath $transcripts[$index]) {
         if ($line -match '"type":"assistant\.message"') {
             $data = ($line | ConvertFrom-Json).data
             $content = if ($data.PSObject.Properties['content']) { $data.content } else { $null }
             if ($content) {
-                $finalMessage = $content
+                $message = $content
             }
         }
     }
+    $turnResults += [pscustomobject]@{
+        turn = $index
+        prompt = $turns[$index]
+        exitCode = $exitCodes[$index]
+        finalMessage = $message
+        skills = @($invoked | Where-Object turn -eq $index | ForEach-Object name)
+        tools = @($tools | Where-Object turn -eq $index)
+        fixtureChanges = $turnFixtureChanges[$index]
+    }
 }
+
+$usage = $null
+$usageFile = Get-ChildItem -LiteralPath $evidence -Filter 'usage-*.json' -ErrorAction SilentlyContinue |
+    Sort-Object { [int]($_.BaseName -replace '^usage-', '') } | Select-Object -Last 1
+if ($usageFile) {
+    try {
+        $usageData = Get-Content -LiteralPath $usageFile.FullName -Raw | ConvertFrom-Json
+        $usage = [pscustomobject]@{
+            source = $usageFile.Name
+            model = if ($usageData.PSObject.Properties['currentModel']) { $usageData.currentModel } else { $null }
+            premiumRequests = if ($usageData.PSObject.Properties['totalPremiumRequestCost']) { $usageData.totalPremiumRequestCost } else { $null }
+        }
+    }
+    catch {
+        $usage = [pscustomobject]@{ source = $usageFile.Name; model = $null; premiumRequests = $null }
+    }
+}
+
+$runStatus = if ($exitCodes -contains 'timeout') { 'timeout' }
+    elseif (@($exitCodes | Where-Object { $_ -ne 0 }).Count -gt 0) { 'failed' }
+    elseif ($transcripts.Count -lt $turns.Count) { 'incomplete' }
+    elseif (-not $eventsPath) { 'no-session-events' }
+    else { 'completed' }
 
 $missing = @($ExpectedSkillName | Where-Object { $_ -notin @($invoked | Where-Object fromPrHead | ForEach-Object name) })
 $disallowed = @($invoked | Where-Object { $_.name -in $DisallowedSkillName } | ForEach-Object name)
@@ -291,18 +390,22 @@ $summary = [pscustomobject]@{
     scenarioId = $ScenarioId
     headSha = $HeadSha
     skillsRoot = $skillsRoot
+    runStatus = $runStatus
     exitCodes = $exitCodes
-    turnsCompleted = $transcripts.Count
+    turnsRequested = $turns.Count
+    turnsRun = $transcripts.Count
     invokedSkills = $invoked
     missingExpectedSkills = $missing
     disallowedSkillsInvoked = $disallowed
     skillsFromOutsidePrHead = $foreign
-    activationVerified = ($missing.Count -eq 0 -and $disallowed.Count -eq 0 -and $foreign.Count -eq 0)
+    activationVerified = ($runStatus -eq 'completed' -and $missing.Count -eq 0 -and $disallowed.Count -eq 0 -and $foreign.Count -eq 0)
     toolCalls = $tools
     fixtureChanges = $fixtureChanges
-    finalMessage = $finalMessage
+    turns = $turnResults
+    finalMessage = if ($turnResults.Count -gt 0) { $turnResults[-1].finalMessage } else { $null }
+    usage = $usage
     testDirectory = $testRoot
     evidenceDirectory = $evidence
 }
-$summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $evidence 'summary.json') -Encoding utf8
+$summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $evidence 'summary.json') -Encoding utf8
 $summary

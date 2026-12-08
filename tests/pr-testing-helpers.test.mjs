@@ -192,14 +192,18 @@ const state = join(env.COPILOT_HOME, "session-state", id);
 mkdirSync(state, { recursive: true });
 mkdirSync(join(env.COPILOT_HOME, "session-state", ".session-operation-locks"), { recursive: true });
 const skill = env.TEST_SKILL_PATH || join(env.COPILOT_SKILLS_DIRS, "aspire", "SKILL.md");
+const turn = resume ? "b" : "a";
 appendFileSync(join(state, "events.jsonl"), [
   { type: "skill.invoked", data: { name: "aspire", path: skill } },
-  { type: "tool.execution_start", data: { toolName: "powershell", arguments: { command: "aspire doctor" } } },
-  { type: "tool.execution_start", data: { toolName: "skill" } }
+  { type: "tool.execution_start", data: { toolCallId: turn + "1", toolName: "powershell", arguments: { command: "aspire doctor" } } },
+  { type: "tool.execution_complete", data: { toolCallId: turn + "1", success: false } },
+  { type: "tool.execution_start", data: { toolCallId: turn + "2", toolName: "view", arguments: { path: "apphost.cs" } } },
+  { type: "tool.execution_complete", data: { toolCallId: turn + "2", success: true } }
 ].map(JSON.stringify).join("\\n") + "\\n");
 if (!resume) writeFileSync("created.txt", "fixture change");
 console.log(JSON.stringify({ type: "assistant.message", data: { content: (resume ? "second " : "first ") + env.COPILOT_GITHUB_TOKEN } }));
 console.log(JSON.stringify({ type: "result", sessionId: id, exitCode: 0 }));
+process.exit(Number(env.TEST_EXIT || 0));
 `);
   const executable = join(temp, "copilot.cmd");
   writeFileSync(executable, `@"${process.execPath}" "${fake}" %*\r\n`);
@@ -218,6 +222,14 @@ console.log(JSON.stringify({ type: "result", sessionId: id, exitCode: 0 }));
   assert.match(fork.stderr, /Do not pass credentials to fork code/);
   writeFileSync(manifestPath, JSON.stringify(manifest));
 
+  const stray = join(worktree, "skills", "aspire", "local-edit.md");
+  writeFileSync(stray, "not at the PR head");
+  const dirty = invoke("-Confirm:$false");
+  assert.notEqual(dirty.status, 0);
+  assert.match(dirty.stderr, /local changes/);
+  rmSync(stray);
+  assert.ok(!existsSync(log));
+
   const run = invoke("-Confirm:$false");
   assert.equal(run.status, 0, run.stderr);
   const summary = JSON.parse(run.stdout);
@@ -229,10 +241,20 @@ console.log(JSON.stringify({ type: "result", sessionId: id, exitCode: 0 }));
   assert.ok(calls[0].args.includes("--deny-tool=shell(git push)"));
   assert.match(calls[0].home, /aspire-skills-pr-testing[\\/]scenario-fixture-[0-9a-f]{32}[\\/]copilot-home$/);
   assert.equal(summary.activationVerified, true, JSON.stringify(summary.invokedSkills));
-  assert.equal(summary.turnsCompleted, 2);
+  assert.equal(summary.runStatus, "completed");
+  assert.equal(summary.turnsRun, 2);
   assert.equal(summary.finalMessage, "second ***");
-  assert.deepEqual(summary.toolCalls.map(call => call.command), ["aspire doctor", null, "aspire doctor", null]);
+  assert.deepEqual(summary.turns.map(turn => turn.finalMessage), ["first ***", "second ***"]);
+  assert.deepEqual(summary.toolCalls.map(call => [call.turn, call.tool, call.command, call.path, call.outcome]), [
+    [0, "powershell", "aspire doctor", null, "failed-or-denied"],
+    [0, "view", null, "apphost.cs", "succeeded"],
+    [1, "powershell", "aspire doctor", null, "failed-or-denied"],
+    [1, "view", null, "apphost.cs", "succeeded"]
+  ]);
   assert.match(summary.fixtureChanges.join("\n"), /A\s+created\.txt/);
+  assert.match(summary.turns[0].fixtureChanges.join("\n"), /A\s+created\.txt/);
+  assert.equal(summary.turns[1].fixtureChanges.length, 0);
+  assert.ok(existsSync(join(summary.evidenceDirectory, "turn-0.patch")));
   assert.ok(!readFileSync(join(summary.evidenceDirectory, "turn-1.jsonl"), "utf8").includes("scenario-test-token"));
 
   const outside = invoke("-Confirm:$false", { TEST_SKILL_PATH: join(temp, "installed", "aspire", "SKILL.md") });
@@ -240,4 +262,11 @@ console.log(JSON.stringify({ type: "result", sessionId: id, exitCode: 0 }));
   const outsideSummary = JSON.parse(outside.stdout);
   assert.equal(outsideSummary.activationVerified, false);
   assert.deepEqual(outsideSummary.missingExpectedSkills, ["aspire"]);
+
+  const failed = invoke("-Confirm:$false", { TEST_EXIT: "1" });
+  assert.equal(failed.status, 0, failed.stderr);
+  const failedSummary = JSON.parse(failed.stdout);
+  assert.equal(failedSummary.runStatus, "failed");
+  assert.equal(failedSummary.turnsRun, 1);
+  assert.equal(failedSummary.activationVerified, false);
 });
