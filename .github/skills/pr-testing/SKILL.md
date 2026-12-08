@@ -62,7 +62,7 @@ change; a mixed PR can need more than one.
 
 | Change area | Test track |
 |---|---|
-| `skills/**`, references, skill metadata | Skill source, routing, focused evals, live skill only when source provenance is verified |
+| `skills/**`, references, skill metadata | Skill source, routing, focused evals, and diff-derived live scenarios run from the PR source |
 | `extensions/**`, shared canvas UI, extension manifests | Focused `npm test` coverage, plugin mirror checks, and source-backed live canvas when available |
 | `skills/*/evals/**`, `.vally.yaml`, eval graders or fixtures | Vally lint, relevant model-backed evals, and result-integrity checks |
 | Scripts, tests, manifests, catalogs, docs | Relevant Node tests, `npm run catalog:check`, and docs/contract checks as appropriate |
@@ -81,12 +81,20 @@ and [skill and eval testing](references/skills-and-evals.md) for those separate 
 Do not add a changelog entry for internal testing, CI, or test-only changes. For an
 actual consumer-facing change, follow the current changelog entry's existing rules.
 
-## 3. Get approval for live or model-backed work
+## 3. Generate scenarios and get approval
+
+When the PR changes a skill, generate concrete live scenarios from the diff before
+running anything billed: each with exact prompts and follow-ups, fixture, required
+and disallowed skills, falsifiable pass criteria, allowed tools, model, cost
+estimate, and side effects. Follow [live skill scenarios](references/skills-and-evals.md#live-skill-scenarios).
+Passing CI evals do not replace this step; evals replay fixed stimuli and can miss
+what the diff changed.
 
 Read-only inspection, source analysis, deterministic local tests, and static checks
-do not need scenario approval. Before starting an AppHost, interacting with a live
-canvas, invoking a user-visible command, or spending model-evaluation requests, show
-the user the proposed scenarios and ask whether to proceed. Include the target host,
+do not need scenario approval. Before running a live skill scenario, starting an
+AppHost, interacting with a live canvas, invoking a user-visible command, or spending
+model-evaluation requests, show the user the proposed scenarios and ask whether to
+proceed. Include the target host,
 source revision, expected side effects, approximate model cost or duration when
 known, and any scenario choices. Keep live testing to disposable local fixtures.
 Never deploy, publish, alter shared services, submit forms, or exercise destructive
@@ -105,7 +113,9 @@ requires it:
 2. Run focused automated tests and static/format/schema checks relevant to changed
    files. For repository-wide regression confidence, run `npm test`.
 3. For changed skills or evals, follow the Vally and source-provenance guidance in
-   [skill and eval testing](references/skills-and-evals.md).
+   [skill and eval testing](references/skills-and-evals.md). Run each approved live
+   scenario with `scripts/Invoke-PrSkillScenario.ps1`, confirm `activationVerified`,
+   and judge the result against the scenario's written pass criteria.
 4. For changed extensions, run source-backed tests and, only when the running host
    loads the exact PR source, follow [live canvas testing](references/live-canvases.md).
 5. Inspect applicable CI checks and state which were not run or could not be verified.
@@ -134,7 +144,8 @@ Report:
 - For a failed eval, whether the grader expectation is consistent with the fixture
   (for example, a capability-blocked case graded as an approval request), and
   whether a baseline run exists before calling it a regression.
-- Changed areas and the scenarios actually run.
+- Changed areas and the scenarios actually run, each with its pass criteria, verdict,
+  loaded `SKILL.md` path, and the evidence behind the verdict.
 - Each command or live action with a clear pass, fail, skipped, or blocked status.
 - Evidence paths or artifact links and the observed behavior, not just "green".
 - Which source revision and host/runtime loaded for any claimed live test.

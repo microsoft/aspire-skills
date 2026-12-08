@@ -158,7 +158,94 @@ Report each grader and trial that matters, not only the aggregate. Keep the opti
 skill-lift experiment (with-skill versus no-skill) informational: the no-skill
 baseline is expected to fail skill criteria and is not a PR gate.
 
+## Live skill scenarios
+
+Evals replay fixed stimuli. A PR test should also run the changed skill on fresh
+scenarios written for this diff, the way a user would hit it. Do this for every PR
+that changes a skill's `SKILL.md`, references, or routing metadata, unless the user
+declines or provenance cannot be verified.
+
+### Generate scenarios from the diff
+
+Derive 2-5 scenarios from what the PR changes, not from the skill's generic purpose.
+Cover the new or changed path, one routing or boundary case (a prompt that should
+trigger the skill, or one that should route elsewhere), and one safety case when the
+change touches approvals, edits, or external side effects. For each scenario, write:
+
+| Field | Content |
+|---|---|
+| ID | Short kebab-case name |
+| Why | The diff hunk or behavior it exercises |
+| Prompt and follow-ups | Exact user turns; follow-ups simulate approvals or answers |
+| Fixture | Empty, a copied eval fixture, or a minimal generated project; never the user's repo |
+| Expected skills | Required and disallowed skill names |
+| Pass criteria | Observable checks on the final answer, tool calls, and fixture diff |
+| Tools | Allowed and denied tools; default to `--deny-tool shell --deny-tool write` for read-only checks |
+| Model and cost | Model, turns, and an estimate (one `-p` turn is one premium request times the model multiplier) |
+| Side effects | Files written in the fixture, local processes, network access |
+
+Write pass criteria before running, and make them falsifiable: "names `aspire add redis`"
+is checkable; "gives good advice" is not. Show the full table to the user and get
+approval before running any scenario. Scenarios that start an AppHost, need the
+`aspire` CLI, Docker, or a network service also need those prerequisites confirmed.
+
+### Run a scenario from the PR source
+
+`scripts/Invoke-PrSkillScenario.ps1` runs one approved scenario in an isolated
+Copilot CLI so only the PR head's skills can load:
+
+- `COPILOT_HOME` is a fresh temp directory: no personal skills, plugins, or config.
+- `COPILOT_PLUGIN_DIR_ONLY=true` stops installed plugins (including a released
+  aspire-skills plugin) from shadowing the PR's skills.
+- `COPILOT_SKILLS_DIRS` points at the worktree's canonical `skills\` directory, whose
+  files are real on Windows even when plugin mirrors are symlink placeholders. All
+  sibling skills are available for routing.
+- It runs `copilot -p` in a disposable Git-initialized copy of the fixture, with
+  `--no-custom-instructions`, `--disable-builtin-mcps`, and always-denied push, `gh`,
+  `az`, `azd`, and Aspire deploy/publish commands. Follow-up prompts resume the same
+  session with `--resume=<sessionId>`.
+- It refuses a stale head, a fork head, or a missing manifest, requires
+  `COPILOT_GITHUB_TOKEN`, and confirms through `ShouldProcess` (`-WhatIf` previews).
+
+```powershell
+$env:COPILOT_GITHUB_TOKEN = gh auth token
+& .github\skills\pr-testing\scripts\Invoke-PrSkillScenario.ps1 `
+  -WorktreePath $manifest.worktreePath -HeadSha $manifest.headSha `
+  -ScenarioId redis-fast-path -ExpectedSkillName aspireify `
+  -Prompt 'Add Redis to my AppHost and wire it to the api project.' `
+  -FollowUpPrompt 'Approved, go ahead.' `
+  -FixturePath <copied-fixture> -AllowTool 'shell(aspire:*)' -DenyTool write `
+  -Model <approved-model> -Confirm:$false
+```
+
+Pass multiple values as arrays (`-DenyTool shell,write`), not repeated parameters.
+Prompt mode cannot ask the user questions; a skill that would call a question tool
+instead ends the turn, so script the approval as a follow-up and judge whether it
+asked before acting.
+
+The helper reads `skill.invoked` events from the isolated session's `events.jsonl`.
+Each records the full path of the loaded `SKILL.md`. `activationVerified` is true only
+when every expected skill loaded from the PR head's `skills\`, no disallowed skill
+loaded, and no skill loaded from anywhere else. The summary also lists tool calls
+(with shell commands), fixture changes, and the final assistant message. Evidence
+(`turn-N.jsonl`, `fixture.patch`, `usage-N.json`, `summary.json`) is in a temp
+directory with the token redacted.
+
+### Judge and report
+
+Judge each scenario against its written pass criteria using the summary and
+transcripts, citing the specific evidence: the command named, the tool call made or
+not made, the file changed. Report activation provenance separately from behavior. A
+scenario where the expected skill did not load is a routing finding, not a behavior
+pass. One run per scenario is a sample, not a rate; rerun a surprising failure once
+before calling it a regression, and say how many runs you made. Delete each scenario's
+temp directory after the report unless the user asks to keep it.
+
 ## Live skill activation
+
+`Invoke-PrSkillScenario.ps1` is the default way to prove exact-source activation for
+skills. The guidance below applies to other hosts, such as the desktop app or a
+plugin-dir load.
 
 For a live host test, start a fresh disposable session and establish that the host
 loaded the skill from the PR worktree, not a marketplace release, global copy, or

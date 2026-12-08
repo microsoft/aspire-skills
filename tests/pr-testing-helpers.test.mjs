@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -160,4 +160,84 @@ if (args[0] === "eval") {
   remove = runPowerShell(`$ErrorActionPreference='Stop'; & ${cleanup} -WorktreePath ${quote(worktree)} -Confirm:$false`, env);
   assert.equal(remove.status, 0, remove.stderr);
   assert.ok(!existsSync(worktree));
+});
+
+test("live skill scenario helper isolates Copilot, resumes turns, and verifies PR-head skill provenance", { skip: !canRun }, t => {
+  const temp = mkdtempSync(join(tmpdir(), "pr-testing-scenario-"));
+  const runRoot = join(temp, "run");
+  const worktree = join(runRoot, "source");
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+  mkdirSync(runRoot, { recursive: true });
+  execFileSync("git", ["worktree", "add", "--quiet", "--detach", worktree, sha], { cwd: repo });
+  t.after(() => {
+    spawnSync("git", ["worktree", "remove", "--force", worktree], { cwd: repo, encoding: "utf8" });
+    rmSync(temp, { recursive: true, force: true });
+  });
+  const manifest = { repository: "microsoft/aspire-skills", headRepository: "microsoft/aspire-skills", headSha: sha, worktreePath: worktree };
+  const manifestPath = join(runRoot, "pr-test.json");
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+
+  const log = join(temp, "copilot-log.jsonl");
+  const fake = join(temp, "fake-copilot.mjs");
+  writeFileSync(fake, `
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+const env = process.env;
+appendFileSync(env.TEST_COPILOT_LOG, JSON.stringify({ cwd: process.cwd(), args, home: env.COPILOT_HOME,
+  pluginDirOnly: env.COPILOT_PLUGIN_DIR_ONLY, skillsDirs: env.COPILOT_SKILLS_DIRS }) + "\\n");
+const resume = args.find(arg => arg.startsWith("--resume="));
+const id = resume ? resume.slice(9) : "11111111-2222-3333-4444-555555555555";
+const state = join(env.COPILOT_HOME, "session-state", id);
+mkdirSync(state, { recursive: true });
+mkdirSync(join(env.COPILOT_HOME, "session-state", ".session-operation-locks"), { recursive: true });
+const skill = env.TEST_SKILL_PATH || join(env.COPILOT_SKILLS_DIRS, "aspire", "SKILL.md");
+appendFileSync(join(state, "events.jsonl"), [
+  { type: "skill.invoked", data: { name: "aspire", path: skill } },
+  { type: "tool.execution_start", data: { toolName: "powershell", arguments: { command: "aspire doctor" } } },
+  { type: "tool.execution_start", data: { toolName: "skill" } }
+].map(JSON.stringify).join("\\n") + "\\n");
+if (!resume) writeFileSync("created.txt", "fixture change");
+console.log(JSON.stringify({ type: "assistant.message", data: { content: (resume ? "second " : "first ") + env.COPILOT_GITHUB_TOKEN } }));
+console.log(JSON.stringify({ type: "result", sessionId: id, exitCode: 0 }));
+`);
+  const executable = join(temp, "copilot.cmd");
+  writeFileSync(executable, `@"${process.execPath}" "${fake}" %*\r\n`);
+  const env = { ...process.env, TEMP: temp, TMP: temp, TEST_COPILOT_LOG: log, COPILOT_GITHUB_TOKEN: "scenario-test-token" };
+  const runner = quote(join(helpers, "Invoke-PrSkillScenario.ps1"));
+  const args = `-WorktreePath ${quote(worktree)} -HeadSha ${quote(sha)} -ScenarioId fixture -Prompt 'first' -FollowUpPrompt 'approve' -ExpectedSkillName aspire -CopilotExecutable ${quote(executable)}`;
+  const invoke = (extra, overrides = {}) => runPowerShell(`$ErrorActionPreference='Stop'; & ${runner} ${args} ${extra} | ConvertTo-Json -Depth 6`, { ...env, ...overrides });
+
+  const preview = invoke("-WhatIf");
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.ok(!existsSync(log));
+
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, headRepository: "other/aspire-skills" }));
+  const fork = invoke("-Confirm:$false");
+  assert.notEqual(fork.status, 0);
+  assert.match(fork.stderr, /Do not pass credentials to fork code/);
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+
+  const run = invoke("-Confirm:$false");
+  assert.equal(run.status, 0, run.stderr);
+  const summary = JSON.parse(run.stdout);
+  const calls = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(call => call.pluginDirOnly === "true" && call.skillsDirs === join(realpathSync.native(worktree), "skills")));
+  assert.ok(!calls[0].args.some(arg => arg.startsWith("--resume")));
+  assert.ok(calls[1].args.includes("--resume=11111111-2222-3333-4444-555555555555"));
+  assert.ok(calls[0].args.includes("--deny-tool=shell(git push)"));
+  assert.match(calls[0].home, /aspire-skills-pr-testing[\\/]scenario-fixture-[0-9a-f]{32}[\\/]copilot-home$/);
+  assert.equal(summary.activationVerified, true, JSON.stringify(summary.invokedSkills));
+  assert.equal(summary.turnsCompleted, 2);
+  assert.equal(summary.finalMessage, "second ***");
+  assert.deepEqual(summary.toolCalls.map(call => call.command), ["aspire doctor", null, "aspire doctor", null]);
+  assert.match(summary.fixtureChanges.join("\n"), /A\s+created\.txt/);
+  assert.ok(!readFileSync(join(summary.evidenceDirectory, "turn-1.jsonl"), "utf8").includes("scenario-test-token"));
+
+  const outside = invoke("-Confirm:$false", { TEST_SKILL_PATH: join(temp, "installed", "aspire", "SKILL.md") });
+  assert.equal(outside.status, 0, outside.stderr);
+  const outsideSummary = JSON.parse(outside.stdout);
+  assert.equal(outsideSummary.activationVerified, false);
+  assert.deepEqual(outsideSummary.missingExpectedSkills, ["aspire"]);
 });
