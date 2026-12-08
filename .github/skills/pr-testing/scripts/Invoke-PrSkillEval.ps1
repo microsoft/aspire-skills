@@ -157,6 +157,9 @@ if ($InstallVally) {
     $installOutput = & npm @npmArguments 2>&1
     $installExitCode = $LASTEXITCODE
     if ($installExitCode -ne 0) {
+        if (-not $AllowRemoteForVallyInstall -and ($installOutput -join "`n") -match 'EALLOWREMOTE') {
+            Write-Warning 'npm rejected a tarball served from a host other than the registry URL. If it is your feed''s backing host (npm view <package> dist.tarball), rerun with -AllowRemoteForVallyInstall.'
+        }
         throw "Isolated Vally installation failed with exit code $installExitCode. Command: npm $($npmArguments -join ' ')`nNo persistent npm configuration was changed. Temporary directory: $testRoot`n$($installOutput -join [Environment]::NewLine)"
     }
 

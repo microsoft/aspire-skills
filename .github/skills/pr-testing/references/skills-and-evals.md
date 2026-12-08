@@ -69,7 +69,7 @@ executable instead of `-InstallVally`; the helper verifies its version:
   -VallyExecutable C:\tools\vally\node_modules\.bin\vally.cmd
 ```
 
-This does not authorize `-AllowRemoteForVallyInstall` or changes to npm policy.
+This avoids npm installation entirely; it does not change npm configuration.
 
 Include all applicable nested specs. The helper reports `testDirectory` for its
 isolated tools and results. After testing, inspect and remove those temporary files.
@@ -86,14 +86,16 @@ worktree path, pass `-Confirm:$false` instead.
 The cleanup helper refuses tracked, untracked, and ignored files. Inspect them and
 remove only known disposable files first; it does not force-delete them.
 
-Add `-AllowRemoteForVallyInstall` only when the repository or organization permits
-that one-command npm override. The helper does not change persistent npm settings.
 
-If installation fails with npm `EALLOWREMOTE` or another registry-policy error, do
-not install globally or change persistent npm configuration to work around it.
-Report the exact error as an environment blocker. If the repository or organization
-explicitly permits it, a one-command `--allow-remote=all` override may be used for
-this isolated install; do not broaden that setting in user or machine configuration.
+npm 11.10+ and 12 default `allow-remote` to `none`. A registry proxy such as
+`packagefeedproxy.microsoft.io` serves tarballs from another host (for example
+`ms-feed-*.pkgs.visualstudio.com`), so npm rejects them with `EALLOWREMOTE` even
+though they come from the configured feed. Confirm the failing tarball's host with
+`npm view <package> dist.tarball`. If it is your configured feed's backing host,
+rerun with `-AllowRemoteForVallyInstall`; it applies only to that isolated install.
+CI uses Node.js 22 with npm 10, which does not have this check. Do not install
+globally or change persistent npm configuration. If the tarball host is
+unexpected, report the error as an environment blocker instead.
 
 ## Model-backed evals
 
