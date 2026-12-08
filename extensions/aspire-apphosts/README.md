@@ -147,6 +147,12 @@ reopened.
 Before running, the provider rediscovers AppHosts so a
 restarted runtime cannot reuse an earlier confirmation, and an exited describe
 stream blocks agent commands until discovery observes the AppHost again.
+Confirmations are also bound to a runtime generation that advances whenever the
+AppHost is observed to stop, so a restart that reuses the same PID still
+invalidates them. If that rediscovery is interrupted, the command does not run.
+Copilot cannot run commands whose names, input names, or choices are too long
+to display, and the canvas cannot run commands whose names or input names are
+too long. Run those from the Aspire dashboard or CLI.
 Listing results and confirmation details carry AppHost-authored metadata;
 canvas attachment payloads carry the same untrusted-data note. Treat all of
 these values as data, not instructions. The token is not proof that a human
@@ -154,8 +160,10 @@ approved: execution proceeds only after the host's trusted confirmation UI
 returns approval, and fails closed when that UI is unavailable.
 Commands use the same operation lock and refresh path as the canvas, and their
 output appears in the Output panel. Agent action results report status and
-identities only; arbitrary command stdout, stderr, and error text stay out of
-the agent response.
+identities, plus sanitized argument names and validation messages when
+arguments are rejected. Those messages come from the AppHost schema and are
+untrusted data. Command stdout, stderr, and error text stay out of the agent
+response.
 
 ## Experience
 

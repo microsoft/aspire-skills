@@ -1101,9 +1101,9 @@ test("agent command listing redacts connection-string credentials and withholds 
             if (args[0] !== "describe") return undefined;
             const data = describe([{
                 name: "target", inputType: "Choice",
-                options: ["Server=db;User Id=alice;Pwd=conn-secret;Database=app"],
+                options: ["Server=db;User Id=alice;Pwd=conn-secret;Client Secret=client-secret;Database=app"],
             }]);
-            data.resources[0].commands.deploy.description = "Uses Server=db; UID=bob; AccountKey=key-secret";
+            data.resources[0].commands.deploy.description = "Uses Server=db; UID=bob; AccountKey=key-secret; Client Secret=description-secret";
             return ok(data);
         },
     });
@@ -1111,13 +1111,63 @@ test("agent command listing redacts connection-string credentials and withholds 
     const request = await requestFor(h, opened);
     const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
     const serialized = JSON.stringify(listed);
-    assert.doesNotMatch(serialized, /alice|conn-secret|bob|key-secret/);
+    assert.doesNotMatch(serialized, /alice|conn-secret|client-secret|bob|key-secret|description-secret/);
     assert.equal(listed.commands[0].arguments[0].options[0].value,
-        "Server=db;User Id=[redacted];Pwd=[redacted];Database=app");
+        "Server=db;User Id=[redacted];Pwd=[redacted];Client Secret=[redacted];Database=app");
     assert.equal(listed.commands[0].agentRunnable, false);
     assert.equal((await h.action("run_resource_command", {
         ...request, arguments: { target: "Server=db;User Id=[redacted];Pwd=[redacted];Database=app" },
     })).status, 409);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("agent command listing redacts every connection-string credential key", async (t) => {
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "describe") return undefined;
+            const data = describe([]);
+            data.resources[0].commands.deploy.description = [
+                "Api Key=api-secret", "Token=bare-secret", "SAS Token=sas-secret",
+                "Access Token=access-secret", "Refresh Token=refresh-secret",
+                "Shared Access Signature=sig-secret", "Client Secret=\"quoted secret,part2\"",
+            ].join(";");
+            return ok(data);
+        },
+    });
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const serialized = JSON.stringify(await h.action("list_resource_commands", { appHostId: request.appHostId }));
+    assert.doesNotMatch(serialized, /api-secret|bare-secret|sas-secret|access-secret|refresh-secret|sig-secret|quoted secret|part2/);
+});
+
+test("agent commands refuse command names truncated for display", async (t) => {
+    const commandName = "x".repeat(161);
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "describe") return undefined;
+            const data = describe([]);
+            data.resources[0].commands = {
+                [commandName]: { displayName: "Long command", state: "Enabled", argumentInputs: [] },
+            };
+            return ok(data);
+        },
+    });
+    const opened = await h.open();
+    const { state } = await h.request(opened, "/api/state");
+    const request = {
+        appHostId: state.roots[0].appHostId,
+        resourceName: "api",
+        commandName,
+    };
+    const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
+    assert.equal(listed.commands[0].commandName.length, 163);
+    assert.ok(listed.commands[0].commandName.endsWith("..."));
+    assert.equal(listed.commands[0].agentRunnable, false);
+    assert.match(listed.commands[0].unavailableReason, /dashboard or CLI/);
+    assert.equal((await h.action("run_resource_command", {
+        ...request, commandName: listed.commands[0].commandName,
+    })).status, 409);
+    assert.equal((await h.action("run_resource_command", request)).status, 404);
     assert.equal(h.commandCalls().length, 0);
 });
 
@@ -1129,7 +1179,7 @@ test("agent commands refuse choices whose values were truncated for display", as
     const request = await requestFor(h, opened);
     const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
     assert.equal(listed.commands[0].agentRunnable, false);
-    assert.match(listed.commands[0].unavailableReason, /truncated/);
+    assert.match(listed.commands[0].unavailableReason, /dashboard or CLI/);
     const truncated = listed.commands[0].arguments[0].options[0].value;
     assert.notEqual(truncated, longValue);
     for (const value of [truncated, longValue]) {
@@ -1183,6 +1233,52 @@ test("the real runProcess veto sees describe-stream schema changes during execut
     await assert.rejects(readFile(marker), { code: "ENOENT" });
 });
 
+test("the real runProcess veto launches when pending stream updates keep the command schema", async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "aspire-veto-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const marker = join(directory, "spawned");
+    const started = deferred();
+    const release = deferred();
+    const streams = [];
+    const resolveExecutable = async (command, env) => {
+        started.resolve();
+        await release.promise;
+        return model.resolveCliExecutable(command, env);
+    };
+    const h = await harness(t, {
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+        cliOverride: async (args, options) => {
+            if (args[0] !== "resource" || args.includes("--load-arguments")) return undefined;
+            return model.runProcess(process.execPath,
+                ["-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")`],
+                { beforeSpawn: options.beforeSpawn, resolveExecutable });
+        },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    await waitUntil(() => streams.length === paths.length);
+    for (const stream of streams) stream.onLine(JSON.stringify(describe([])));
+    await waitUntil(() => h.calls.filter(({ args }) => args[0] === "describe").length >= paths.length);
+    const request = await requestFor(h, opened);
+    const first = await h.action("run_resource_command", request);
+    const running = h.action("run_resource_command", { ...request, confirmationToken: first.confirmationToken });
+    try {
+        await started.promise;
+        for (const stream of streams) {
+            stream.onLine(JSON.stringify(describe([], "Starting")));
+            stream.onLine(JSON.stringify(describe([])));
+        }
+    } finally {
+        release.resolve();
+    }
+    const result = await running;
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(await readFile(marker, "utf8"), "x");
+});
+
 test("a canvas open started before a new conversation does not adopt its revision", async (t) => {
     const h = await harness(t);
     await h.open();
@@ -1221,6 +1317,16 @@ test("agent command actions refuse missing or ambiguous runtime identities", asy
     assert.equal((await h.action("run_resource_command", {
         appHostId: target.appHostId, resourceName: target.resourceName, commandName: target.commandName,
     })).status, 409);
+    const otherRoots = state.roots.filter((root) => root.appHostId !== missingPidId);
+    assert.ok(otherRoots.length > 0);
+    for (const root of otherRoots) {
+        const ambiguous = await h.action("list_resource_commands", { appHostId: root.appHostId });
+        assert.equal(ambiguous.commands[0].agentRunnable, false);
+        assert.match(ambiguous.commands[0].unavailableReason, /runtime identity is missing or ambiguous/i);
+        assert.equal((await h.action("run_resource_command", {
+            appHostId: root.appHostId, resourceName: "api", commandName: "deploy",
+        })).status, 409);
+    }
     assert.equal(h.commandCalls().length, 0);
 });
 
@@ -1456,6 +1562,74 @@ test("confirmation cannot authorize another AppHost or a restarted runtime", asy
     await h.action("refresh_model");
     assert.equal((await h.action("run_resource_command", { ...request, confirmationToken: restartToken })).ok, false);
     assert.equal(h.commandCalls().length, 0);
+});
+
+test("confirmation is invalidated when an AppHost restarts with the same PID", async (t) => {
+    let present = true;
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps"
+            ? ok(present ? paths.map((appHostPath) => ({ appHostPath, appHostPid: 123, status: "running" })) : [])
+            : undefined,
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+
+    present = false;
+    await h.action("refresh_model");
+    present = true;
+    await h.action("refresh_model");
+
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 409);
+    assert.match(result.error, /Confirmation is invalid/);
+    assert.equal(h.commandCalls().length, 0);
+    const fresh = (await h.action("run_resource_command", request)).confirmationToken;
+    assert.equal((await h.action("run_resource_command", { ...request, confirmationToken: fresh })).ok, true);
+    assert.equal(h.commandCalls().length, 1);
+});
+
+test("confirmation is invalidated by a view mode round trip", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    const { state } = await h.request(opened, "/api/state");
+    const other = state.viewMode === "global" ? "workspace" : "global";
+    await h.request(opened, "/api/mode", { viewMode: other });
+    await h.request(opened, "/api/mode", { viewMode: state.viewMode });
+
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Confirmation is invalid/);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("a describe-stream exit invalidates confirmation even when the AppHost keeps its PID", async (t) => {
+    const streams = [];
+    const h = await harness(t, {
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    await waitUntil(() => streams.length === paths.length);
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    for (const stream of streams) stream.onExit({ code: 0 });
+    await h.action("refresh_model");
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    assert.equal(result.status, 409);
+    assert.match(result.error, /Confirmation is invalid/);
+    assert.equal(h.commandCalls().length, 0);
+    const fresh = (await h.action("run_resource_command", request)).confirmationToken;
+    assert.equal((await h.action("run_resource_command", { ...request, confirmationToken: fresh })).ok, true);
+    assert.equal(h.commandCalls().length, 1);
 });
 
 test("a command disabled after confirmation cannot execute", async (t) => {
@@ -1704,6 +1878,212 @@ test("an AppHost restart before discovery refreshes cannot use the earlier confi
     const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
     assert.equal(result.ok, false);
     assert.equal(result.status, 409);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("agent commands refuse AppHost paths with several running processes while ps streaming", async (t) => {
+    const psStarts = [];
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps"
+            ? ok([
+                { appHostPath: paths[0], appHostPid: 123, status: "running" },
+                { appHostPath: paths[0], appHostPid: 456, status: "running" },
+            ])
+            : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: (args) => { psStarts.push(args); return { kill() {} }; },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    await waitUntil(async () => (await h.request(opened, "/api/state")).state.status === "ready");
+    await waitUntil(() => psStarts.length === 1);
+    const state = (await h.request(opened, "/api/state")).state;
+    assert.equal(state.summary.running, 1);
+    const request = await requestFor(h, opened);
+    const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
+    assert.equal(listed.commands[0].agentRunnable, false);
+    assert.equal((await h.action("run_resource_command", request)).ok, false);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("agent commands refuse a runtime the ps stream reports replaced before it is published", async (t) => {
+    const psStarts = [];
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps"
+            ? ok(paths.map((appHostPath) => ({ appHostPath, appHostPid: 123, status: "running" })))
+            : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: (args, options) => { psStarts.push(options); return { kill() {} }; },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    await waitUntil(async () => (await h.request(opened, "/api/state")).state.status === "ready");
+    await waitUntil(() => psStarts.length === 1);
+    const request = await requestFor(h, opened);
+    assert.equal((await h.action("list_resource_commands", { appHostId: request.appHostId })).commands[0].agentRunnable, true);
+    psStarts[0].onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 123, status: "stopped" }));
+    psStarts[0].onLine(JSON.stringify({ appHostPath: paths[0], appHostPid: 456, status: "running" }));
+    const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
+    assert.equal(listed.commands[0].agentRunnable, false);
+});
+
+test("an AppHost restart is detected before launch even while the shared ps snapshot is fresh", async (t) => {
+    let pid = 123;
+    const psStarts = [];
+    const h = await harness(t, {
+        cliOverride: (args) => args[0] === "ps"
+            ? ok(paths.map((appHostPath) => ({ appHostPath, appHostPid: pid, status: "running" })))
+            : undefined,
+        stream: () => ({ kill() {} }),
+        psStream: (args) => { psStarts.push(args); return { kill() {} }; },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    await waitUntil(async () => (await h.request(opened, "/api/state")).state.status === "ready");
+    await waitUntil(() => psStarts.length === 1);
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    pid = 456;
+    const psCalls = h.calls.filter(({ args }) => args[0] === "ps").length;
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    assert.equal(result.status, 409);
+    assert.ok(h.calls.filter(({ args }) => args[0] === "ps").length > psCalls);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("a refresh that throws blocks agent commands until discovery succeeds", async (t) => {
+    let throwPs = false;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] === "ps" && throwPs) throw new Error("ps crashed");
+            return undefined;
+        },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    throwPs = true;
+    const blocked = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.status, 409);
+    assert.equal((await h.action("list_resource_commands", { appHostId: request.appHostId })).commands[0].agentRunnable, false);
+    assert.equal(h.commandCalls().length, 0);
+    throwPs = false;
+    await h.action("refresh_model");
+    const fresh = (await h.action("run_resource_command", request)).confirmationToken;
+    assert.equal((await h.action("run_resource_command", { ...request, confirmationToken: fresh })).ok, true);
+    assert.equal(h.commandCalls().length, 1);
+});
+
+test("a cancelled pre-launch refresh blocks agent commands", async (t) => {
+    const gates = [];
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] !== "ps" || !gates.length) return undefined;
+            await gates.shift().promise;
+            return undefined;
+        },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    const prelaunch = deferred();
+    const preferences = deferred();
+    gates.push(prelaunch, preferences);
+    const psCalls = h.calls.filter(({ args }) => args[0] === "ps").length;
+    const pending = h.action("run_resource_command", { ...request, confirmationToken: token });
+    await waitUntil(() => h.calls.filter(({ args }) => args[0] === "ps").length > psCalls);
+    const preferencesArrived = deferred();
+    h.controls.requestEnded = (url) => { if (url === "/api/preferences") preferencesArrived.resolve(); };
+    const changed = h.request(opened, "/api/preferences", { includeHidden: false });
+    await preferencesArrived.promise;
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+    prelaunch.resolve();
+    preferences.resolve();
+    const result = await pending;
+    await changed;
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 409);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("a cancelled refresh inside the operation lock blocks agent commands", async (t) => {
+    const gates = [];
+    const h = await harness(t, {
+        cliOverride: async (args) => {
+            if (args[0] !== "ps" || !gates.length) return undefined;
+            await gates.shift().promise;
+            return undefined;
+        },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    const prelaunch = deferred();
+    const locked = deferred();
+    const preferences = deferred();
+    prelaunch.resolve();
+    gates.push(prelaunch, locked, preferences);
+    const psCalls = h.calls.filter(({ args }) => args[0] === "ps").length;
+    const pending = h.action("run_resource_command", { ...request, confirmationToken: token });
+    await waitUntil(() => h.calls.filter(({ args }) => args[0] === "ps").length > psCalls + 1);
+    const preferencesArrived = deferred();
+    h.controls.requestEnded = (url) => { if (url === "/api/preferences") preferencesArrived.resolve(); };
+    const changed = h.request(opened, "/api/preferences", { includeHidden: false });
+    await preferencesArrived.promise;
+    await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+    locked.resolve();
+    preferences.resolve();
+    const result = await pending;
+    await changed;
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 409);
+    assert.equal(result.errorCode, "command_inputs_changed");
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("only a new top-level conversation invalidates agent command confirmations", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    h.startSession({ sessionId: "sub", agentId: "agent-1" });
+    h.startSession({ sessionId: "sub-2", parentAgentId: "agent-1" });
+    assert.equal((await h.action("run_resource_command", { ...request, confirmationToken: token })).ok, true);
+    h.startSession({ sessionId: "next-conversation" });
+    const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
+    assert.equal(listed.commands[0].agentRunnable, false);
+    assert.match(listed.commands[0].unavailableReason, /conversation changed.*reopen/i);
+    const reopened = await h.open();
+    const again = await h.action("list_resource_commands", { appHostId: (await requestFor(h, reopened)).appHostId });
+    assert.equal(again.commands[0].agentRunnable, true);
+    assert.equal(h.commandCalls().length, 1);
+});
+
+test("the canvas refuses commands and inputs whose names were truncated for display", async (t) => {
+    const commandName = "x".repeat(161);
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "describe") return undefined;
+            const data = describe([{ name: "y".repeat(121), inputType: "Text" }]);
+            data.resources[0].commands[commandName] = { displayName: "Long", state: "Enabled", argumentInputs: [] };
+            return ok(data);
+        },
+    });
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const listed = await h.action("list_resource_commands", { appHostId: request.appHostId });
+    const longName = listed.commands.find((item) => item.commandName.endsWith("...")).commandName;
+    for (const name of [longName, "deploy"]) {
+        const result = await h.request(opened, "/api/command", { ...request, commandName: name, arguments: {} });
+        assert.equal(result.status, 409);
+        assert.match(result.error, /too long to run safely/);
+    }
+    assert.match(listed.commands[0].unavailableReason, /dashboard or CLI/);
     assert.equal(h.commandCalls().length, 0);
 });
 

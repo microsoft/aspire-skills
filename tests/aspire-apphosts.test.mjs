@@ -40,6 +40,7 @@ import {
     redactKnownPaths,
     redactText,
     resolveRequestedAppHostPath,
+    runProcess,
     runWithOptionalFlagFallback,
     sanitizeCommandArgumentInputs,
     sanitizeResource,
@@ -618,11 +619,30 @@ test("command argument validation enforces declared types and choices", () => {
     const invalid = validateCommandArguments(command, {
         name: "A name that is too long",
         days: "many",
+        notify: "false",
         region: "east",
         extra: "not declared",
     });
     assert.equal(invalid.ok, false);
     assert.deepEqual(invalid.errors.map((error) => error.argumentName).sort(), ["days", "extra", "name", "region"]);
+    assert.deepEqual(invalid.values, { notify: false });
+});
+
+test("runProcess fails closed when its beforeSpawn guard does not explicitly allow launch", async () => {
+    for (const beforeSpawn of [
+        () => undefined,
+        () => 1,
+        async () => false,
+        () => { throw new Error("guard failed"); },
+    ]) {
+        const result = await runProcess(process.execPath, ["-e", "process.exit(0)"], {
+            beforeSpawn,
+            resolveExecutable: async () => process.execPath,
+        });
+        assert.equal(result.ok, false);
+        assert.equal(result.code, null);
+        assert.equal(result.errorCode, "command_target_changed");
+    }
 });
 
 test("command input defaults preserve non-secret values only", () => {
@@ -718,9 +738,13 @@ test("long interior whitespace normalizes without blocking command defaults or v
 
 test("truncated choice values are rejected rather than submitted as offered choices", () => {
     const long = "v".repeat(501);
-    for (const allowCustomChoice of [false, true]) {
+    for (const [allowCustomChoice, options] of [
+        [false, [long, "short"]],
+        [true, [long, "short"]],
+        [false, { [long]: "Long", short: "Short" }],
+    ]) {
         const argumentInputs = sanitizeCommandArgumentInputs([
-            { name: "target", inputType: "Choice", options: [long, "short"], allowCustomChoice },
+            { name: "target", inputType: "Choice", options, allowCustomChoice },
         ]);
         const clipped = argumentInputs[0].options[0];
         assert.equal(clipped.valueTruncated, true);
