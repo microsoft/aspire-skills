@@ -152,27 +152,27 @@
                                 >
                                     <div class="topology-toolbar">
                                         <h2 id="topology-title">Resource topology</h2>
+                                        <details class="topology-keys">
+                                            <summary>Keyboard</summary>
+                                            <p id="topology-help" class="relationship-help">
+                                                Select a resource to inspect it. Use ↑/↓, Home/End, or a
+                                                letter to move; →/← for child or parent. Enter/Space selects;
+                                                F2 focuses a connection action.
+                                            </p>
+                                        </details>
+                                        <div class="topology-pan" id="topology-pan" role="group" aria-labelledby="topology-pan-help">
+                                            <span class="sr-only" id="topology-pan-help">Pan across the map</span>
+                                            <button class="btn btn-quiet btn-sm btn-icon" id="pan-map-left" type="button" aria-controls="topology-scroll" aria-label="Pan left"><svg class="canvas-icon pan-left-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="/canvas-icons.svg#chevron"></use></svg></button>
+                                            <button class="btn btn-quiet btn-sm btn-icon" id="pan-map-right" type="button" aria-controls="topology-scroll" aria-label="Pan right"><svg class="canvas-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="/canvas-icons.svg#chevron"></use></svg></button>
+                                        </div>
                                         <button class="btn btn-outline btn-sm" id="toggle-inspector" type="button" aria-controls="plan-inspector" aria-expanded="true">Hide inspector</button>
                                     </div>
-                                    <details class="review-guidance">
-                                        <summary>Map keyboard help</summary>
-                                        <p id="topology-help" class="relationship-help muted">
-                                            Select a resource to inspect it. Use ↑/↓, Home/End, or a
-                                            letter to move; →/← for child or parent. Enter/Space selects;
-                                            F2 focuses a connection action.
-                                        </p>
-                                    </details>
-                                    <p id="topology-state" class="muted" hidden></p>
-                                    <div class="topology-pan">
-                                        <span class="muted" id="topology-pan-help">Pan across the map.</span>
-                                        <button class="btn btn-outline btn-sm" id="pan-map-left" type="button" aria-controls="topology-scroll">Pan left</button>
-                                        <button class="btn btn-outline btn-sm" id="pan-map-right" type="button" aria-controls="topology-scroll">Pan right</button>
-                                    </div>
+                                    <p id="topology-state" class="topology-state muted" hidden></p>
                                     <div class="topology-scroll" id="topology-scroll" role="region" aria-label="Resource map" aria-describedby="topology-pan-help" tabindex="0">
                                         <div class="topology-surface" id="topology-surface">
                                             <svg id="topology-lines" class="topology-lines" aria-hidden="true" focusable="false">
                                                 <defs>
-                                                    <marker id="topology-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                                                    <marker id="topology-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
                                                         <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"></path>
                                                     </marker>
                                                 </defs>

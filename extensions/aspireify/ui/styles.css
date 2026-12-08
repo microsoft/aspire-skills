@@ -1,5 +1,5 @@
 body {
-    --review-max-width: 1600px;
+    --review-max-width: 1320px;
     --resource-detail-max-width: 780px;
     --text-resource-title: var(--text-heading);
     --leading-resource-title: var(--leading-heading);
@@ -607,39 +607,13 @@ body.is-loading .progress > span {
 
 .relationship-workspace {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
     gap: 16px;
     align-items: start;
 }
 
 .relationship-workspace.inspector-collapsed {
     grid-template-columns: minmax(0, 1fr);
-}
-
-.topology-toolbar,
-.topology-pan {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-}
-
-.topology-toolbar {
-    justify-content: space-between;
-}
-
-.topology-toolbar h2 {
-    margin: 0;
-    font-size: var(--text-heading);
-}
-
-.topology-pan,
-.connections-overview {
-    font-size: var(--text-meta);
-}
-
-.topology-pan > span {
-    flex: 1 1 100px;
 }
 
 .review-guidance {
@@ -686,16 +660,13 @@ body.is-loading .progress > span {
     margin-inline-start: 8px;
 }
 
+/* Legend: one quiet line that names the line styles used on the map. */
 .connection-legend {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: 6px 10px;
-    margin-bottom: 10px;
-    padding: 8px 10px;
-    border: 1px solid var(--border-soft);
-    border-radius: var(--radius);
-    background: var(--surface-inset);
+    align-items: center;
+    gap: 4px 14px;
+    margin: 0 0 10px;
     color: var(--muted);
     font-size: var(--text-meta);
     line-height: var(--leading-meta);
@@ -704,12 +675,13 @@ body.is-loading .progress > span {
 .connection-legend strong {
     flex: 0 0 auto;
     color: var(--text);
+    font-weight: var(--weight-semibold);
 }
 
 .connection-legend-kinds {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 12px;
+    gap: 4px 14px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -722,7 +694,7 @@ body.is-loading .progress > span {
 }
 
 .connection-line {
-    width: 22px;
+    width: 20px;
     border-top: 2px solid var(--relationship-color);
 }
 
@@ -732,46 +704,113 @@ body.is-loading .progress > span {
 
 .connection-nesting {
     display: inline-block;
-    width: 18px;
+    width: 16px;
     height: 12px;
-    padding: 3px 2px 1px 5px;
-    border: 1px solid var(--relationship-color);
-    border-radius: 2px;
+    border-left: 2px solid color-mix(in srgb, var(--relation-parent) 55%, transparent);
+    border-radius: 0;
+    background:
+        linear-gradient(var(--relationship-color), var(--relationship-color)) 4px 2px / 12px 3px no-repeat,
+        linear-gradient(var(--relationship-color), var(--relationship-color)) 4px 7px / 12px 3px no-repeat;
+    opacity: 0.8;
 }
 
-.connection-nesting::after {
-    display: block;
-    height: 100%;
-    border: 1px solid var(--relationship-color);
-    content: "";
-}
-
+/* The map is one framed panel: toolbar, viewport, then the text overview. */
 .plan-overview {
     display: flex;
     min-width: 0;
     flex-direction: column;
-    gap: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
 }
 
-.plan-overview > h2 {
-    margin: 0;
+.topology-toolbar {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    min-height: 44px;
+    padding: 6px 8px 6px 14px;
+    border-bottom: 1px solid var(--border-soft);
+}
+
+.topology-toolbar h2 {
+    margin: 0 auto 0 0;
     font-size: var(--text-heading);
+    line-height: var(--leading-heading);
+}
+
+.topology-keys > summary {
+    display: inline-flex;
+    min-height: 28px;
+    align-items: center;
+    padding: 0 10px;
+    border-radius: var(--radius-control);
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-semibold);
+    list-style: none;
+    cursor: pointer;
+}
+
+.topology-keys > summary::-webkit-details-marker {
+    display: none;
+}
+
+.topology-keys > summary:hover,
+.topology-keys[open] > summary {
+    background: var(--surface-muted);
+    color: var(--text);
+}
+
+.topology-keys > p {
+    position: absolute;
+    z-index: 4;
+    top: calc(100% + 4px);
+    right: 8px;
+    width: min(340px, calc(100% - 16px));
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+    box-shadow: 0 8px 24px var(--shadow-medium);
+    color: var(--text);
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.topology-pan {
+    display: flex;
+    gap: 2px;
+}
+
+.btn-icon {
+    width: 28px;
+    padding: 0;
+}
+
+.pan-left-icon {
+    transform: scaleX(-1);
+}
+
+.topology-state {
+    margin: 0;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-soft);
+    font-size: var(--text-meta);
 }
 
 .topology-scroll {
     min-width: 0;
     max-height: 70vh;
     overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background-color: var(--surface-inset);
-    background-image: radial-gradient(var(--border) 0.8px, transparent 0.8px);
-    background-size: 16px 16px;
 }
 
 .topology-scroll:focus-visible {
     outline: 2px solid var(--focus);
-    outline-offset: 2px;
+    outline-offset: -2px;
 }
 
 .topology-surface {
@@ -790,19 +829,28 @@ body.is-loading .progress > span {
     pointer-events: none;
 }
 
+/*
+ * Lines stay neutral until a resource is selected; its connections then take
+ * their relationship color. Shape (solid or dashed) always carries the kind.
+ */
 .topology-edge {
+    --edge-color: color-mix(in srgb, var(--text) 50%, var(--surface));
     fill: none;
-    stroke: var(--relation-reference);
-    stroke-width: 2;
+    stroke: var(--edge-color);
+    stroke-width: 1.5;
 }
 
 .topology-edge-wait {
-    stroke: var(--relation-wait);
-    stroke-dasharray: 7 4;
+    stroke-dasharray: 5 4;
 }
 
 .topology-edge.is-highlighted {
-    stroke-width: 4;
+    --edge-color: var(--relation-reference);
+    stroke-width: 2;
+}
+
+.topology-edge-wait.is-highlighted {
+    --edge-color: var(--relation-wait);
 }
 
 .topology-nodes,
@@ -816,26 +864,33 @@ body.is-loading .progress > span {
     display: grid;
     width: max-content;
     min-width: 100%;
-    gap: 28px 64px;
+    gap: 12px 72px;
+    align-content: start;
     align-items: start;
-    padding: 24px 60px 24px 24px;
+    padding: 20px;
 }
 
 .topology-branch {
     min-width: 0;
+}
+
+/* A parent becomes a container: its own row on top, children indented on a rail. */
+.topology-branch.has-children {
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--surface-raised);
 }
 
-.topology-branch.has-children {
-    background: var(--surface-inset);
+.topology-branch.has-children > .topology-node:not(.is-selected, .has-issues) {
+    border-color: transparent;
 }
 
 .topology-children {
     display: grid;
-    gap: 8px;
-    padding: 20px 8px 8px 18px;
+    gap: 6px;
+    margin: 0 8px 8px 16px;
+    padding: 0 0 0 10px;
+    border-left: 2px solid color-mix(in srgb, var(--relation-parent) 45%, transparent);
 }
 
 .topology-node {
@@ -844,30 +899,32 @@ body.is-loading .progress > span {
     display: flex;
     width: 100%;
     min-width: 0;
-    min-height: 56px;
+    min-height: 48px;
     align-items: center;
     gap: 10px;
-    padding: 9px 10px;
-    border: 1px solid transparent;
-    border-radius: var(--radius);
+    padding: 6px 12px 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
     background: var(--surface-raised);
     color: inherit;
     font: inherit;
     text-align: left;
     cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .topology-node:hover {
-    background: var(--surface-inset);
+    background: var(--card-hover);
+}
+
+.topology-node.is-connected {
+    border-color: var(--border-strong);
 }
 
 .topology-node.is-selected {
     border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, var(--surface-raised));
-}
-
-.topology-node.is-connected {
-    border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+    background: color-mix(in srgb, var(--accent) 6%, var(--surface-raised));
+    box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .topology-node.has-issues {
@@ -879,11 +936,43 @@ body.is-loading .progress > span {
     outline-offset: 2px;
 }
 
+.topology-node > .overview-kind-marker {
+    flex: 0 0 4px;
+    height: 28px;
+}
+
 .topology-node-copy {
     display: grid;
     min-width: 0;
-    gap: 3px;
-    overflow-wrap: anywhere;
+    gap: 0;
+}
+
+/* On the map the kind marker already carries color, so the type reads as plain text. */
+.topology-node .resource-title-line {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+}
+
+.topology-node .resource-title-name {
+    max-width: 100%;
+    overflow: hidden;
+    font-weight: var(--weight-semibold);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.topology-node .resource-type-badge {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
+}
+
+.topology-node .resource-type-badge::before,
+.topology-node .resource-type-badge > [aria-hidden="true"] {
+    display: none;
 }
 
 .topology-node-copy > .muted,
@@ -891,6 +980,40 @@ body.is-loading .progress > span {
 .topology-node-copy > .overview-edited {
     font-size: var(--text-meta);
     line-height: var(--leading-meta);
+}
+
+/* Text overview and unplaced connections close the panel. */
+.connections-overview {
+    padding: 8px 14px;
+    border-top: 1px solid var(--border-soft);
+    font-size: var(--text-meta);
+}
+
+.connections-overview > summary {
+    display: flex;
+    align-items: center;
+    color: var(--muted);
+    font-weight: var(--weight-semibold);
+}
+
+.connections-overview[open] > summary {
+    color: var(--text);
+}
+
+.connections-overview > ul {
+    margin: 4px 0;
+    padding-left: 18px;
+}
+
+.connections-overview > p {
+    margin: 4px 0;
+}
+
+.plan-overview > .connections-unplaced {
+    margin: 0;
+    padding: 8px 14px 12px;
+    border-top: 1px solid var(--border-soft);
+    font-size: var(--text-meta);
 }
 
 .overview-role {
@@ -1046,6 +1169,20 @@ button.overview-node:hover {
     top: 12px;
     min-width: 0;
     scroll-margin-top: 12px;
+    container-type: inline-size;
+}
+
+/* Beside the map the inspector is narrow, so labels sit above their values. */
+@container (max-width: 460px) {
+    .plan-inspector .resource-fact,
+    .plan-inspector .resource-fact.is-code {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 4px;
+    }
+
+    .plan-inspector .resource-fact.is-detail dt {
+        padding-top: 0;
+    }
 }
 
 .resource-inspector {
@@ -2008,6 +2145,14 @@ dialog form {
 
     .resource-plan-heading {
         gap: 8px;
+    }
+
+    .topology-toolbar {
+        padding: 8px 10px 10px 14px;
+    }
+
+    .topology-toolbar h2 {
+        flex: 1 0 100%;
     }
 
     .action-footer {

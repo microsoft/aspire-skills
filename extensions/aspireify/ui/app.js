@@ -75,6 +75,7 @@ const elements = {
     topologySurface: document.getElementById("topology-surface"),
     topologyState: document.getElementById("topology-state"),
     topologyScroll: document.getElementById("topology-scroll"),
+    topologyPan: document.getElementById("topology-pan"),
     toggleInspector: document.getElementById("toggle-inspector"),
     relationshipWorkspace: document.getElementById("relationship-workspace"),
     connectionsOverviewList: document.getElementById("connections-overview-list"),
@@ -710,7 +711,7 @@ function renderTopology(resources, edges, resourceIssues) {
         });
         if (node.parentId === null) {
             item.style.gridColumn = String(node.column + 1);
-            item.style.gridRow = String(node.row + 1);
+            item.style.gridRow = `${node.row + 1} / span ${node.rowSpan}`;
         }
         const button = createElement("button", {
             className: `topology-node resource-${resourceKind(resource)}${selected ? " is-selected" : ""}${
@@ -740,8 +741,8 @@ function renderTopology(resources, edges, resourceIssues) {
             copy.append(createElement("span", { className: "muted", text: "No connections" }));
         } else {
             copy.append(createElement("span", {
-                className: "muted",
-                text: `${count.outgoing} outgoing · ${count.incoming} incoming`,
+                className: "sr-only",
+                text: `${count.outgoing} outgoing, ${count.incoming} incoming`,
             }));
         }
         if (drafts.length || issues.length || resource.edited) {
@@ -815,10 +816,14 @@ function renderTopologyConnections(buttons) {
     }
     for (const attachments of ports.values()) {
         attachments.forEach(({ entry, side }, index) => {
-            entry[side] = (index - (attachments.length - 1) / 2) * 16;
+            entry[side] = (index - (attachments.length - 1) / 2) * 8;
         });
     }
     const paths = [];
+    // Paint the selected resource's connections last so they sit above the rest.
+    const isHighlighted = ({ connection }) =>
+        connection.fromId === selectedResourceId || connection.toId === selectedResourceId;
+    entries.sort((left, right) => Number(isHighlighted(left)) - Number(isHighlighted(right)));
     for (const { connection, fromOffset, toOffset } of entries) {
         const highlighted = connection.fromId === selectedResourceId ||
             connection.toId === selectedResourceId;
@@ -853,6 +858,8 @@ function drawTopologyConnections() {
     const { surface, lines, paths } = topologyDrawState;
     const bounds = surface.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
+    const viewport = elements.topologyScroll;
+    elements.topologyPan.hidden = viewport.scrollWidth <= viewport.clientWidth + 1;
     lines.setAttribute("viewBox", `0 0 ${bounds.width} ${bounds.height}`);
     for (const { path, from, to, fromOffset, toOffset } of paths) {
         const start = from.getBoundingClientRect();

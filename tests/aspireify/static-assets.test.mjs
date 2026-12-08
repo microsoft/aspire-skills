@@ -20,7 +20,9 @@ test("topology markup keeps the map and inspector together with accessible descr
     assert.equal(node("resources-view"), null);
     assert.equal(node("connections-unplaced").hidden, true);
     assert.equal(node("connections-unplaced-list").getAttribute("aria-labelledby"), "connections-unplaced-summary");
-    assert.equal(node("topology-help").closest("details").parentElement, node("plan-overview"));
+    assert.equal(node("topology-help").closest("details").closest(".plan-overview"), node("plan-overview"));
+    assert.equal(node("pan-map-left").getAttribute("aria-label"), "Pan left");
+    assert.equal(node("pan-map-right").getAttribute("aria-label"), "Pan right");
     assert.equal(node("topology-nodes").parentElement, node("topology-surface"));
     assert.equal(node("topology-lines").parentElement, node("topology-surface"));
     assert.equal(node("plan-overview").parentElement, node("relationship-workspace"));

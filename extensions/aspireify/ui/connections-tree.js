@@ -194,21 +194,82 @@ export function projectTopology(resources, edges) {
         for (const id of path) rootForResource.set(id, root);
     }
     const columns = topologyColumns(roots, connections, rootForResource);
-    const columnWidths = [220, 220, 220];
-    const rows = [0, 0, 0];
-    let columnCount = 1;
+    const neighbors = new Map(roots.map((id) => [id, { targets: new Set(), peers: new Set() }]));
+    for (const { edge, fromId, toId } of connections) {
+        if (edge.kind === "parent") continue;
+        const from = rootForResource.get(fromId);
+        const to = rootForResource.get(toId);
+        if (from === to) continue;
+        neighbors.get(from).targets.add(to);
+        neighbors.get(from).peers.add(to);
+        neighbors.get(to).peers.add(from);
+    }
+    // Pull pure sources next to their nearest target so their lines don't cross a column.
+    for (const root of roots) {
+        const { targets, peers } = neighbors.get(root);
+        if (!targets.size || peers.size !== targets.size) continue;
+        const nearest = Math.min(...[...targets].map((target) => columns.get(target)));
+        columns.set(root, Math.max(columns.get(root), nearest - 1));
+    }
+    const used = [...new Set(columns.values())].sort((left, right) => left - right);
+    for (const root of roots) columns.set(root, used.indexOf(columns.get(root)));
+
+    const columnWidths = [];
+    const byColumn = [];
+    const size = new Map();
     for (const root of roots) {
         const column = columns.get(root);
-        const node = nodes.get(root);
-        node.column = column;
-        node.row = rows[column]++;
-        columnCount = Math.max(columnCount, column + 1);
+        (byColumn[column] ??= []).push(root);
+        let count = 0;
+        let width = 232;
         const stack = [{ id: root, depth: 0 }];
         while (stack.length) {
             const { id, depth } = stack.pop();
-            columnWidths[column] = Math.max(columnWidths[column], 200 + depth * 20);
+            count++;
+            width = Math.max(width, 232 + depth * 20);
             for (const child of nodes.get(id).children) stack.push({ id: child, depth: depth + 1 });
         }
+        size.set(root, count);
+        columnWidths[column] = Math.max(columnWidths[column] ?? 0, width);
     }
-    return { nodes, roots, connections, unplaced, columnWidths: columnWidths.slice(0, columnCount) };
+
+    // Order each column by the average position of its neighbors to reduce crossings.
+    const center = new Map();
+    const place = (column) => {
+        let row = 0;
+        for (const id of byColumn[column] ?? []) {
+            nodes.get(id).row = row;
+            center.set(id, row + (size.get(id) - 1) / 2);
+            row += size.get(id);
+        }
+    };
+    const reorder = (column, from) => {
+        const ids = byColumn[column];
+        if (!ids?.length) return;
+        const key = new Map(ids.map((id) => {
+            const adjacent = [...neighbors.get(id).peers].filter((peer) => columns.get(peer) === from);
+            return [id, adjacent.length
+                ? adjacent.reduce((sum, peer) => sum + center.get(peer), 0) / adjacent.length
+                : center.get(id)];
+        }));
+        ids.sort((left, right) => key.get(left) - key.get(right));
+        place(column);
+    };
+    for (let column = 0; column < byColumn.length; column++) place(column);
+    for (let pass = 0; pass < 2; pass++) {
+        for (let column = 1; column < byColumn.length; column++) reorder(column, column - 1);
+        for (let column = byColumn.length - 2; column >= 0; column--) reorder(column, column + 1);
+    }
+    for (const root of roots) {
+        nodes.get(root).column = columns.get(root);
+        nodes.get(root).rowSpan = size.get(root);
+    }
+    const columnCount = Math.max(1, byColumn.length);
+    return {
+        nodes,
+        roots,
+        connections,
+        unplaced,
+        columnWidths: Array.from({ length: columnCount }, (_, index) => columnWidths[index] ?? 232),
+    };
 }
