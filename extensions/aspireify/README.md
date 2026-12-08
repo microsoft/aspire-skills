@@ -69,27 +69,11 @@ Explicit UNC/network paths are rejected before filesystem access. Mapped drives,
 mounted shares, and local aliases to remote storage are not detected.
 
 Connections are directed: `from` references, waits for, or is a child of `to`.
-The topology shows each included resource once, with children nested inside
-their parent. Solid arrows are references and dashed arrows are waits. Sources
-sit to the left of their dependencies, in up to three columns. Select a resource
-to highlight its connections and edit them in the inspector. **Hide inspector**
-gives the map the full width, and pan buttons appear when the map is wider than
-its frame. **Connections overview** lists every placed connection as text.
-
-Connections the map can't place are listed below it with the reason: a missing,
-excluded, or ambiguously named endpoint, or conflicting or cyclic parents.
-Before confirmation, **Edit** repairs or removes them (rename duplicate
-resources first). Connections to missing or excluded resources are left out of
-the confirmed plan unless repaired. After confirmation the list is read-only.
-
-**Needs your attention** links to anything worth reviewing before confirmation.
-Only items under **Blocks confirmation** stop Confirm; the rest are
-informational and add no approval requirements.
-
-Up/Down, Home/End, or a first letter moves between resources in reading order;
-Right and Left move to a child or its parent. Enter or Space opens the resource
-in the inspector, and F2 jumps to its connections. On narrow screens,
-**Back to topology** returns focus to the map.
+The topology shows each resource once, nests children inside their parent, and
+draws references as solid arrows and waits as dashed ones. Select a resource to
+edit its connections in the inspector. Connections that can't be placed on the
+map are listed below it; unless repaired, those to missing or excluded resources
+are left out of the confirmed plan.
 
 The AppHost style is read-only in this surface. Loading only indicates that the
 generated proposal snapshot is being received. Scanning, clarification, proposal

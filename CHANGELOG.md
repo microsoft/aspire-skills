@@ -5,10 +5,8 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
 ### Added
-- Added a keyboard-accessible resource topology to Aspireify's Step 3 review.
-  It nests child resources, draws references and waits as distinct lines, and
-  edits connections in an inspector. Connections that can't be placed on the
-  map stay listed so they can be repaired or removed before confirmation.
+- Added a keyboard-accessible map of resources and connections to Aspireify's
+  Step 3 review.
 
 ### Changed
 - Kept skill-supplied external APIs, streams, and SDK-owned dependencies visible

@@ -32,9 +32,6 @@ supported VHS syntax and plain-text output formats, not all upstream VHS feature
 | `aspireify` | Presents Aspireify findings and the proposed resource plan for confirmation before AppHost edits |
 | `aspire-apphosts` | Workspace and Global AppHost workbench |
 
-Aspireify's Step 3 review shows the proposed resources and their connections as
-one keyboard-accessible map; select a resource to edit its connections.
-
 ## Install
 
 Choose the path that matches your agent host.
