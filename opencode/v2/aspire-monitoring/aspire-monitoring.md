@@ -122,8 +122,9 @@ previously captured URL stops working.
   variable and pass the variable to the browser, canvas, or CLI. `aspire start --format Json`
   returns `dashboardUrl` for the launch; `aspire ps --format Json` returns it for each running
   AppHost, so filter by `appHostPath` when several are running.
-- **Show only the redacted base URL.** If the user needs the full login URL, tell them to run
-  `aspire ps` in their own terminal rather than printing it for them.
+- **Show only the redacted base URL.** Open the variable in the browser or canvas for the user.
+  If they need the full login URL as text, they can run `aspire ps` in their own terminal
+  outside the agent session; do not print it for them.
 - **`dashboardUrl` may be absent.** If it is missing or empty, report that the dashboard URL is
   unavailable; do not guess ports or reuse an old URL.
 - **Keep the URL stable when possible.** If only one resource changed, use resource-level commands
@@ -134,8 +135,12 @@ previously captured URL stops working.
 # Bash: AppHost path as reported by aspire ps (full path to the project or apphost file)
 DASHBOARD_URL=$(aspire ps --format Json | jq -r --arg p "$APPHOST_PATH" \
   '.[] | select(.appHostPath == $p) | .dashboardUrl // empty')
-[ -n "$DASHBOARD_URL" ] && echo "Dashboard: ${DASHBOARD_URL%%\?*} (login token withheld)"
-aspire otel logs --dashboard-url "$DASHBOARD_URL"   # pass the variable, never the literal
+if [ -n "$DASHBOARD_URL" ]; then
+  echo "Dashboard: ${DASHBOARD_URL%%\?*} (login token withheld)"
+  aspire otel logs --dashboard-url "$DASHBOARD_URL"   # pass the variable, never the literal
+else
+  echo "Dashboard URL unavailable for $APPHOST_PATH"
+fi
 ```
 
 ```powershell
@@ -171,7 +176,7 @@ aspire dashboard run
 # OTLP/HTTP:  http://localhost:4318
 ```
 
-> ⚠️ **Foreground / blocking.** `aspire dashboard run` does **not** return until you stop it (Ctrl-C). Agents must treat it as a long-running background process — start it with the bash tool's `mode="async"`, capture the dashboard URL and token from initial output without repeating the token in chat (see [Dashboard Access After Restarts](#dashboard-access-after-restarts)), and leave it running. Do **not** invoke it as a one-shot synchronous command, and do **not** wait for it to "finish".
+> ⚠️ **Foreground / blocking.** `aspire dashboard run` does **not** return until you stop it (Ctrl-C). Agents must treat it as a long-running background process — start it with the bash tool's `mode="async"`, capture the dashboard URL and token from initial output without repeating the token in chat or re-reading that output into later summaries (redact it as `t=***`; see [Dashboard Access After Restarts](#dashboard-access-after-restarts)), and leave it running. Do **not** invoke it as a one-shot synchronous command, and do **not** wait for it to "finish".
 
 ### Connect the Aspire CLI to a standalone dashboard
 
