@@ -47,6 +47,8 @@ async function createRenderer(initialSnapshot, { renderPlan = false, narrow = fa
     const flushAnimationFrames = () => {
         while (animationFrames.length) animationFrames.shift()();
     };
+    const windowListeners = new Map();
+    const resizeObservers = [];
     const node = (id) => id === "body" ? dom.document.body : dom.document.getElementById(id);
     const context = createContext({
         ...interactionModel,
@@ -59,11 +61,27 @@ async function createRenderer(initialSnapshot, { renderPlan = false, narrow = fa
         HTMLElement: dom.HTMLElement,
         HTMLInputElement: dom.HTMLInputElement,
         HTMLTextAreaElement: dom.HTMLTextAreaElement,
+        ResizeObserver: class {
+            constructor(callback) {
+                this.callback = callback;
+                this.observed = new Set();
+                resizeObservers.push(this);
+            }
+            observe(target) { this.observed.add(target); }
+            unobserve(target) { this.observed.delete(target); }
+            disconnect() { this.observed.clear(); }
+            trigger(entries = []) { this.callback(entries, this); }
+        },
         requestAnimationFrame: (callback) => deferAnimationFrames ? animationFrames.push(callback) : callback(),
         document: dom.document,
         window: {
             location: { search: "?token=renderer-test" },
-            addEventListener() {},
+            addEventListener(type, listener) {
+                const previous = windowListeners.get(type);
+                windowListeners.set(type, previous
+                    ? (event) => { previous(event); listener(event); }
+                    : listener);
+            },
             matchMedia: (query) => ({ matches: query.includes("max-width") ? narrow : true }),
         },
         EventSource: class {
@@ -93,6 +111,8 @@ async function createRenderer(initialSnapshot, { renderPlan = false, narrow = fa
         node,
         requests,
         document: dom.document,
+        windowListeners,
+        resizeObservers,
         flushAnimationFrames,
         evaluate: (source) => runInContext(source, context),
         nodes() { return node("topology-nodes").querySelectorAll(".topology-node"); },
@@ -222,8 +242,21 @@ test("one topology contains each resource once, nests children, and shows shared
     assert.equal(renderer.paths().filter((path) => path.matches(".topology-edge-reference")).length, 3);
     assert.equal(renderer.paths().filter((path) => path.matches(".topology-edge-wait")).length, 1);
     assert.equal(renderer.node("topology-lines").getAttribute("aria-hidden"), "true");
+    // The details pane is closed on load while the first resource keeps the single tab stop.
+    assert.equal(renderer.node("plan-inspector").hidden, true);
+    assert.equal(renderer.node("relationship-workspace").matches(".pane-open"), false);
+    assert.equal(renderer.node("plan-inspector").children.length, 0);
+    assert.equal(renderer.evaluate("selectedResourceId"), "web");
+    assert.deepEqual(renderer.nodes().filter((node) => node.tabIndex === 0).map((node) => node.dataset.resourceId), ["web"]);
+    assert.ok(renderer.nodes().every((node) => node.getAttribute("aria-expanded") === "false"));
+    assert.ok(renderer.nodes().every((node) => !node.matches(".is-selected") && !node.matches(".is-connected")));
+    renderer.select("web");
     assert.match(renderer.node("plan-inspector").textContent, /web/);
     assert.equal(renderer.node("plan-inspector").hidden, false);
+    assert.equal(renderer.node("relationship-workspace").matches(".pane-open"), true);
+    const web = renderer.nodes().find((node) => node.dataset.resourceId === "web");
+    assert.equal(web.getAttribute("aria-expanded"), "true");
+    assert.equal(web.matches(".is-selected"), true);
     assert.equal(renderer.node("relationship-workspace").contains(renderer.node("plan-overview")), true);
     assert.equal(renderer.node("relationship-workspace").contains(renderer.node("plan-inspector")), true);
     assert.equal(renderer.evaluate("JSON.stringify(snapshot)"), before);
@@ -232,9 +265,12 @@ test("one topology contains each resource once, nests children, and shows shared
 
 test("selecting a resource highlights its exact connections and the inspector edits them", async () => {
     const renderer = await createRenderer(graphReview(), { renderPlan: true });
+    assert.ok(renderer.paths().every((path) => !path.matches(".is-highlighted")));
     renderer.select("worker");
     const nodes = renderer.nodes();
-    assert.equal(nodes.find((node) => node.dataset.resourceId === "worker").getAttribute("aria-pressed"), "true");
+    assert.equal(nodes.find((node) => node.dataset.resourceId === "worker").getAttribute("aria-expanded"), "true");
+    assert.equal(nodes.find((node) => node.dataset.resourceId === "worker").matches(".is-selected"), true);
+    assert.equal(nodes.find((node) => node.dataset.resourceId === "api").getAttribute("aria-expanded"), "false");
     assert.equal(nodes.find((node) => node.dataset.resourceId === "db").matches(".is-connected"), true);
     assert.equal(nodes.find((node) => node.dataset.resourceId === "api").matches(".is-connected"), false);
     assert.equal(renderer.paths().find((path) => path.dataset.edgeId === "worker-db").matches(".is-highlighted"), true);
@@ -315,19 +351,26 @@ test("removing the final focused resource moves focus to Add resource", async ()
     assert.equal(renderer.node("topology-surface").hidden, true);
 });
 
-test("narrow-screen activation focuses the inspector and Back returns to the selected node", async () => {
+test("narrow-screen activation focuses the close button, which closes the details and returns to the node", async () => {
     const renderer = await createRenderer(graphReview(), { renderPlan: true, narrow: true });
     renderer.select("worker");
-    const back = renderer.node("plan-inspector").querySelector(".inspector-back");
-    assert.equal(renderer.document.activeElement, back);
-    back.listeners.get("click")();
+    const close = renderer.node("plan-inspector").querySelector(".inspector-close");
+    assert.equal(close.getAttribute("aria-label"), "Close details");
+    assert.equal(renderer.node("plan-inspector").querySelector(".inspector-back"), null);
+    assert.equal(renderer.document.activeElement, close);
+    close.listeners.get("click")();
+    assert.equal(renderer.node("plan-inspector").hidden, true);
+    assert.equal(renderer.node("relationship-workspace").matches(".pane-open"), false);
     assert.equal(renderer.document.activeElement.dataset.resourceId, "worker");
+    assert.equal(renderer.document.activeElement.getAttribute("aria-expanded"), "false");
     renderer.press("ArrowUp");
     assert.equal(renderer.document.activeElement.dataset.resourceId, "api");
+    assert.equal(renderer.node("plan-inspector").hidden, true, "arrow navigation does not open the details");
 });
 
 test("changing selection preserves invalid field drafts and blocks confirmation", async () => {
     const renderer = await createRenderer(graphReview(["api", "worker"], []), { renderPlan: true });
+    renderer.select("api");
     const input = renderer.document.querySelectorAll("input")
         .find((candidate) => candidate.getAttribute("aria-label") === "Resource name for api");
     input.value = "invalid name";
@@ -347,6 +390,7 @@ test("changing selection preserves invalid field drafts and blocks confirmation"
 test("selecting another node during a pending save keeps confirmation blocked without a second mutation", async () => {
     const initial = graphReview(["api", "worker"], []);
     const renderer = await createRenderer(initial, { renderPlan: true });
+    renderer.select("api");
     const input = renderer.document.querySelectorAll("input")
         .find((candidate) => candidate.getAttribute("aria-label") === "Resource name for api");
     input.value = "renamed-api";
@@ -481,16 +525,21 @@ test("ambiguous and stale endpoints stay visible without attaching to the wrong 
     const renderer = await createRenderer(initial, { renderPlan: true });
     assert.equal(renderer.paths().length, 1);
     assert.equal(renderer.paths()[0].dataset.toId, "cache-a");
-    assert.equal(renderer.node("connections-unplaced").hidden, false);
-    assert.match(renderer.node("connections-unplaced-summary").textContent, /Not placed on the map \(2\)/);
-    const rows = renderer.node("connections-unplaced-list").querySelectorAll("li");
+    assert.equal(renderer.node("review-warning").hidden, false);
+    assert.equal(renderer.node("review-warning").matches(".has-blockers"), false);
+    assert.match(renderer.node("review-warning-summary").textContent, /aren't shown on the map/);
+    assert.doesNotMatch(renderer.node("review-warning-summary").textContent, /\d/, "the bar stays generic");
+    const rows = renderer.node("attention-omissions").querySelectorAll("li");
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every((row) => /^unplaced-/.test(row.id)));
     assert.match(rows[0].textContent, /waits for cache.*Ambiguous endpoint/);
-    assert.match(rows[1].textContent, /references cache \(not found\).*Endpoint resource not found/);
+    assert.match(rows[1].textContent, /references cache \(not found\).*Endpoint not found or excluded/);
     renderer.select("cache-b");
     assert.equal(renderer.node("plan-inspector").querySelectorAll(".connection-chip").length, 0);
     renderer.select("cache-a");
     assert.equal(renderer.node("plan-inspector").querySelectorAll(".connection-chip").length, 1);
     const edit = rows[0].querySelector("button");
+    assert.equal(edit.id, rows[0].id.replace(/^unplaced-/, "review-edit-"));
     assert.equal(edit.getAttribute("aria-label"), "Edit connection: api → waits for cache");
     edit.listeners.get("click")();
     assert.equal(renderer.node("connection-dialog").open, true);
@@ -505,14 +554,15 @@ test("ambiguous and stale endpoints stay visible without attaching to the wrong 
     const confirmed = structuredClone(initial);
     confirmed.confirmed = true;
     const readOnly = await createRenderer(confirmed, { renderPlan: true });
-    assert.equal(readOnly.node("connections-unplaced-list").querySelectorAll("li").length, 2);
-    assert.equal(readOnly.node("connections-unplaced-list").querySelector("button"), null);
+    assert.equal(readOnly.node("attention-omissions").querySelectorAll("li").length, 2);
+    assert.equal(readOnly.node("attention-omissions").querySelector("button"), null);
 });
 
 test("ID-resolved connections use current resource names in the inspector and editor", async () => {
     const renderer = await createRenderer(graphReview(["api", "db"], [
         { id: "resolved", from: "old-api", to: "old-db", fromId: "api", toId: "db", kind: "reference" },
     ]), { renderPlan: true });
+    renderer.select("api");
     const chip = renderer.node("plan-inspector").querySelector(".connection-chip");
     assert.equal(chip.getAttribute("aria-label"), "Edit reference connection from api to db");
     assert.match(chip.textContent, /references db/);
@@ -532,11 +582,41 @@ test("ambiguous ownership and parent cycles are listed rather than shown as inve
     assert.equal(renderer.nodes().length, 3);
     assert.equal(renderer.node("topology-nodes").querySelectorAll(".topology-children").length, 0);
     assert.equal(renderer.paths().length, 0);
-    const rows = renderer.node("connections-unplaced-list").querySelectorAll("li");
+    assert.equal(renderer.node("review-warning").matches(".has-blockers"), true);
+    assert.equal(renderer.node("attention-omissions").hidden, true);
+    const rows = renderer.node("attention-blockers").querySelectorAll("li");
     assert.equal(rows.length, 4);
-    assert.match(rows[0].textContent, /multiple parents/);
+    assert.ok(rows.every((row) => /^unplaced-/.test(row.id)));
+    assert.match(rows[0].textContent, /a has more than one parent\. Remove this connection, or edit it/);
     assert.match(rows[2].textContent, /form a cycle/);
     assert.equal(rows[2].querySelector("button").getAttribute("aria-label"), "Edit connection: b → child of c");
+    assert.ok(rows.every((row) => row.querySelectorAll("button")[1]?.textContent === "Remove"),
+        "every placement blocker offers a direct Remove");
+
+    rows[0].querySelector("button").listeners.get("click")();
+    assert.equal(renderer.node("connection-dialog").open, true);
+    assert.equal(renderer.node("connection-from").value, "a", "resolvable endpoints stay filled in");
+    assert.equal(renderer.node("connection-to").value, "b");
+    assert.equal(renderer.node("save-connection").disabled, false);
+    assert.match(renderer.node("connection-placement-help").textContent,
+        /a has more than one parent\. Remove this connection, or change the relationship/);
+    renderer.node("connection-dialog").close();
+    rows[2].querySelector("button").listeners.get("click")();
+    assert.match(renderer.node("connection-placement-help").textContent, /part of a parent cycle/);
+    renderer.node("connection-dialog").close();
+
+    const remove = rows[1].querySelectorAll("button")[1];
+    assert.equal(remove.id, rows[1].id.replace(/^unplaced-/, "review-remove-"));
+    assert.equal(remove.getAttribute("aria-label"), "Remove connection: a → child of c");
+    remove.listeners.get("click")();
+    assert.equal(renderer.node("remove-dialog").open, true);
+    assert.match(renderer.node("remove-dialog").textContent, /from a to c\?/);
+    const removing = renderer.node("remove-form").listeners.get("submit")({ preventDefault() {} });
+    assert.equal(renderer.requests[0].path, "/api/proposal/edge/delete");
+    assert.equal(renderer.requests[0].body.id, "a-c");
+    renderer.respond(renderer.requests[0], { ok: true });
+    await removing;
+    assert.equal(renderer.node("remove-dialog").open, false);
 });
 
 test("missing and excluded endpoints remain visible and require explicit repair", async () => {
@@ -548,9 +628,14 @@ test("missing and excluded endpoints remain visible and require explicit repair"
     const renderer = await createRenderer(initial, { renderPlan: true });
     assert.equal(renderer.nodes().length, 2);
     assert.equal(renderer.paths().length, 0);
-    const rows = renderer.node("connections-unplaced-list").querySelectorAll("li");
-    assert.equal(rows.length, 2);
+    const rows = renderer.node("attention-omissions").querySelectorAll("li");
+    assert.equal(rows.length, 2, "both unplaced connections");
+    assert.match(rows[0].id, /^unplaced-/);
+    assert.match(rows[1].id, /^unplaced-/);
     assert.match(rows[1].textContent, /excluded/);
+    const outside = renderer.node("not-proposed-services");
+    assert.equal(outside.parentElement, renderer.node("review-warning-panel"));
+    assert.match(outside.textContent, /excluded.*Excluded resource/);
     rows[0].querySelector("button").listeners.get("click")();
     assert.equal(renderer.node("connection-dialog").open, true);
     assert.equal(renderer.node("connection-from").value, "");
@@ -575,9 +660,10 @@ test("missing and excluded endpoints remain visible and require explicit repair"
     assert.equal(renderer.node("connection-dialog").open, false);
 
     const confirmed = await createRenderer({ ...initial, confirmed: true }, { renderPlan: true });
-    assert.equal(confirmed.node("connections-unplaced-list").querySelectorAll("li").length, 2);
-    assert.equal(confirmed.node("connections-unplaced-list").querySelector("button"), null);
-    assert.match(confirmed.node("connections-unplaced-list").textContent, /not included in the confirmed proposal/);
+    const confirmedRows = confirmed.node("attention-omissions").querySelectorAll("li");
+    assert.equal(confirmedRows.length, 2);
+    assert.ok(confirmedRows.every((row) => row.querySelector("button") === null), "no Edit once confirmed");
+    assert.match(confirmed.node("attention-omissions").textContent, /not included in the confirmed proposal/);
 });
 
 test("confirmation counts exclude stale endpoint IDs even when their old names still exist", async () => {
@@ -586,14 +672,14 @@ test("confirmation counts exclude stale endpoint IDs even when their old names s
     ]), { renderPlan: true });
     assert.match(renderer.node("status-line").textContent, /0 connections/);
     assert.match(renderer.evaluate("confirmationSummaryText()"), /0 connections/);
-    assert.match(renderer.node("connections-unplaced-list").textContent, /omitted on confirmation unless repaired/);
+    assert.match(renderer.node("attention-omissions").textContent, /omitted on confirmation unless repaired/);
 });
 
 test("an unplaced connection can be removed even when too few resources are included to repair it", async () => {
     const renderer = await createRenderer(graphReview(["api"], [
         { id: "missing", from: "api", to: "gone", kind: "reference" },
     ]), { renderPlan: true });
-    renderer.node("connections-unplaced-list").querySelector("button").listeners.get("click")();
+    renderer.node("attention-omissions").querySelector("button").listeners.get("click")();
     assert.equal(renderer.node("connection-dialog").open, true);
     assert.equal(renderer.node("save-connection").disabled, true);
     renderer.node("delete-connection").listeners.get("click")();
@@ -622,58 +708,65 @@ test("empty, disconnected, and excluded resources do not invent nodes or connect
     const disconnected = await createRenderer(initial, { renderPlan: true });
     assert.equal(disconnected.nodes().length, 1);
     assert.match(disconnected.nodes()[0].textContent, /Unplaced connection/);
-    assert.match(disconnected.node("connections-unplaced-list").textContent, /not found or excluded/);
+    assert.match(disconnected.node("attention-omissions").textContent, /not found or excluded/);
     assert.equal(disconnected.paths().length, 0);
     assert.equal(disconnected.requests.length, 0);
 });
 
-test("the connections overview exposes all placed kinds and disconnected resources without selection", async () => {
-    const renderer = await createRenderer(graphReview(["web", "api", "db", "server", "alone"], [
-        { id: "reference", from: "web", to: "api", kind: "reference" },
-        { id: "wait", from: "api", to: "db", kind: "waitFor" },
-        { id: "parent", from: "db", to: "server", kind: "parent" },
-    ]), { renderPlan: true });
-    const overview = renderer.node("connections-overview-list");
-    assert.deepEqual(overview.children.map((item) => item.textContent), [
-        "web references api.", "api waits for db.", "db child of server.",
-    ]);
-    assert.equal(renderer.node("connections-overview-empty").hidden, true);
-    assert.equal(renderer.node("connections-overview-disconnected").textContent, "No connections: alone.");
-    renderer.select("db");
-    assert.equal(overview.children.length, 3);
-    assert.equal(renderer.requests.length, 0);
-
-    const empty = await createRenderer(graphReview(["alone"], []), { renderPlan: true });
-    assert.equal(empty.node("connections-overview-empty").hidden, false);
-});
-
-test("collapsing the inspector survives navigation and snapshots but activation and F2 reveal it", async () => {
+test("the details pane stays closed through navigation and snapshots until activation or F2, and closes from the node or close button", async () => {
     const initial = graphReview();
     const renderer = await createRenderer(initial, { renderPlan: true });
-    const toggle = renderer.node("toggle-inspector");
-    toggle.listeners.get("click")();
-    assert.equal(toggle.getAttribute("aria-expanded"), "false");
-    assert.equal(renderer.node("plan-inspector").hidden, true);
-    assert.equal(renderer.node("relationship-workspace").matches(".inspector-collapsed"), true);
+    const inspector = renderer.node("plan-inspector");
+    const workspace = renderer.node("relationship-workspace");
+    const nodeFor = (id) => renderer.nodes().find((node) => node.dataset.resourceId === id);
+    assert.equal(renderer.node("toggle-inspector"), null);
+    assert.equal(inspector.hidden, true);
+    assert.equal(workspace.matches(".pane-open"), false);
     renderer.nodes()[0].focus();
+    renderer.press("Escape", renderer.document.activeElement, { prevented: false });
     renderer.press("ArrowDown");
+    assert.equal(renderer.document.activeElement.dataset.resourceId, "worker");
     renderer.pushSnapshot({ ...initial, revision: 5 });
-    assert.equal(renderer.node("plan-inspector").hidden, true);
+    assert.equal(inspector.hidden, true);
+    assert.equal(nodeFor("worker").getAttribute("aria-expanded"), "false");
+    assert.equal(nodeFor("worker").matches(".is-selected"), false);
+
     renderer.press("F2");
-    assert.equal(renderer.node("plan-inspector").hidden, false);
+    assert.equal(inspector.hidden, false);
+    assert.equal(workspace.matches(".pane-open"), true);
+    assert.equal(nodeFor("worker").getAttribute("aria-expanded"), "true");
     assert.equal(renderer.document.activeElement.matches(".connection-chip"), true);
-    toggle.listeners.get("click")();
+    inspector.querySelector(".inspector-close").listeners.get("click")();
+    assert.equal(inspector.hidden, true);
+    assert.equal(workspace.matches(".pane-open"), false);
+    assert.equal(renderer.document.activeElement, nodeFor("worker"));
+
     renderer.select("api");
-    assert.equal(renderer.node("plan-inspector").hidden, false);
-    toggle.listeners.get("click")();
+    assert.equal(inspector.hidden, false);
+    assert.match(inspector.textContent, /api/);
+    renderer.pushSnapshot({ ...initial, revision: 6 });
+    assert.equal(inspector.hidden, false, "an open pane survives same-target snapshots");
+    renderer.select("api");
+    assert.equal(inspector.hidden, true, "clicking the selected node closes the pane");
+    assert.equal(nodeFor("api").getAttribute("aria-expanded"), "false");
+    assert.equal(renderer.document.activeElement, nodeFor("api"));
+
+    renderer.select("api");
+    nodeFor("api").focus();
+    renderer.press("Escape");
+    assert.equal(inspector.hidden, true, "Escape on the map node closes the pane");
+    assert.equal(renderer.document.activeElement, nodeFor("api"));
+
+    renderer.select("db");
     renderer.pushSnapshot({ ...initial, appHostPath: targetB, revision: 1 });
-    assert.equal(renderer.node("plan-inspector").hidden, false);
-    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(inspector.hidden, true, "a different AppHost starts with the pane closed");
+    assert.equal(workspace.matches(".pane-open"), false);
     assert.equal(renderer.requests.length, 0);
 });
 
 test("pan buttons scroll the named map viewport without changing selection", async () => {
     const renderer = await createRenderer(graphReview(), { renderPlan: true });
+    renderer.select("worker");
     const viewport = renderer.node("topology-scroll");
     viewport.clientWidth = 400;
     const pans = [];
@@ -681,7 +774,9 @@ test("pan buttons scroll the named map viewport without changing selection", asy
     renderer.node("pan-map-right").listeners.get("click")();
     renderer.node("pan-map-left").listeners.get("click")();
     assert.deepEqual(pans, [300, -300]);
-    assert.equal(renderer.nodes()[0].getAttribute("aria-pressed"), "true");
+    assert.equal(renderer.evaluate("selectedResourceId"), "worker");
+    assert.equal(renderer.nodes().find((node) => node.dataset.resourceId === "worker").getAttribute("aria-expanded"), "true");
+    assert.equal(renderer.node("plan-inspector").hidden, false);
     assert.equal(renderer.requests.length, 0);
 });
 
@@ -712,7 +807,7 @@ test("arrow keys follow the map's column-by-column reading order", async () => {
     assert.deepEqual(renderer.nodes().map((node) => node.dataset.resourceId), visited);
 });
 
-test("attention separates authoritative blockers from linked omissions and unplaced connections", async () => {
+test("the review warning separates authoritative blockers from linked omissions and unplaced connections and expands on demand", async () => {
     const initial = graphReview(["api", "db"], [
         { id: "missing", from: "api", to: "gone", kind: "reference" },
     ], {
@@ -728,20 +823,52 @@ test("attention separates authoritative blockers from linked omissions and unpla
     });
     initial.proposal.resources.push({ id: "excluded", name: "docs", include: false, type: "Container" });
     const renderer = await createRenderer(initial, { renderPlan: true, deferAnimationFrames: true });
-    assert.equal(renderer.node("review-attention").hidden, false);
-    assert.match(renderer.node("attention-blockers").textContent, /Blocks confirmation.*api: Choose a resource type.*missing resource/);
+    const warning = renderer.node("review-warning");
+    const toggle = renderer.node("review-warning-toggle");
+    const panel = renderer.node("review-warning-panel");
+    assert.equal(renderer.node("review-attention"), null);
+    assert.equal(warning.hidden, false);
+    assert.equal(warning.matches(".has-blockers"), true);
+    const summary = renderer.node("review-warning-summary").textContent;
+    assert.match(summary, /need attention before you can confirm/);
+    assert.doesNotMatch(summary, /\d/, "the bar stays generic");
+    assert.equal(panel.hidden, true);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    toggle.listeners.get("click")();
+    assert.equal(panel.hidden, false);
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    toggle.listeners.get("click")();
+    assert.equal(panel.hidden, true);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    toggle.listeners.get("click")();
+    assert.equal(panel.hidden, false);
+    assert.equal(renderer.node("attention-link"), null);
+
+    assert.match(renderer.node("attention-blockers").textContent,
+        /Needs attention before you confirm.*api.*Choose a resource type.*missing resource/);
+    assert.doesNotMatch(renderer.node("attention-blockers").textContent, /\(\d+\)/);
     const omissions = renderer.node("attention-omissions");
-    assert.match(omissions.textContent, /Informational unless also listed as a blocker/);
-    assert.match(omissions.textContent, /legacy-admin: Deferred.*IIS launch is unresolved/);
-    assert.match(omissions.textContent, /docs: Excluded/);
-    assert.match(omissions.textContent, /Remote API: Excluded mappings/);
-    assert.match(omissions.textContent, /api references gone: endpoint missing/);
-    omissions.querySelector("button").listeners.get("click")();
-    assert.match(renderer.document.activeElement.textContent, /legacy-admin/);
-    omissions.querySelectorAll("button").at(-1).listeners.get("click")();
-    assert.equal(renderer.document.activeElement, renderer.node("connections-unplaced-list").children[0]);
+    assert.match(omissions.textContent, /Connections not on the map.*don't block confirmation/);
+    assert.match(omissions.textContent, /api → references gone \(not found\).*Endpoint not found or excluded/);
+    const outside = renderer.node("not-proposed-services");
+    assert.equal(outside.parentElement, panel, "outside-graph items live in the same warning panel");
+    assert.match(outside.textContent, /legacy-admin.*IIS launch is unresolved.*Deferred/);
+    assert.match(outside.textContent, /docs.*Excluded resource/);
+    assert.match(outside.textContent, /Remote API.*Excluded mappings/);
+    const [unplacedRow, ...rest] = omissions.querySelectorAll("li");
+    assert.match(unplacedRow.id, /^unplaced-/);
+    assert.equal(rest.length, 0);
+    const edit = unplacedRow.querySelector("button");
+    assert.equal(edit.textContent, "Edit");
+    assert.equal(edit.id, unplacedRow.id.replace(/^unplaced-/, "review-edit-"));
+    edit.listeners.get("click")();
+    renderer.flushAnimationFrames();
+    assert.equal(renderer.node("connection-dialog").open, true);
+    assert.equal(renderer.node("connection-id").value, "missing");
+    renderer.node("connection-dialog").close();
     renderer.node("attention-blockers").querySelector("button").listeners.get("click")();
     renderer.flushAnimationFrames();
+    assert.equal(renderer.node("plan-inspector").hidden, false);
     assert.match(renderer.node("plan-inspector").textContent, /api/);
     assert.equal(renderer.node("plan-inspector").contains(renderer.document.activeElement), true);
     assert.equal(renderer.document.activeElement.tagName, "input");
@@ -749,11 +876,15 @@ test("attention separates authoritative blockers from linked omissions and unpla
 
     renderer.pushSnapshot({ ...initial, revision: 5, validation: { issues: [], resourceIssues: {} } });
     assert.equal(renderer.node("attention-blockers").hidden, true);
+    assert.equal(warning.matches(".has-blockers"), false);
     assert.equal(renderer.node("confirm").disabled, false);
-    assert.equal(renderer.node("attention-link").hidden, false);
     renderer.pushSnapshot({ ...initial, revision: 6, confirmed: true, confirmationDelivered: true });
-    assert.equal(renderer.node("review-attention").hidden, true);
-    assert.equal(renderer.node("attention-link").hidden, true);
+    assert.equal(warning.hidden, false, "confirmed omissions remain listed");
+    assert.match(renderer.node("attention-omissions").textContent, /Connections not in the confirmed proposal/);
+    assert.match(renderer.node("review-warning-summary").textContent, /confirmed proposal/);
+    assert.equal(renderer.node("attention-blockers").hidden, true);
+    renderer.pushSnapshot(graphReview(["api", "db"], [], { revision: 7 }));
+    assert.equal(warning.hidden, true, "the warning hides when nothing needs review");
 });
 
 test("duplicate connection defaults are disabled, rechecked on changes and submit, and exclude the edited edge", async () => {
@@ -824,4 +955,279 @@ test("connections sharing an endpoint use distinct attachment positions", async 
     renderer.evaluate("drawTopologyConnections()");
     const endpoints = renderer.paths().map((path) => path.getAttribute("d").match(/, (\d+) (\d+)$/)[2]);
     assert.equal(new Set(endpoints).size, 2);
+});
+
+test("deep topologies expand beyond three grid columns", async () => {
+    const renderer = await createRenderer(graphReview(
+        ["frontend", "gateway", "api", "orders", "ordersdb"],
+        [
+            { id: "fg", from: "frontend", to: "gateway", kind: "reference" },
+            { id: "ga", from: "gateway", to: "api", kind: "reference" },
+            { id: "ao", from: "api", to: "orders", kind: "reference" },
+            { id: "od", from: "orders", to: "ordersdb", kind: "reference" },
+        ],
+    ), { renderPlan: true });
+    assert.equal(renderer.node("topology-nodes").style.gridTemplateColumns.split(" ").length, 5);
+    assert.equal(renderer.node("topology-nodes").matches(".has-trailing-gutter"), false);
+    const gridColumns = ["frontend", "gateway", "api", "orders", "ordersdb"].map((id) =>
+        renderer.nodes().find((node) => node.dataset.resourceId === id).parentElement.style.gridColumn,
+    );
+    assert.deepEqual(gridColumns, ["1", "2", "3", "4", "5"]);
+});
+
+test("same-column edges route visibly through the right gutter for both directions and parallel links", async () => {
+    const renderer = await createRenderer(graphReview(["a", "b", "pg", "db1", "db2"], [
+        { id: "a-b-ref", from: "a", to: "b", kind: "reference" },
+        { id: "a-b-wait", from: "a", to: "b", kind: "waitFor" },
+        { id: "b-a-ref", from: "b", to: "a", kind: "reference" },
+        { id: "db1-pg", from: "db1", to: "pg", kind: "parent" },
+        { id: "db2-pg", from: "db2", to: "pg", kind: "parent" },
+        { id: "db1-db2", from: "db1", to: "db2", kind: "reference" },
+    ]), { renderPlan: true });
+    assert.equal(renderer.node("topology-nodes").matches(".has-trailing-gutter"), true);
+
+    // Direct helper preserves separation for large spans, both directions, and parallel offsets.
+    const downward = renderer.evaluate(`topologyConnectionPath(
+        {left:20, top:20, right:252, bottom:68, width:232, height:48},
+        {left:20, top:420, right:252, bottom:468, width:232, height:48},
+        {left:0, top:0}, -4)`);
+    const downwardParallel = renderer.evaluate(`topologyConnectionPath(
+        {left:20, top:20, right:252, bottom:68, width:232, height:48},
+        {left:20, top:420, right:252, bottom:468, width:232, height:48},
+        {left:0, top:0}, 4)`);
+    const upward = renderer.evaluate(`topologyConnectionPath(
+        {left:20, top:420, right:252, bottom:468, width:232, height:48},
+        {left:20, top:20, right:252, bottom:68, width:232, height:48},
+        {left:0, top:0}, 0)`);
+    const parseCubic = (d) => {
+        const match = d.match(/^M ([\d.]+) ([\d.]+) C ([\d.]+) ([\d.]+), ([\d.]+) ([\d.]+), ([\d.]+) ([\d.]+)$/);
+        assert.ok(match, `Expected cubic path in right gutter, got: ${d}`);
+        return match.slice(1).map(Number);
+    };
+    const [dStartX, , dCtrl1X, , dCtrl2X, , dEndX] = parseCubic(downward);
+    const [, , dpCtrl1X] = parseCubic(downwardParallel);
+    const [uStartX, , uCtrl1X, , uCtrl2X, , uEndX] = parseCubic(upward);
+    assert.equal(dStartX, 252);
+    assert.equal(dEndX, 252);
+    assert.equal(uStartX, 252);
+    assert.equal(uEndX, 252);
+    assert.ok(dCtrl1X > 252 && dCtrl2X === dCtrl1X);
+    assert.ok(uCtrl1X > 252 && uCtrl2X === uCtrl1X);
+    assert.equal(new Set([dCtrl1X, dpCtrl1X, uCtrl1X]).size, 3);
+
+    // Full draw assigns distinct lanes for parallel + bidirectional edges and clears wider parent cards.
+    renderer.node("topology-surface").bounds = { left: 0, top: 0, width: 400, height: 420 };
+    const bounds = {
+        a: { left: 20, right: 272, top: 20, bottom: 68, width: 252, height: 48 },
+        b: { left: 20, right: 272, top: 140, bottom: 188, width: 252, height: 48 },
+        pg: { left: 20, right: 272, top: 220, bottom: 268, width: 252, height: 48 },
+        db1: { left: 48, right: 263, top: 276, bottom: 324, width: 215, height: 48 },
+        db2: { left: 48, right: 263, top: 332, bottom: 380, width: 215, height: 48 },
+    };
+    for (const node of renderer.nodes()) node.bounds = bounds[node.dataset.resourceId];
+    renderer.evaluate("drawTopologyConnections()");
+    const byId = new Map(renderer.paths().map((path) => [path.dataset.edgeId, parseCubic(path.getAttribute("d"))]));
+    const cycleCtrls = ["a-b-ref", "a-b-wait", "b-a-ref"].map((id) => byId.get(id)[2]);
+    assert.equal(new Set(cycleCtrls).size, 3);
+    for (const ctrlX of cycleCtrls) {
+        const apex = 272 + 0.75 * (ctrlX - 272);
+        assert.ok(apex > 272 && apex < 272 + 72, `Expected apex inside 72px gutter, got ${apex}`);
+    }
+    const [childStartX, , childCtrlX, , , , childEndX] = byId.get("db1-db2");
+    assert.equal(childStartX, 263);
+    assert.equal(childEndX, 263);
+    assert.ok(0.25 * childStartX + 0.75 * childCtrlX > 272, "Nested child link must clear wider parent column");
+
+    // Lane geometry remains stable when selection changes.
+    const beforeSelect = new Map([...byId.entries()].map(([id, coords]) => [id, coords.join(",")]));
+    renderer.select("b");
+    for (const node of renderer.nodes()) node.bounds = bounds[node.dataset.resourceId];
+    renderer.evaluate("drawTopologyConnections()");
+    for (const path of renderer.paths()) {
+        assert.equal(parseCubic(path.getAttribute("d")).join(","), beforeSelect.get(path.dataset.edgeId));
+    }
+});
+
+test("ArrowLeft and ArrowRight on nodes without parent or child prevent horizontal scroll", async () => {
+    const renderer = await createRenderer(graphReview(["api", "postgres", "catalog"], [
+        { id: "api-catalog", from: "api", to: "catalog", kind: "reference" },
+        { id: "catalog-postgres", from: "catalog", to: "postgres", kind: "parent" },
+    ]), { renderPlan: true });
+    renderer.select("api");
+    renderer.press("ArrowLeft", renderer.document.activeElement, { prevented: true });
+    renderer.press("ArrowRight", renderer.document.activeElement, { prevented: true });
+    assert.equal(renderer.document.activeElement.dataset.resourceId, "api");
+    assert.equal(renderer.evaluate("selectedResourceId"), "api");
+
+    renderer.select("postgres");
+    renderer.press("ArrowLeft", renderer.document.activeElement, { prevented: true });
+    assert.equal(renderer.document.activeElement.dataset.resourceId, "postgres");
+    renderer.press("ArrowRight", renderer.document.activeElement, { prevented: true });
+    assert.equal(renderer.document.activeElement.dataset.resourceId, "catalog");
+    renderer.press("ArrowRight", renderer.document.activeElement, { prevented: true });
+    assert.equal(renderer.document.activeElement.dataset.resourceId, "catalog");
+    renderer.press("ArrowLeft", renderer.document.activeElement, { prevented: true });
+    assert.equal(renderer.document.activeElement.dataset.resourceId, "postgres");
+});
+
+test("pan buttons disable at scroll edges and update on scroll, resize, and redraw", async () => {
+    const renderer = await createRenderer(graphReview(), { renderPlan: true });
+    renderer.node("reset-map-zoom").listeners.get("click")();
+    const viewport = renderer.node("topology-scroll");
+    const left = renderer.node("pan-map-left");
+    const right = renderer.node("pan-map-right");
+    renderer.node("topology-surface").bounds = { left: 0, top: 0, width: 1000, height: 300 };
+
+    const topologyObserver = renderer.resizeObservers.find((observer) => observer.observed.has(viewport));
+    assert.ok(topologyObserver, "ResizeObserver must observe topology-scroll");
+
+    Object.assign(viewport, { scrollWidth: 1000, clientWidth: 400, scrollLeft: 0 });
+    renderer.evaluate("drawTopologyConnections()");
+    assert.equal(renderer.node("topology-pan").hidden, false);
+    assert.equal(left.disabled, true);
+    assert.equal(right.disabled, false);
+
+    viewport.scrollLeft = 300;
+    viewport.listeners.get("scroll")();
+    assert.equal(left.disabled, false);
+    assert.equal(right.disabled, false);
+
+    viewport.scrollLeft = 600;
+    viewport.listeners.get("scroll")();
+    assert.equal(left.disabled, false);
+    assert.equal(right.disabled, true);
+
+    // ResizeObserver update hides pan controls when overflow disappears.
+    Object.assign(viewport, { scrollWidth: 1000, clientWidth: 1000, scrollLeft: 0 });
+    topologyObserver.trigger();
+    assert.equal(renderer.node("topology-pan").hidden, true);
+    assert.equal(left.disabled, true);
+    assert.equal(right.disabled, true);
+
+    // Window resize restores pan controls and boundary state when overflow returns.
+    Object.assign(viewport, { scrollWidth: 1000, clientWidth: 400, scrollLeft: 600 });
+    renderer.windowListeners.get("resize")();
+    assert.equal(renderer.node("topology-pan").hidden, false);
+    assert.equal(left.disabled, false);
+    assert.equal(right.disabled, true);
+});
+
+test("the map fits both dimensions by default and supports manual zoom and refitting", async () => {
+    const renderer = await createRenderer(graphReview(), { renderPlan: true });
+    const surface = renderer.node("topology-surface");
+    const viewport = renderer.node("topology-scroll");
+    Object.assign(viewport, { clientWidth: 402, clientHeight: 740, scrollLeft: 200, scrollTop: 50 });
+    // Model zoomed bounding boxes as the browser does, while keeping intrinsic dimensions fixed.
+    surface.getBoundingClientRect = () => {
+        const scale = Number(surface.style.zoom) || 1;
+        return { left: 0, top: 0, right: 1000 * scale, bottom: 2000 * scale,
+            width: 1000 * scale, height: 2000 * scale };
+    };
+    renderer.evaluate("drawTopologyConnections()");
+    // The fit uses the map viewport's box (740px tall here), less the surface's 2px border allowance.
+    assert.equal(Number(surface.style.zoom), 738 / 2000, "height constrains a tall graph");
+    assert.equal(viewport.scrollLeft, 0);
+    assert.equal(viewport.scrollTop, 0);
+    assert.equal(renderer.node("fit-map").getAttribute("aria-pressed"), "true");
+
+    viewport.clientWidth = 202;
+    renderer.windowListeners.get("resize")();
+    assert.ok(Math.abs(Number(surface.style.zoom) - 0.2) < 1e-10, "fit follows the available width");
+    assert.equal(surface.style.minHeight ?? "", "", "the map keeps its natural row spacing");
+    renderer.node("zoom-map-in").listeners.get("click")();
+    assert.ok(Math.abs(Number(surface.style.zoom) - 0.3) < 1e-10);
+    assert.equal(renderer.node("fit-map").getAttribute("aria-pressed"), "false");
+    viewport.clientWidth = 902;
+    renderer.windowListeners.get("resize")();
+    assert.ok(Math.abs(Number(surface.style.zoom) - 0.3) < 1e-10, "manual zoom survives resizing");
+
+    renderer.node("reset-map-zoom").listeners.get("click")();
+    assert.equal(surface.style.zoom, "1");
+    assert.equal(renderer.node("map-zoom").textContent, "100%");
+    renderer.node("fit-map").listeners.get("click")();
+    assert.ok(Math.abs(Number(surface.style.zoom) - 738 / 2000) < 1e-10);
+    for (let index = 0; index < 30; index++) renderer.node("zoom-map-in").listeners.get("click")();
+    assert.equal(Number(surface.style.zoom), 2);
+    assert.equal(renderer.node("zoom-map-in").disabled, true);
+    for (let index = 0; index < 30; index++) renderer.node("zoom-map-out").listeners.get("click")();
+    assert.equal(Number(surface.style.zoom), 0.1);
+    assert.equal(renderer.node("zoom-map-out").disabled, true);
+});
+
+test("narrow screens start the map at a readable 100% instead of fitting it", async () => {
+    const renderer = await createRenderer(graphReview(), { renderPlan: true, narrow: true });
+    const surface = renderer.node("topology-surface");
+    Object.assign(renderer.node("topology-scroll"), { clientWidth: 360, clientHeight: 500 });
+    surface.getBoundingClientRect = () => {
+        const scale = Number(surface.style.zoom) || 1;
+        return { left: 0, top: 0, right: 1000 * scale, bottom: 300 * scale,
+            width: 1000 * scale, height: 300 * scale };
+    };
+    renderer.evaluate("drawTopologyConnections()");
+    assert.equal(surface.style.zoom, "1");
+    assert.equal(renderer.node("fit-map").getAttribute("aria-pressed"), "false");
+});
+
+test("Escape from an inspector connection action returns focus to the selected map node", async () => {
+    const renderer = await createRenderer(graphReview(["api", "db", "alone"], [
+        { id: "api-db", from: "api", to: "db", kind: "reference" },
+    ]), { renderPlan: true });
+    const inspector = renderer.node("plan-inspector");
+    const pressInspector = (key, target, expected = true, modifiers = {}) => {
+        let prevented = false;
+        inspector.listeners.get("keydown")({
+            key, target, ...modifiers, preventDefault() { prevented = true; },
+        });
+        assert.equal(prevented, expected);
+    };
+
+    renderer.select("api");
+    renderer.press("F2");
+    const chip = () => inspector.querySelector("button.connection-chip");
+    assert.equal(renderer.document.activeElement, chip());
+    pressInspector("Escape", chip(), true);
+    assert.equal(inspector.hidden, true);
+    assert.equal(renderer.document.activeElement.dataset.resourceId, "api");
+
+    // F2 reopens the closed pane; Escape from a nested span inside a chip also closes it.
+    renderer.press("F2");
+    assert.equal(inspector.hidden, false);
+    assert.equal(renderer.document.activeElement, chip());
+    pressInspector("Escape", chip().children[0], true);
+    assert.equal(inspector.hidden, true);
+    assert.equal(renderer.document.activeElement.dataset.resourceId, "api");
+
+    // Modified or already handled Escape is left alone.
+    renderer.press("F2");
+    pressInspector("Escape", chip(), false, { shiftKey: true });
+    assert.equal(renderer.document.activeElement, chip());
+    pressInspector("Escape", chip(), false, { defaultPrevented: true });
+    assert.equal(inspector.hidden, false);
+
+    // When a dialog is open, Escape is left to the dialog.
+    renderer.node("connection-dialog").showModal();
+    pressInspector("Escape", renderer.document.activeElement, false);
+    assert.equal(renderer.document.activeElement, chip());
+    assert.equal(inspector.hidden, false);
+    renderer.node("connection-dialog").close();
+
+    // Escape on an Add connection button reached via F2 also returns to the map node.
+    renderer.select("alone");
+    renderer.press("F2");
+    const add = renderer.document.activeElement;
+    assert.equal(add.matches("button.connection-add"), true);
+    pressInspector("Escape", add, true);
+    assert.equal(renderer.document.activeElement.dataset.resourceId, "alone");
+
+    // Escape from any other inspector control closes the pane too.
+    for (const selector of ["input", "select", "textarea", ".inspector-close", ".resource-remove"]) {
+        renderer.press("F2");
+        assert.equal(inspector.hidden, false);
+        const control = inspector.querySelector(selector);
+        assert.ok(control, `Expected ${selector} in inspector`);
+        control.focus();
+        pressInspector("Escape", control, true);
+        assert.equal(inspector.hidden, true, selector);
+        assert.equal(renderer.document.activeElement.dataset.resourceId, "alone", selector);
+    }
 });

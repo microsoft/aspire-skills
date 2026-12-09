@@ -6,9 +6,17 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 
 ### Added
 - Added a keyboard-accessible map of resources and connections to Aspireify's
-  Step 3 review.
+  Step 3 review, with automatic fit-to-view, zoom controls, and a 100% reset.
 
 ### Changed
+- Made Aspireify's review graph-first, like the Aspire Dashboard: the map fills
+  a single frame, a dismissible resource panel opens on its right, help shows as
+  hover tooltips, and a warning bar with a generic summary expands into
+  confirmation blockers and items not on the map. The map keeps its natural row
+  spacing, centered on a dot-grid canvas that fills the frame, and narrow
+  screens open the map at a readable 100%. Multiple-parent and parent-cycle
+  rows now offer Remove directly, and editing them keeps both endpoints with
+  guidance to change the relationship.
 - Kept skill-supplied external APIs, streams, and SDK-owned dependencies visible
   in the Aspireify canvas without treating them as runnable services. Resource
   mappings, not-modeled or deferred reasons, and unassessed items now survive

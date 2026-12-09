@@ -168,16 +168,16 @@ function renderOutsidePlan(snapshot) {
             set textContent(value) { this.text = value; },
         };
     }
-    const resourcePlanPanel = createElement("section");
+    const reviewWarningPanel = createElement("section");
     runInNewContext(`${outsidePlanSource}\nrenderNotProposedItems();`, {
         snapshot,
         domIdToken: (id) => encodeURIComponent(id),
-        elements: { resourcePlanPanel },
+        elements: { reviewWarningPanel },
         document: { getElementById: () => null },
         createElement,
         renderExternalDependencyDetails: () => null,
     });
-    return resourcePlanPanel.children[0];
+    return reviewWarningPanel.children[0];
 }
 
 test("external discovery reaches review, immutable confirmation, and chat without fake services", async (t) => {

@@ -102,73 +102,97 @@
                                 <strong id="proposal-state-copy">Proposal ready for review</strong>
                                 <button id="restart-review" class="btn btn-outline btn-sm" type="button" hidden>Start new review</button>
                             </div>
-                            <details class="proposal-diagnostics">
-                                <summary>Snapshot details</summary>
-                                <div class="proposal-identity">
+                            <div class="toolbar-tip proposal-diagnostics tip-end">
+                                <button class="toolbar-tip-trigger toolbar-tip-text" type="button" aria-describedby="proposal-identity">Snapshot details</button>
+                                <div class="toolbar-tip-body proposal-identity" id="proposal-identity" role="tooltip">
                                     <span id="proposal-generated-at"></span>
                                     <span>Generation <code id="proposal-generation"></code></span>
                                     <span>Hash <code id="proposal-hash"></code></span>
                                 </div>
-                            </details>
+                            </div>
                         </section>
                         <section class="resource-plan" id="resource-plan-panel" hidden>
-                            <div class="resource-plan-heading">
-                                <div>
+                            <div class="plan-toolbar" role="toolbar" aria-label="Map tools">
+                                <div class="plan-title">
                                     <h1>Proposed AppHost</h1>
-                                    <details class="review-guidance editing-guidance muted">
-                                        <summary>About this proposal and editing</summary>
-                                        <p>Review what Aspire will run. Confirmation approves this
-                                            snapshot, not agent claims about prior conversations.</p>
-                                        <p>Discovery facts and exclusion or deferral reasons are
-                                            agent-supplied. Generated values are editable. Changes
-                                            are marked <strong>Edited</strong>; Reset restores generated
-                                            values, and Undo or Redo steps through saved changes.</p>
-                                    </details>
+                                    <div class="toolbar-tip review-guidance editing-guidance">
+                                        <button class="toolbar-tip-trigger toolbar-tip-icon" type="button" aria-label="About this proposal and editing" aria-describedby="editing-guidance-tip"><svg class="canvas-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="/canvas-icons.svg#info"></use></svg></button>
+                                        <div class="toolbar-tip-body" id="editing-guidance-tip" role="tooltip">
+                                            <p>Review what Aspire will run. Confirmation approves this
+                                                snapshot, not agent claims about prior conversations.</p>
+                                            <p>Discovery facts and exclusion or deferral reasons are
+                                                agent-supplied. Generated values are editable. Changes
+                                                are marked <strong>Edited</strong>; Reset restores generated
+                                                values, and Undo or Redo steps through saved changes.</p>
+                                        </div>
+                                    </div>
                                 </div>
-                                <button
-                                    class="btn btn-outline btn-sm"
-                                    id="compact-add-resource"
-                                    type="button"
-                                    title="Add resource"
-                                    hidden
-                                >
-                                    Add resource
+                                <button class="btn btn-outline btn-sm plan-add" id="compact-add-resource" type="button" hidden>
+                                    <svg class="canvas-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="/canvas-icons.svg#add"></use></svg>
+                                    <span>Add resource</span>
                                 </button>
+                                <span class="plan-toolbar-spacer" aria-hidden="true"></span>
+                                <div class="toolbar-tip topology-legend tip-end">
+                                    <button class="toolbar-tip-trigger toolbar-tip-text" type="button" aria-describedby="connection-legend">Legend</button>
+                                    <div class="toolbar-tip-body connection-legend" id="connection-legend" role="tooltip">
+                                        <strong>Connections</strong>
+                                        <span>Arrows point from source to target.</span>
+                                        <ul class="connection-legend-kinds">
+                                            <li class="connection-reference"><span class="connection-line" aria-hidden="true"></span>References: solid</li>
+                                            <li class="connection-wait"><span class="connection-line" aria-hidden="true"></span>Waits for: dashed</li>
+                                            <li class="connection-parent"><span class="connection-nesting" aria-hidden="true"></span>Child of: nested</li>
+                                        </ul>
+                                    </div>
+                                </div>
+                                <div class="toolbar-tip topology-keys tip-end">
+                                    <button class="toolbar-tip-trigger toolbar-tip-text" type="button" aria-describedby="topology-help">Keyboard</button>
+                                    <p id="topology-help" class="toolbar-tip-body relationship-help" role="tooltip">
+                                        Use ↑/↓, Home/End, or a letter to select a resource;
+                                        →/← for child or parent. Enter/Space opens its
+                                        details; F2 focuses a connection action, and Escape
+                                        closes the details and returns to the map.
+                                    </p>
+                                </div>
+                                <div class="topology-zoom" role="group" aria-label="Map zoom">
+                                    <button class="btn btn-outline btn-sm" id="fit-map" type="button" aria-controls="topology-scroll" aria-pressed="true">Fit to view</button>
+                                    <button class="btn btn-quiet btn-sm btn-icon" id="zoom-map-out" type="button" aria-controls="topology-scroll" aria-label="Zoom out">−</button>
+                                    <output id="map-zoom" aria-live="polite" aria-label="Map zoom level">100%</output>
+                                    <button class="btn btn-quiet btn-sm btn-icon" id="zoom-map-in" type="button" aria-controls="topology-scroll" aria-label="Zoom in">+</button>
+                                    <button class="btn btn-quiet btn-sm" id="reset-map-zoom" type="button" aria-controls="topology-scroll" aria-label="Reset map zoom to 100%">100%</button>
+                                </div>
+                                <div class="topology-pan" id="topology-pan" role="group" aria-labelledby="topology-pan-help" hidden>
+                                    <span class="sr-only" id="topology-pan-help">Pan across the map</span>
+                                    <button class="btn btn-quiet btn-sm btn-icon" id="pan-map-left" type="button" aria-controls="topology-scroll" aria-label="Pan left"><svg class="canvas-icon pan-left-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="/canvas-icons.svg#chevron"></use></svg></button>
+                                    <button class="btn btn-quiet btn-sm btn-icon" id="pan-map-right" type="button" aria-controls="topology-scroll" aria-label="Pan right"><svg class="canvas-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="/canvas-icons.svg#chevron"></use></svg></button>
+                                </div>
                             </div>
-                            <div class="connection-legend" id="connection-legend">
-                                <strong>Connections</strong>
-                                <span>Arrows point from source to target.</span>
-                                <ul class="connection-legend-kinds">
-                                    <li class="connection-reference"><span class="connection-line" aria-hidden="true"></span>References: solid</li>
-                                    <li class="connection-wait"><span class="connection-line" aria-hidden="true"></span>Waits for: dashed</li>
-                                    <li class="connection-parent"><span class="connection-nesting" aria-hidden="true"></span>Child of: nested</li>
-                                </ul>
-                            </div>
+                            <section id="review-warning" class="review-warning" aria-label="Review items" hidden>
+                                <button
+                                    class="review-warning-bar"
+                                    id="review-warning-toggle"
+                                    type="button"
+                                    aria-expanded="false"
+                                    aria-controls="review-warning-panel"
+                                >
+                                    <svg class="canvas-icon review-warning-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="/canvas-icons.svg#warning"></use></svg>
+                                    <span id="review-warning-summary" class="review-warning-summary"></span>
+                                    <svg class="canvas-icon review-warning-chevron" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="/canvas-icons.svg#chevron"></use></svg>
+                                </button>
+                                <div id="review-warning-panel" class="review-warning-panel" hidden>
+                                    <div id="attention-blockers" class="review-warning-group"></div>
+                                    <div id="attention-omissions" class="review-warning-group"></div>
+                                </div>
+                            </section>
                             <div class="relationship-workspace" id="relationship-workspace">
                                 <section
                                     class="plan-overview"
                                     id="plan-overview"
                                     aria-labelledby="topology-title"
                                 >
-                                    <div class="topology-toolbar">
-                                        <h2 id="topology-title">Resource topology</h2>
-                                        <details class="topology-keys">
-                                            <summary>Keyboard</summary>
-                                            <p id="topology-help" class="relationship-help">
-                                                Use ↑/↓, Home/End, or a letter to select a resource;
-                                                →/← for child or parent. Enter/Space also opens the
-                                                inspector; F2 focuses a connection action.
-                                            </p>
-                                        </details>
-                                        <div class="topology-pan" id="topology-pan" role="group" aria-labelledby="topology-pan-help">
-                                            <span class="sr-only" id="topology-pan-help">Pan across the map</span>
-                                            <button class="btn btn-quiet btn-sm btn-icon" id="pan-map-left" type="button" aria-controls="topology-scroll" aria-label="Pan left"><svg class="canvas-icon pan-left-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="/canvas-icons.svg#chevron"></use></svg></button>
-                                            <button class="btn btn-quiet btn-sm btn-icon" id="pan-map-right" type="button" aria-controls="topology-scroll" aria-label="Pan right"><svg class="canvas-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="/canvas-icons.svg#chevron"></use></svg></button>
-                                        </div>
-                                        <button class="btn btn-outline btn-sm" id="toggle-inspector" type="button" aria-controls="plan-inspector" aria-expanded="true">Hide inspector</button>
-                                    </div>
+                                    <h2 id="topology-title" class="sr-only">Resource topology</h2>
                                     <p id="topology-state" class="topology-state muted" hidden></p>
-                                    <div class="topology-scroll" id="topology-scroll" role="region" aria-label="Resource map" aria-describedby="topology-pan-help" tabindex="0">
+                                    <div class="topology-scroll" id="topology-scroll" role="region" aria-label="Resource map" aria-describedby="topology-pan-help topology-zoom-help" tabindex="0">
+                                        <p id="topology-zoom-help" class="sr-only">Use Fit to view for the whole map, or the zoom controls and 100% reset for readable details; scroll to explore when zoomed in.</p>
                                         <div class="topology-surface" id="topology-surface">
                                             <svg id="topology-lines" class="topology-lines" aria-hidden="true" focusable="false">
                                                 <defs>
@@ -180,31 +204,14 @@
                                             <ul id="topology-nodes" class="topology-nodes" aria-label="Proposed resources" aria-describedby="connection-legend topology-help"></ul>
                                         </div>
                                     </div>
-                                    <details id="connections-overview" class="connections-overview">
-                                        <summary>Connections overview</summary>
-                                        <p class="muted">Every placed connection, including nested children, written as source then target. Unplaced connections and their reasons follow below the map.</p>
-                                        <ul id="connections-overview-list" aria-label="Placed connections"></ul>
-                                        <p id="connections-overview-empty" hidden>No placed connections.</p>
-                                        <p id="connections-overview-disconnected" class="muted" hidden></p>
-                                    </details>
-                                    <div id="connections-unplaced" class="connections-unplaced" hidden>
-                                        <p id="connections-unplaced-summary" class="muted"></p>
-                                        <ul id="connections-unplaced-list" aria-labelledby="connections-unplaced-summary"></ul>
-                                    </div>
                                 </section>
                                 <section
                                     class="plan-inspector"
                                     id="plan-inspector"
-                                    aria-label="Selected resource"
-                                    aria-live="polite"
+                                    aria-label="Resource details"
+                                    hidden
                                 ></section>
                             </div>
-                        </section>
-                        <section id="review-attention" class="review-attention" aria-labelledby="review-attention-title" tabindex="-1" hidden>
-                            <h2 id="review-attention-title">Needs your attention</h2>
-                            <div id="attention-blockers"></div>
-                            <div id="attention-omissions"></div>
-                            <a href="#confirm">Back to confirmation</a>
                         </section>
                     </div>
                 </div>
@@ -231,7 +238,6 @@
                     </button>
                 </div>
                 <span class="confirm-summary muted" id="confirm-summary"></span>
-                <a id="attention-link" href="#review-attention" hidden>Review attention items</a>
                 <span
                     class="footer-note"
                     id="footer-note"

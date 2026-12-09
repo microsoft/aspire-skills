@@ -76,14 +76,18 @@ const elements = {
     topologyState: document.getElementById("topology-state"),
     topologyScroll: document.getElementById("topology-scroll"),
     topologyPan: document.getElementById("topology-pan"),
-    toggleInspector: document.getElementById("toggle-inspector"),
+    fitMap: document.getElementById("fit-map"),
+    zoomMapOut: document.getElementById("zoom-map-out"),
+    zoomMapIn: document.getElementById("zoom-map-in"),
+    resetMapZoom: document.getElementById("reset-map-zoom"),
+    mapZoom: document.getElementById("map-zoom"),
+    panMapLeft: document.getElementById("pan-map-left"),
+    panMapRight: document.getElementById("pan-map-right"),
     relationshipWorkspace: document.getElementById("relationship-workspace"),
-    connectionsOverviewList: document.getElementById("connections-overview-list"),
-    connectionsOverviewEmpty: document.getElementById("connections-overview-empty"),
-    connectionsOverviewDisconnected: document.getElementById("connections-overview-disconnected"),
-    connectionsUnplaced: document.getElementById("connections-unplaced"),
-    connectionsUnplacedSummary: document.getElementById("connections-unplaced-summary"),
-    connectionsUnplacedList: document.getElementById("connections-unplaced-list"),
+    reviewWarning: document.getElementById("review-warning"),
+    reviewWarningSummary: document.getElementById("review-warning-summary"),
+    reviewWarningToggle: document.getElementById("review-warning-toggle"),
+    reviewWarningPanel: document.getElementById("review-warning-panel"),
     compactAddResource: document.getElementById("compact-add-resource"),
     planOverview: document.getElementById("plan-overview"),
     planInspector: document.getElementById("plan-inspector"),
@@ -95,10 +99,8 @@ const elements = {
     undo: document.getElementById("undo"),
     redo: document.getElementById("redo"),
     confirmSummary: document.getElementById("confirm-summary"),
-    reviewAttention: document.getElementById("review-attention"),
     attentionBlockers: document.getElementById("attention-blockers"),
     attentionOmissions: document.getElementById("attention-omissions"),
-    attentionLink: document.getElementById("attention-link"),
     footerNote: document.getElementById("footer-note"),
     historyAnnouncement: document.getElementById("history-announcement"),
     confirm: document.getElementById("confirm"),
@@ -160,7 +162,11 @@ let selectedResourceId = "";
 let topology;
 let topologyDrawState;
 let topologyResizeObserver;
-let inspectorCollapsed = false;
+let resourcePaneOpen = false;
+let reviewWarningExpanded = false;
+// Narrow screens start at 100% so names stay readable; wide screens fit the whole map.
+let topologyFit = !(window.matchMedia?.("(max-width: 719px)").matches ?? false);
+let topologyZoom = 1;
 let connectionRequiresExplicitEndpoints = false;
 const fieldDrafts = new Map();
 const fieldOperations = createFieldOperationCoordinator();
@@ -202,13 +208,57 @@ document.addEventListener("DOMContentLoaded", () => {
     elements.undo.addEventListener("click", () => void applyHistoryChange("undo", elements.undo));
     elements.redo.addEventListener("click", () => void applyHistoryChange("redo", elements.redo));
     elements.compactAddResource.addEventListener("click", () => openAddResourceDialog("all"));
-    elements.topologyNodes.addEventListener("keydown", handleTopologyKeydown);
-    elements.toggleInspector.addEventListener("click", () => {
-        inspectorCollapsed = !inspectorCollapsed;
-        syncInspectorVisibility();
+    const toolbarTips = [...document.querySelectorAll(".toolbar-tip")];
+    for (const tip of toolbarTips) {
+        const reset = () => tip.classList.remove("is-open", "is-dismissed");
+        tip.querySelector(".toolbar-tip-trigger")?.addEventListener("click", () => {
+            const open = !tip.classList.contains("is-open");
+            reset();
+            tip.classList.toggle("is-open", open);
+        });
+        tip.addEventListener("mouseleave", reset);
+        tip.addEventListener("focusout", (event) => {
+            if (!tip.contains(event.relatedTarget)) reset();
+        });
+    }
+    document.addEventListener("click", (event) => {
+        for (const tip of toolbarTips) {
+            if (!tip.contains(event.target)) tip.classList.remove("is-open");
+        }
     });
-    for (const [id, direction] of [["pan-map-left", -1], ["pan-map-right", 1]]) {
-        document.getElementById(id).addEventListener("click", () => {
+    document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        const tip = event.target.closest?.(".toolbar-tip");
+        if (!tip || tip.classList.contains("is-dismissed")) return;
+        tip.classList.remove("is-open");
+        tip.classList.add("is-dismissed");
+        event.preventDefault();
+    });
+    elements.topologyNodes.addEventListener("keydown", handleTopologyKeydown);
+    elements.planInspector.addEventListener("keydown", handleInspectorKeydown);
+    elements.topologyScroll.addEventListener("scroll", updateTopologyPanState, { passive: true });
+    elements.fitMap.addEventListener("click", () => {
+        topologyFit = true;
+        drawTopologyConnections();
+    });
+    for (const [button, delta] of [[elements.zoomMapOut, -0.1], [elements.zoomMapIn, 0.1]]) {
+        button.addEventListener("click", () => {
+            topologyFit = false;
+            topologyZoom = Math.max(0.1, Math.min(2, topologyZoom + delta));
+            drawTopologyConnections();
+        });
+    }
+    elements.resetMapZoom.addEventListener("click", () => {
+        topologyFit = false;
+        topologyZoom = 1;
+        drawTopologyConnections();
+    });
+    elements.reviewWarningToggle.addEventListener("click", () => {
+        reviewWarningExpanded = !reviewWarningExpanded;
+        syncReviewWarningExpanded();
+    });
+    for (const [button, direction] of [[elements.panMapLeft, -1], [elements.panMapRight, 1]]) {
+        button.addEventListener("click", () => {
             elements.topologyScroll.scrollBy({
                 left: direction * elements.topologyScroll.clientWidth * 0.75,
                 behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
@@ -577,7 +627,10 @@ function render(nextSnapshot) {
             fieldDrafts.clear();
             fieldOperations.clear();
             selectedResourceId = "";
-            inspectorCollapsed = false;
+            resourcePaneOpen = false;
+            reviewWarningExpanded = false;
+            topologyFit = true;
+            topologyZoom = 1;
             pendingRemoval = undefined;
             connectionRowSequence = 0;
             for (const dialog of [
@@ -655,17 +708,20 @@ function renderResourcePlan() {
     unobserveDetailTextareas();
     elements.planInspector.replaceChildren();
     elements.compactAddResource.hidden = snapshot.confirmed;
-    syncInspectorVisibility();
     const orderedResources = resourcesInOverviewOrder(resources);
     if (!orderedResources.some((resource) => resource.id === selectedResourceId)) {
         selectedResourceId = orderedResources[0]?.id ?? "";
     }
+    if (!selectedResourceId) resourcePaneOpen = false;
+    syncResourcePane();
     renderTopology(resources, edges, resourceIssues);
-    renderInspector(
-        orderedResources.find((resource) => resource.id === selectedResourceId),
-        topology.connections,
-        resourceIssues,
-    );
+    if (resourcePaneOpen) {
+        renderInspector(
+            orderedResources.find((resource) => resource.id === selectedResourceId),
+            topology.connections,
+            resourceIssues,
+        );
+    }
     if (hadTopologyFocus && previousSelection !== selectedResourceId) {
         requestAnimationFrame(() => {
             if (selectedResourceId) {
@@ -688,12 +744,13 @@ function renderTopology(resources, edges, resourceIssues) {
         ? "No resources are included. Add a resource to make this proposal confirmable."
         : "No connections in this proposal.";
     const peers = new Set();
+    const activeId = activeResourceId();
     const counts = new Map(resources.map((resource) => [resource.id, { outgoing: 0, incoming: 0 }]));
     for (const connection of topology.connections) {
         counts.get(connection.fromId).outgoing++;
         counts.get(connection.toId).incoming++;
-        if (connection.fromId === selectedResourceId) peers.add(connection.toId);
-        if (connection.toId === selectedResourceId) peers.add(connection.fromId);
+        if (connection.fromId === activeId) peers.add(connection.toId);
+        if (connection.toId === activeId) peers.add(connection.fromId);
     }
     const buttons = new Map();
     const groups = new Map();
@@ -701,7 +758,8 @@ function renderTopology(resources, edges, resourceIssues) {
     while (stack.length) {
         const node = topology.nodes.get(stack.pop());
         const resource = node.resource;
-        const selected = resource.id === selectedResourceId;
+        const focusable = resource.id === selectedResourceId;
+        const selected = resource.id === activeId;
         const count = counts.get(resource.id);
         const drafts = [...fieldDrafts.values()].filter((draft) => draft.resourceId === resource.id);
         const invalidDraft = drafts.some((draft) => draft.status === "invalid" || draft.status === "error");
@@ -721,8 +779,8 @@ function renderTopology(resources, edges, resourceIssues) {
                 id: overviewNodeId(resource.id),
                 type: "button",
                 "data-resource-id": resource.id,
-                tabindex: selected ? "0" : "-1",
-                "aria-pressed": String(selected),
+                tabindex: focusable ? "0" : "-1",
+                "aria-expanded": String(selected),
                 "aria-controls": "plan-inspector",
                 "aria-describedby": "topology-help",
                 ...(!snapshot.confirmed && (topology.connections.length || resources.length > 1)
@@ -752,7 +810,13 @@ function renderTopology(resources, edges, resourceIssues) {
             }));
         }
         button.append(marker, copy);
-        button.addEventListener("click", () => selectResource(resource.id, "activate"));
+        button.addEventListener("click", () => {
+            if (resourcePaneOpen && selectedResourceId === resource.id) {
+                closeResourcePane();
+            } else {
+                selectResource(resource.id, "activate");
+            }
+        });
         buttons.set(resource.id, button);
         item.append(button);
         (node.parentId === null ? elements.topologyNodes : groups.get(node.parentId)).append(item);
@@ -769,33 +833,37 @@ function renderTopology(resources, edges, resourceIssues) {
         }
     }
     renderTopologyConnections(buttons);
-    renderUnplacedConnections(topology.unplaced, topology.nodes);
-    renderConnectionsOverview();
 }
 
-function syncInspectorVisibility() {
-    elements.planInspector.hidden = inspectorCollapsed;
-    elements.relationshipWorkspace.classList.toggle("inspector-collapsed", inspectorCollapsed);
-    elements.toggleInspector.setAttribute("aria-expanded", String(!inspectorCollapsed));
-    elements.toggleInspector.textContent = inspectorCollapsed ? "Show inspector" : "Hide inspector";
+function activeResourceId() {
+    return resourcePaneOpen ? selectedResourceId : "";
+}
+
+function syncResourcePane() {
+    elements.planInspector.hidden = !resourcePaneOpen;
+    elements.relationshipWorkspace.classList.toggle("pane-open", resourcePaneOpen);
     requestAnimationFrame(drawTopologyConnections);
 }
 
-function renderConnectionsOverview() {
-    elements.connectionsOverviewList.replaceChildren();
-    for (const { edge, fromId, toId } of topology.connections) {
-        const from = topology.nodes.get(fromId).resource.name;
-        const to = topology.nodes.get(toId).resource.name;
-        elements.connectionsOverviewList.append(createElement("li", {
-            text: `${from} ${relationshipText({ edge, direction: "outgoing", peer: to })}.`,
-        }));
+function closeResourcePane() {
+    if (!resourcePaneOpen) return;
+    resourcePaneOpen = false;
+    renderResourcePlan();
+    requestAnimationFrame(() => {
+        const node = selectedResourceId
+            ? document.getElementById(overviewNodeId(selectedResourceId))
+            : null;
+        node?.focus({ preventScroll: true });
+        node?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+}
+
+function topologyRootColumn(resourceId) {
+    let current = topology?.nodes.get(resourceId);
+    while (current?.parentId != null) {
+        current = topology.nodes.get(current.parentId);
     }
-    elements.connectionsOverviewEmpty.hidden = topology.connections.length > 0;
-    const disconnected = [...topology.nodes.values()]
-        .filter((node) => node.disconnected).map((node) => node.resource.name);
-    elements.connectionsOverviewDisconnected.hidden = disconnected.length === 0;
-    elements.connectionsOverviewDisconnected.textContent = disconnected.length
-        ? `No connections: ${disconnected.join(", ")}.` : "";
+    return current?.column ?? 0;
 }
 
 function renderTopologyConnections(buttons) {
@@ -805,15 +873,23 @@ function renderTopologyConnections(buttons) {
     }
     const ports = new Map();
     const entries = [];
+    const lastColumn = Math.max(0, topology.columnWidths.length - 1);
+    let hasTrailingGutter = false;
     for (const connection of topology.connections) {
         if (connection.edge.kind === "parent") continue;
-        const entry = { connection, fromOffset: 0, toOffset: 0 };
+        const fromColumn = topologyRootColumn(connection.fromId);
+        const toColumn = topologyRootColumn(connection.toId);
+        if (fromColumn === toColumn && fromColumn === lastColumn) {
+            hasTrailingGutter = true;
+        }
+        const entry = { connection, fromColumn, toColumn, fromOffset: 0, toOffset: 0 };
         entries.push(entry);
         for (const [id, side] of [[connection.fromId, "fromOffset"], [connection.toId, "toOffset"]]) {
             if (!ports.has(id)) ports.set(id, []);
             ports.get(id).push({ entry, side });
         }
     }
+    elements.topologyNodes.classList.toggle("has-trailing-gutter", hasTrailingGutter);
     for (const attachments of ports.values()) {
         attachments.forEach(({ entry, side }, index) => {
             entry[side] = (index - (attachments.length - 1) / 2) * 8;
@@ -821,12 +897,13 @@ function renderTopologyConnections(buttons) {
     }
     const paths = [];
     // Paint the selected resource's connections last so they sit above the rest.
+    const activeId = activeResourceId();
     const isHighlighted = ({ connection }) =>
-        connection.fromId === selectedResourceId || connection.toId === selectedResourceId;
+        Boolean(activeId) && (connection.fromId === activeId || connection.toId === activeId);
     entries.sort((left, right) => Number(isHighlighted(left)) - Number(isHighlighted(right)));
-    for (const { connection, fromOffset, toOffset } of entries) {
-        const highlighted = connection.fromId === selectedResourceId ||
-            connection.toId === selectedResourceId;
+    for (const entry of entries) {
+        const { connection, fromColumn, toColumn, fromOffset, toOffset } = entry;
+        const highlighted = isHighlighted(entry);
         const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
         path.setAttribute("class", `topology-edge topology-edge-${
             connection.edge.kind === "waitFor" ? "wait" : "reference"
@@ -840,44 +917,192 @@ function renderTopologyConnections(buttons) {
             path,
             from: buttons.get(connection.fromId),
             to: buttons.get(connection.toId),
+            fromColumn,
+            toColumn,
+            index: connection.index,
             fromOffset,
             toOffset,
         });
     }
-    topologyDrawState = { paths, surface: elements.topologySurface, lines: elements.topologyLines };
+    topologyDrawState = {
+        paths,
+        buttons,
+        surface: elements.topologySurface,
+        lines: elements.topologyLines,
+    };
     if (typeof ResizeObserver === "function") {
         topologyResizeObserver ??= new ResizeObserver(() => requestAnimationFrame(drawTopologyConnections));
+        topologyResizeObserver.observe(elements.topologyScroll);
         topologyResizeObserver.observe(elements.topologySurface);
         for (const button of buttons.values()) topologyResizeObserver.observe(button);
     }
     requestAnimationFrame(drawTopologyConnections);
 }
 
-function drawTopologyConnections() {
-    if (!topologyDrawState?.surface.isConnected) return;
-    const { surface, lines, paths } = topologyDrawState;
-    const bounds = surface.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
+function updateTopologyPanState() {
     const viewport = elements.topologyScroll;
-    elements.topologyPan.hidden = viewport.scrollWidth <= viewport.clientWidth + 1;
-    lines.setAttribute("viewBox", `0 0 ${bounds.width} ${bounds.height}`);
-    for (const { path, from, to, fromOffset, toOffset } of paths) {
-        const start = from.getBoundingClientRect();
-        const end = to.getBoundingClientRect();
-        if (!start.width || !start.height || !end.width || !end.height) continue;
-        path.setAttribute("d", topologyConnectionPath(start, end, bounds, fromOffset, from === to, toOffset));
-    }
+    const maxScroll = Math.max(0, (viewport.scrollWidth ?? 0) - (viewport.clientWidth ?? 0));
+    const scrollLeft = viewport.scrollLeft ?? 0;
+    const overflows = maxScroll > 1;
+    elements.topologyPan.hidden = !overflows;
+    elements.panMapLeft.disabled = !overflows || scrollLeft <= 1;
+    elements.panMapRight.disabled = !overflows || scrollLeft >= maxScroll - 1;
 }
 
-function topologyConnectionPath(from, to, bounds, offset, sameResource = false, endOffset = offset) {
+/*
+ * Fit or zoom the map. The layout keeps its natural row spacing so edges stay
+ * short; the viewport centers the result on its canvas.
+ */
+function applyTopologyZoom(surface) {
+    const viewport = elements.topologyScroll;
+    const scale = Number(surface.style.zoom) || 1;
+    const rect = surface.getBoundingClientRect();
+    const width = rect.width / scale;
+    const height = rect.height / scale;
+    if (!width || !height) return false;
+    if (topologyFit) {
+        const availableWidth = viewport.clientWidth || width + 2;
+        const availableHeight = viewport.clientHeight || height + 2;
+        topologyZoom = Math.min(
+            1,
+            Math.max(1, availableWidth - 2) / width,
+            Math.max(1, availableHeight - 2) / height,
+        );
+    }
+    surface.style.zoom = String(topologyZoom);
+    return true;
+}
+
+function drawTopologyConnections() {
+    if (!topologyDrawState?.surface.isConnected) return;
+    const { surface, lines, paths, buttons } = topologyDrawState;
+    if (!applyTopologyZoom(surface)) return;
+    const scale = topologyZoom;
+    const measure = (element) => {
+        const rect = element.getBoundingClientRect();
+        return Object.fromEntries(
+            ["left", "right", "top", "bottom", "width", "height"].map((key) => [key, rect[key] / scale]),
+        );
+    };
+    const bounds = measure(surface);
+    if (!bounds.width || !bounds.height) return;
+    lines.setAttribute("viewBox", `0 0 ${bounds.width} ${bounds.height}`);
+
+    const columnRights = new Map();
+    for (const [resourceId, button] of buttons) {
+        const rect = measure(button);
+        if (!rect.width || !rect.height) continue;
+        const column = topologyRootColumn(resourceId);
+        columnRights.set(column, Math.max(columnRights.get(column) ?? -Infinity, rect.right));
+    }
+
+    const measured = [];
+    const sameColumnGroups = new Map();
+    const clampShift = (size, value) => Math.max(5 - size / 2, Math.min(size / 2 - 5, value));
+    for (const entry of paths) {
+        const start = measure(entry.from);
+        const end = measure(entry.to);
+        if (!start.width || !start.height || !end.width || !end.height) continue;
+        const item = { entry, start, end, routing: null };
+        measured.push(item);
+        const sameResource = entry.from === entry.to;
+        const gutterRight = entry.fromColumn === entry.toColumn
+            ? columnRights.get(entry.fromColumn) ?? null
+            : null;
+        if (sameResource) {
+            item.routing = gutterRight != null ? { gutterRight } : null;
+        } else if (!(start.right <= end.left || end.right <= start.left)) {
+            const startY = (start.top + start.bottom) / 2 + clampShift(start.height, entry.fromOffset);
+            const endY = (end.top + end.bottom) / 2 + clampShift(end.height, entry.toOffset);
+            const key = entry.fromColumn === entry.toColumn
+                ? `col:${entry.fromColumn}`
+                : `x:${Math.round(Math.max(start.right, end.right))}`;
+            if (!sameColumnGroups.has(key)) sameColumnGroups.set(key, []);
+            sameColumnGroups.get(key).push({
+                item,
+                gutterRight,
+                yMin: Math.min(startY, endY),
+                yMax: Math.max(startY, endY),
+                span: Math.abs(endY - startY),
+                upward: endY < startY ? 1 : 0,
+            });
+        }
+    }
+
+    for (const group of sameColumnGroups.values()) {
+        group.sort((left, right) =>
+            left.span - right.span ||
+            left.upward - right.upward ||
+            left.yMin - right.yMin ||
+            left.item.entry.index - right.item.entry.index,
+        );
+        const lanes = [];
+        for (const candidate of group) {
+            let lane = lanes.findIndex((intervals) =>
+                intervals.every(([a, b]) => candidate.yMax + 4 < a || candidate.yMin - 4 > b),
+            );
+            if (lane === -1) {
+                lane = lanes.length;
+                lanes.push([]);
+            }
+            lanes[lane].push([candidate.yMin, candidate.yMax]);
+            candidate.lane = lane;
+        }
+        const laneCount = lanes.length;
+        for (const candidate of group) {
+            candidate.item.routing = {
+                gutterRight: candidate.gutterRight,
+                lane: candidate.lane,
+                laneCount,
+            };
+        }
+    }
+
+    for (const { entry, start, end, routing } of measured) {
+        entry.path.setAttribute(
+            "d",
+            topologyConnectionPath(
+                start,
+                end,
+                bounds,
+                entry.fromOffset,
+                entry.from === entry.to,
+                entry.toOffset,
+                routing,
+            ),
+        );
+    }
+    elements.mapZoom.textContent = `${Math.round(topologyZoom * 100)}%`;
+    elements.fitMap.setAttribute("aria-pressed", String(topologyFit));
+    elements.zoomMapOut.disabled = topologyZoom <= 0.1;
+    elements.zoomMapIn.disabled = topologyZoom >= 2;
+    if (topologyFit) {
+        elements.topologyScroll.scrollLeft = 0;
+        elements.topologyScroll.scrollTop = 0;
+    }
+    updateTopologyPanState();
+}
+
+function topologyConnectionPath(
+    from,
+    to,
+    bounds,
+    offset,
+    sameResource = false,
+    endOffset = offset,
+    routing = null,
+) {
     const x = (value) => value - bounds.left;
     const y = (value) => value - bounds.top;
     const shift = (size, value) => Math.max(5 - size / 2, Math.min(size / 2 - 5, value));
     if (sameResource) {
         const right = x(from.right);
+        const loopRight = (routing?.gutterRight != null
+            ? Math.max(right, x(routing.gutterRight))
+            : right) + 52;
         const middle = y((from.top + from.bottom) / 2);
-        return `M ${right} ${middle - 5} C ${right + 52} ${y(from.top) - 18}, ${
-            right + 52
+        return `M ${right} ${middle - 5} C ${loopRight} ${y(from.top) - 18}, ${
+            loopRight
         } ${y(from.bottom) + 18}, ${right} ${middle + 5}`;
     }
     if (from.right <= to.left || to.right <= from.left) {
@@ -891,15 +1116,29 @@ function topologyConnectionPath(from, to, bounds, offset, sameResource = false, 
             endX - bend
         } ${endY}, ${endX} ${endY}`;
     }
-    const downward = from.bottom <= to.top;
-    const startY = y(downward ? from.bottom : from.top);
-    const endY = y(downward ? to.top : to.bottom);
-    const startX = x((from.left + from.right) / 2 + shift(from.width, offset));
-    const endX = x((to.left + to.right) / 2 + shift(to.width, endOffset));
-    const bend = Math.max(8, Math.abs(endY - startY) / 2) * (downward ? 1 : -1);
-    return `M ${startX} ${startY} C ${startX} ${startY + bend}, ${
-        endX
-    } ${endY - bend}, ${endX} ${endY}`;
+    // Route same-column edges (cycles or same-branch links) through the right gutter
+    // so intermediate cards do not hide them.
+    const startX = x(from.right);
+    const endX = x(to.right);
+    const startY = y((from.top + from.bottom) / 2 + shift(from.height, offset));
+    const endY = y((to.top + to.bottom) / 2 + shift(to.height, endOffset));
+    const baseRight = routing?.gutterRight != null
+        ? Math.max(startX, endX, x(routing.gutterRight))
+        : Math.max(startX, endX);
+    let clearance;
+    if (routing?.lane != null) {
+        const laneCount = Math.max(1, routing.laneCount ?? routing.lane + 1);
+        const step = laneCount > 1 ? Math.min(14, 52 / (laneCount - 1)) : 0;
+        clearance = 28 + routing.lane * step;
+    } else {
+        const span = Math.abs(endY - startY);
+        const spanLift = Math.min(20, span * 0.1);
+        const directionLift = endY < startY ? 14 : 0;
+        const offsetLift = Math.max(-6, Math.min(18, offset * 1.25));
+        clearance = Math.max(24, Math.min(80, 28 + spanLift + directionLift + offsetLift));
+    }
+    const gutter = baseRight + clearance;
+    return `M ${startX} ${startY} C ${gutter} ${startY}, ${gutter} ${endY}, ${endX} ${endY}`;
 }
 
 function unplacedEndpointLabel(edge, side, nodes) {
@@ -911,56 +1150,6 @@ function unplacedEndpointLabel(edge, side, nodes) {
     return found ? edge[side] : `${edge[side] || "(unnamed)"} (not found)`;
 }
 
-function renderUnplacedConnections(unplaced, nodes) {
-    elements.connectionsUnplaced.hidden = unplaced.length === 0;
-    elements.connectionsUnplacedList.replaceChildren();
-    elements.connectionsUnplacedSummary.textContent = unplaced.length
-        ? `Not placed on the map (${unplaced.length}): review these connections.`
-        : "";
-    for (const { edge, reason } of unplaced) {
-        const relationship = `${unplacedEndpointLabel(edge, "from", nodes)} → ${relationshipText({
-            edge,
-            direction: "outgoing",
-            peer: unplacedEndpointLabel(edge, "to", nodes),
-        })}`;
-        let status = {
-            ambiguous: "Ambiguous endpoint; resource names must be unique",
-            missing: "Endpoint resource not found or excluded",
-            "multiple-parents": "Resource has multiple parents; nesting is ambiguous",
-            "parent-cycle": "Parent relationships form a cycle; nesting is not possible",
-        }[reason];
-        if (reason === "missing") {
-            status += snapshot.confirmed
-                ? "; not included in the confirmed proposal"
-                : "; omitted on confirmation unless repaired";
-        } else if ((reason === "multiple-parents" || reason === "parent-cycle") && !snapshot.confirmed) {
-            status += "; blocks confirmation until repaired";
-        }
-        const item = createElement("li", {
-            className: `connections-unplaced-item connection-${EDGE_LABELS[edge.kind]?.tone ?? "reference"}`,
-            attrs: { id: `unplaced-${domIdToken(edge.id)}`, tabindex: "-1" },
-        });
-        item.append(
-            createElement("span", { text: relationship }),
-            createElement("span", { className: "muted", text: status }),
-        );
-        if (!snapshot.confirmed) {
-            const edit = createElement("button", {
-                className: "connection-unplaced-edit",
-                text: "Edit",
-                attrs: {
-                    id: `connections-unplaced-edit-${domIdToken(edge.id)}`,
-                    type: "button",
-                    "aria-label": `Edit connection: ${relationship}`,
-                },
-            });
-            edit.addEventListener("click", () => openConnectionDialog(edge.id));
-            item.append(edit);
-        }
-        elements.connectionsUnplacedList.append(item);
-    }
-}
-
 function handleTopologyKeydown(event) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const resourceId = event.target.closest(".topology-node")?.dataset.resourceId;
@@ -969,17 +1158,31 @@ function handleTopologyKeydown(event) {
     const buttons = [...elements.topologyNodes.querySelectorAll(".topology-node")];
     const index = buttons.findIndex((button) => button.dataset.resourceId === resourceId);
     let targetId;
+    if (event.key === "Escape" && resourcePaneOpen) {
+        event.preventDefault();
+        closeResourcePane();
+        return;
+    }
     switch (event.key) {
         case "ArrowDown": targetId = buttons[Math.min(index + 1, buttons.length - 1)].dataset.resourceId; break;
         case "ArrowUp": targetId = buttons[Math.max(index - 1, 0)].dataset.resourceId; break;
         case "Home": targetId = buttons[0].dataset.resourceId; break;
         case "End": targetId = buttons[buttons.length - 1].dataset.resourceId; break;
-        case "ArrowRight": targetId = node.children[0]; break;
-        case "ArrowLeft": targetId = node.parentId; break;
+        case "ArrowRight":
+            event.preventDefault();
+            targetId = node.children[0];
+            break;
+        case "ArrowLeft":
+            event.preventDefault();
+            targetId = node.parentId;
+            break;
         case "F2": {
             if (snapshot.confirmed) return;
-            inspectorCollapsed = false;
-            syncInspectorVisibility();
+            if (!resourcePaneOpen || selectedResourceId !== resourceId) {
+                selectedResourceId = resourceId;
+                resourcePaneOpen = true;
+                renderResourcePlan();
+            }
             const action = elements.planInspector.querySelector(".connection-chip") ??
                 elements.planInspector.querySelector(".connection-add");
             if (!action || action.disabled || action.hidden) return;
@@ -997,6 +1200,25 @@ function handleTopologyKeydown(event) {
     if (!targetId) return;
     event.preventDefault();
     selectResource(targetId, "navigate");
+}
+
+function handleInspectorKeydown(event) {
+    if (
+        event.defaultPrevented ||
+        event.key !== "Escape" ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+    ) {
+        return;
+    }
+    if ([...document.querySelectorAll("dialog")].some((dialog) => dialog.open)) {
+        return;
+    }
+    if (!resourcePaneOpen) return;
+    event.preventDefault();
+    closeResourcePane();
 }
 
 const NOT_PROPOSED_TREATMENT_LABELS = {
@@ -1047,15 +1269,15 @@ function renderNotProposedItems() {
     let section = document.getElementById("not-proposed-services");
     if (!section) {
         section = createElement("section", {
-            className: "not-proposed",
+            className: "not-proposed review-warning-group",
             attrs: { id: "not-proposed-services", "aria-labelledby": "not-proposed-title" },
         });
         section.append(
-            createElement("h2", { text: "Not in the proposed graph", attrs: { id: "not-proposed-title" } }),
+            createElement("h3", { text: "Not in the proposed graph", attrs: { id: "not-proposed-title" } }),
             createElement("p", { className: "muted" }),
             createElement("ul", { className: "not-proposed-list" }),
         );
-        elements.resourcePlanPanel.append(section);
+        elements.reviewWarningPanel.append(section);
     }
     section.hidden = items.length === 0;
     section.querySelector(":scope > p").textContent = items.some(
@@ -1156,24 +1378,20 @@ function overviewNodeId(resourceId) {
 
 function selectResource(resourceId, activation = "activate", focusInspector = false) {
     selectedResourceId = resourceId;
-    if (activation === "activate") inspectorCollapsed = false;
+    if (activation === "activate") resourcePaneOpen = true;
     renderResourcePlan();
     requestAnimationFrame(() => {
+        const reveal = { block: "nearest", inline: "nearest" };
         if (focusInspector) {
-            elements.planInspector.scrollIntoView({ block: "start" });
+            elements.planInspector.scrollIntoView(reveal);
             elements.planInspector.querySelector("input")?.focus({ preventScroll: true });
             return;
         }
         const narrow = window.matchMedia("(max-width: 719px)").matches;
         const focusTarget = selectionFocusTarget({ narrow, activation });
         if (focusTarget === "inspector") {
-            elements.planInspector.scrollIntoView({
-                block: "start",
-                behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-                    ? "auto"
-                    : "smooth",
-            });
-            elements.planInspector.querySelector(".inspector-back")?.focus({
+            elements.planInspector.scrollIntoView(reveal);
+            elements.planInspector.querySelector(".inspector-close")?.focus({
                 preventScroll: true,
             });
             return;
@@ -1198,28 +1416,16 @@ function renderInspector(resource, edges, resourceIssues) {
     const inspector = createElement("article", {
         className: `resource-inspector resource-${resourceKind(resource)}`,
     });
-    const back = createElement("button", {
-        className: "btn btn-quiet btn-sm inspector-back",
-        text: "← Back to topology",
+    const close = createElement("button", {
+        className: "btn btn-quiet btn-sm inspector-close",
         attrs: {
             type: "button",
-            "aria-controls": "plan-overview",
+            "aria-label": "Close details",
+            title: "Close details (Esc)",
         },
     });
-    back.addEventListener("click", () => {
-        elements.planOverview.scrollIntoView({
-            block: "start",
-            behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-                ? "auto"
-                : "smooth",
-        });
-        requestAnimationFrame(() => {
-            document.getElementById(overviewNodeId(resource.id))?.focus({
-                preventScroll: true,
-            });
-        });
-    });
-    inspector.append(back);
+    close.append(createIcon("close"));
+    close.addEventListener("click", closeResourcePane);
     const header = createElement("div", { className: "inspector-header" });
     const identity = createElement("div", { className: "inspector-identity" });
     const title = createElement("h2");
@@ -1231,6 +1437,7 @@ function renderInspector(resource, edges, resourceIssues) {
     }
     header.append(identity);
     if (!snapshot.confirmed) header.append(createResourceActions(resource));
+    header.append(close);
     inspector.append(header);
     const issues = resourceIssues[resource.id] ?? [];
     if (issues.length) {
@@ -2160,93 +2367,156 @@ function renderConfirmation() {
               }`
             : (issues[0] ?? "");
     renderHistoryControls();
-    renderReviewAttention();
+    renderReviewWarning();
     if (elements.connectionDialog.open) validateConnectionChoice();
 }
 
-function renderReviewAttention() {
+function renderReviewWarning() {
     const validation = proposalValidation();
+    const nodes = topology?.nodes ?? new Map();
+    const unplaced = topology?.unplaced ?? [];
+    const placementBlockers = snapshot.confirmed ? [] : unplaced.filter(({ reason }) =>
+        reason === "multiple-parents" || reason === "parent-cycle");
+    const placementReviews = unplaced.filter((entry) => !placementBlockers.includes(entry));
+    const parentMessage = /^(Has more than one parent|Parent connections form a cycle)/;
     const blockers = [];
-    for (const resource of snapshot.proposal.resources.filter((resource) => resource.include)) {
-        const messages = validation.resourceIssues[resource.id] ?? [];
-        if (messages.length) {
+    const omissions = [];
+    const describeEdge = (edge) => `${unplacedEndpointLabel(edge, "from", nodes)} → ${relationshipText({
+        edge,
+        direction: "outgoing",
+        peer: unplacedEndpointLabel(edge, "to", nodes),
+    })}`;
+    if (!snapshot.confirmed) {
+        for (const resource of snapshot.proposal.resources.filter((resource) => resource.include)) {
+            const messages = (validation.resourceIssues[resource.id] ?? []).filter((message) =>
+                !placementBlockers.length || !parentMessage.test(message));
+            if (messages.length) {
+                blockers.push({
+                    title: resource.name || resource.id,
+                    detail: messages.join(" "),
+                    resourceId: resource.id,
+                });
+            }
+        }
+        for (const issue of validation.issues.filter((issue) => !issue.startsWith('Resource "'))) {
+            if (placementBlockers.length && parentMessage.test(issue)) continue;
+            blockers.push({ title: issue });
+        }
+        for (const draft of fieldDrafts.values()) {
             blockers.push({
-                text: `${resource.name || resource.id}: ${messages.join(" ")}`,
-                resourceId: resource.id,
+                title: draft.resourceName,
+                detail: `Save or reset the ${draft.field} edit.`,
+                resourceId: draft.resourceId,
+            });
+        }
+        if (mutationError) blockers.push({ title: mutationError });
+        for (const { edge, reason } of placementBlockers) {
+            blockers.push({
+                title: describeEdge(edge),
+                detail: `${reason === "parent-cycle"
+                    ? "These parent connections form a cycle, so nesting is not possible."
+                    : `${unplacedEndpointLabel(edge, "from", nodes)} has more than one parent.`
+                } Remove this connection, or edit it to “references” or “waits for”.`,
+                edgeId: edge.id,
+                removable: true,
             });
         }
     }
-    for (const issue of validation.issues.filter((issue) => !issue.startsWith('Resource "'))) {
-        blockers.push({ text: issue });
-    }
-    for (const draft of fieldDrafts.values()) {
-        blockers.push({
-            text: `${draft.resourceName}: save or reset the ${draft.field} edit.`,
-            resourceId: draft.resourceId,
-        });
-    }
-    if (mutationError) blockers.push({ text: mutationError });
-    const omissions = notProposedItems().map(({ entry, targetId, treatment }) => ({
-        text: `${entry.name}: ${NOT_PROPOSED_TREATMENT_LABELS[treatment]}.${
-            entry.reason ? ` Agent-supplied reason: ${entry.reason}` : ""
-        }${entry.unresolved ? ` Unresolved: ${entry.unresolved}` : ""}`,
-        targetId,
-    }));
-    for (const { edge, reason } of topology?.unplaced ?? []) {
+    for (const { edge, reason } of placementReviews) {
         omissions.push({
-            text: `${edge.from} ${relationshipText({ edge, direction: "outgoing", peer: edge.to })}: ${
-                reason === "missing" ? "endpoint missing or excluded; left out of the confirmed plan unless repaired"
-                    : reason === "ambiguous" ? "ambiguous endpoint"
-                    : reason === "parent-cycle" ? "parent cycle; blocks confirmation until repaired"
-                    : "multiple parents; blocks confirmation until repaired"
-            }. Review placement.`,
-            targetId: `unplaced-${domIdToken(edge.id)}`,
+            title: describeEdge(edge),
+            detail: {
+                ambiguous: "Ambiguous endpoint; resource names must be unique.",
+                missing: snapshot.confirmed
+                    ? "Endpoint not found or excluded; not included in the confirmed proposal."
+                    : "Endpoint not found or excluded; omitted on confirmation unless repaired.",
+                "multiple-parents": "Resource has multiple parents; nesting is ambiguous.",
+                "parent-cycle": "Parent relationships form a cycle; nesting is not possible.",
+            }[reason],
+            edgeId: edge.id,
         });
     }
-    const count = blockers.length + omissions.length;
-    elements.reviewAttention.hidden = snapshot.confirmed || count === 0;
-    elements.attentionLink.hidden = snapshot.confirmed || count === 0;
-    elements.attentionLink.textContent = `Needs your attention (${count})`;
-    for (const [container, items, heading, blocking] of [
-        [elements.attentionBlockers, blockers, "Blocks confirmation", true],
-        [elements.attentionOmissions, omissions, "Omissions and placement to review", false],
+    const outsideGraph = notProposedItems().length;
+    const count = blockers.length + omissions.length + outsideGraph;
+    elements.reviewWarning.hidden = count === 0;
+    elements.reviewWarning.classList.toggle("has-blockers", blockers.length > 0);
+    elements.reviewWarningSummary.textContent = blockers.length
+        ? "Some items need attention before you can confirm."
+        : snapshot.confirmed
+          ? "Some items aren't included in the confirmed proposal."
+          : "Some items aren't shown on the map.";
+    for (const [container, items, heading, note] of [
+        [elements.attentionBlockers, blockers, "Needs attention before you confirm", ""],
+        [
+            elements.attentionOmissions,
+            omissions,
+            snapshot.confirmed ? "Connections not in the confirmed proposal" : "Connections not on the map",
+            snapshot.confirmed ? "" : "These don't block confirmation, but they won't be in the confirmed graph as they stand.",
+        ],
     ]) {
         container.replaceChildren();
         container.hidden = items.length === 0;
         if (!items.length) continue;
-        container.append(createElement("h3", {
-            className: blocking ? "attention-blocker" : "",
-            text: heading,
-        }));
-        if (!blocking) container.append(createElement("p", {
-            className: "muted",
-            text: "Informational unless also listed as a blocker above. These items may not be included in the confirmed graph.",
-        }));
-        const list = createElement("ul");
+        container.append(createElement("h3", { text: heading }));
+        if (note) container.append(createElement("p", { className: "muted", text: note }));
+        const list = createElement("ul", { className: "review-warning-list" });
         for (const item of items) {
-            const row = createElement("li");
-            row.append(createElement("span", { text: item.text }));
-            if (item.resourceId || item.targetId) {
+            const row = createElement("li", {
+                className: "review-warning-item",
+                attrs: item.edgeId
+                    ? { id: `unplaced-${domIdToken(item.edgeId)}`, tabindex: "-1" }
+                    : {},
+            });
+            const copy = createElement("span", { className: "review-warning-copy" });
+            copy.append(createElement("span", { className: "review-warning-title", text: item.title }));
+            if (item.detail) {
+                copy.append(createElement("span", { className: "muted", text: item.detail }));
+            }
+            row.append(copy);
+            if (item.edgeId && !snapshot.confirmed) {
+                const edit = createElement("button", {
+                    className: "btn btn-outline btn-sm",
+                    text: "Edit",
+                    attrs: {
+                        id: `review-edit-${domIdToken(item.edgeId)}`,
+                        type: "button",
+                        "aria-label": `Edit connection: ${item.title}`,
+                    },
+                });
+                edit.addEventListener("click", () => openConnectionDialog(item.edgeId));
+                row.append(edit);
+                if (item.removable) {
+                    const remove = createElement("button", {
+                        className: "btn btn-outline btn-sm",
+                        text: "Remove",
+                        attrs: {
+                            id: `review-remove-${domIdToken(item.edgeId)}`,
+                            type: "button",
+                            "aria-label": `Remove connection: ${item.title}`,
+                        },
+                    });
+                    remove.addEventListener("click", () => confirmRemoveConnection(item.edgeId));
+                    row.append(remove);
+                }
+            } else if (item.resourceId) {
                 const show = createElement("button", {
                     className: "btn btn-outline btn-sm",
                     text: "Show",
-                    attrs: { type: "button", "aria-label": `Show ${item.text}` },
+                    attrs: { type: "button", "aria-label": `Show ${item.title}` },
                 });
-                show.addEventListener("click", () => {
-                    if (item.resourceId) {
-                        selectResource(item.resourceId, "activate", true);
-                    } else {
-                        const target = document.getElementById(item.targetId);
-                        target?.scrollIntoView({ block: "center" });
-                        target?.focus({ preventScroll: true });
-                    }
-                });
+                show.addEventListener("click", () => selectResource(item.resourceId, "activate", true));
                 row.append(show);
             }
             list.append(row);
         }
         container.append(list);
     }
+    syncReviewWarningExpanded();
+}
+
+function syncReviewWarningExpanded() {
+    elements.reviewWarningPanel.hidden = !reviewWarningExpanded;
+    elements.reviewWarningToggle.setAttribute("aria-expanded", String(reviewWarningExpanded));
 }
 
 function confirmationSummaryText() {
@@ -2556,12 +2826,18 @@ function openConnectionDialog(edgeId = "", initialFrom = "") {
         showInlineError(new Error("Include at least two resources before adding a connection."));
         return;
     }
-    connectionRequiresExplicitEndpoints = Boolean(
-        edge && topology?.unplaced.some((entry) => entry.edge.id === edge.id),
-    );
+    const unplacedEntry = edge && topology?.unplaced.find((entry) => entry.edge.id === edge.id);
+    const parentConflict = unplacedEntry?.reason === "multiple-parents" ||
+        unplacedEntry?.reason === "parent-cycle";
+    // Unresolvable endpoints must be chosen again; parent conflicts resolve fine.
+    connectionRequiresExplicitEndpoints = Boolean(unplacedEntry && !parentConflict);
     const placed = edge && topology?.connections.find((entry) => entry.edge.id === edge.id);
-    const from = placed ? topology.nodes.get(placed.fromId).resource.name : edge?.from;
-    const to = placed ? topology.nodes.get(placed.toId).resource.name : edge?.to;
+    const from = placed ? topology.nodes.get(placed.fromId).resource.name
+        : parentConflict ? unplacedEndpointLabel(edge, "from", topology.nodes)
+        : edge?.from;
+    const to = placed ? topology.nodes.get(placed.toId).resource.name
+        : parentConflict ? unplacedEndpointLabel(edge, "to", topology.nodes)
+        : edge?.to;
     const choices = connectionResources();
     clearDialogError(elements.connectionDialogError);
     fillResourceSelect(elements.connectionFrom, choices, connectionRequiresExplicitEndpoints);
@@ -2577,10 +2853,13 @@ function openConnectionDialog(edgeId = "", initialFrom = "") {
     elements.connectionKind.value = edge?.kind ?? "reference";
     elements.resetConnection.hidden = !edge?.generated || !edge.edited;
     elements.deleteConnection.hidden = !edge;
-    elements.connectionPlacementHelp.hidden = !connectionRequiresExplicitEndpoints;
-    elements.connectionPlacementHelp.textContent = connectionRequiresExplicitEndpoints
-        ? "Choose both endpoints explicitly, or remove this connection. Include two resources with unique names before saving."
-        : "";
+    elements.connectionPlacementHelp.hidden = !unplacedEntry;
+    elements.connectionPlacementHelp.textContent = !unplacedEntry ? ""
+        : unplacedEntry.reason === "parent-cycle"
+          ? "This connection is part of a parent cycle. Remove it, or change the relationship to “references” or “waits for”."
+          : unplacedEntry.reason === "multiple-parents"
+            ? `${from} has more than one parent. Remove this connection, or change the relationship to “references” or “waits for”.`
+            : "Choose both endpoints explicitly, or remove this connection. Include two resources with unique names before saving.";
     elements.connectionDialog.showModal();
     validateConnectionChoice();
     elements.connectionFrom.focus();
@@ -2656,21 +2935,33 @@ function validateConnectionChoice() {
 }
 
 function requestDeleteConnection() {
-    const edge = snapshot.proposal.edges.find(
-        (candidate) => candidate.id === elements.connectionId.value,
-    );
+    confirmRemoveConnection(elements.connectionId.value);
+}
+
+function confirmRemoveConnection(edgeId) {
+    const edge = snapshot.proposal.edges.find((candidate) => candidate.id === edgeId);
     if (!edge) {
         return;
     }
+    const nodes = topology?.nodes ?? new Map();
     openRemoveDialog({
         title: "Remove connection",
-        detail: `Remove the connection from ${edge.from} to ${edge.to}?`,
+        detail: `Remove the connection from ${unplacedEndpointLabel(edge, "from", nodes)} to ${
+            unplacedEndpointLabel(edge, "to", nodes)}?`,
         action: async (control) => {
             const removed = await runBusy(control, async () => {
                 await post("/api/proposal/edge/delete", { id: edge.id });
             });
             if (removed) {
                 elements.connectionDialog.close();
+                // The control that opened this flow may be gone after the re-render.
+                requestAnimationFrame(() => {
+                    const active = document.activeElement;
+                    if (active && active !== document.body && active.isConnected !== false) return;
+                    (elements.reviewWarning.hidden
+                        ? elements.topologyScroll
+                        : elements.reviewWarningToggle).focus();
+                });
             }
             return removed;
         },

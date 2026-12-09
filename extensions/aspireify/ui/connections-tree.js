@@ -107,7 +107,7 @@ function topologyColumns(roots, connections, rootForResource) {
             if (--components[target].incoming === 0) queue.push(target);
         }
     }
-    return new Map(roots.map((id) => [id, Math.min(components[componentOf.get(id)].depth, 2)]));
+    return new Map(roots.map((id) => [id, components[componentOf.get(id)].depth]));
 }
 
 export function projectTopology(resources, edges) {

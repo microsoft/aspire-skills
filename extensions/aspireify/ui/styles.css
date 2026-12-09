@@ -90,6 +90,11 @@ textarea:disabled {
     opacity: 1;
 }
 
+/* Keep the sticky header above the map toolbar and snapshot row (z-index 6 and 7) on scroll. */
+.canvas-toolbar {
+    z-index: 10;
+}
+
 .tb-row {
     display: flex;
     width: 100%;
@@ -306,116 +311,177 @@ body.is-loading .progress > span {
 
 .resource-plan {
     display: flex;
-    flex: 0 0 auto;
+    min-height: 0;
+    flex: 1 1 auto;
     flex-direction: column;
     overflow: visible;
 }
 
-.resource-plan-heading {
+/* One dashboard-style command bar: title on the left, tools on the right. */
+.plan-toolbar {
+    position: relative;
+    z-index: 6;
     display: flex;
     flex: 0 0 auto;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 2px 0 12px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    margin-bottom: 8px;
 }
 
-.resource-plan-heading > .btn {
+.plan-title {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 2px;
+}
+
+.plan-title h1 {
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--text-heading);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-heading);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.plan-add {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    margin-left: 6px;
+    white-space: nowrap;
+}
+
+.plan-toolbar-spacer {
+    flex: 1 1 0;
+}
+
+/*
+ * Help tooltips: hover or keyboard focus shows them; a click pins them for
+ * touch. Escape dismisses until the pointer or focus leaves.
+ */
+.toolbar-tip {
+    position: relative;
+    display: inline-flex;
     flex: 0 0 auto;
 }
 
-.resource-plan-heading h1 {
+.toolbar-tip-trigger {
+    display: inline-flex;
+    min-height: 28px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--text-detail);
+    line-height: var(--leading-detail);
+    cursor: help;
+}
+
+.toolbar-tip-icon {
+    width: 28px;
+    padding: 0;
+}
+
+.toolbar-tip-trigger:hover,
+.toolbar-tip.is-open > .toolbar-tip-trigger {
+    background: var(--surface-muted);
+    color: var(--text);
+}
+
+.toolbar-tip-trigger:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+}
+
+.toolbar-tip-body {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + 6px);
+    left: 0;
+    display: none;
+    width: max-content;
+    max-width: min(360px, calc(100vw - 32px));
     margin: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+    box-shadow: 0 8px 24px var(--shadow-medium);
+    color: var(--text);
+    font-size: var(--text-meta);
+    font-weight: var(--font-weight-normal, 400);
+    line-height: var(--leading-meta);
+    text-align: left;
+    white-space: normal;
 }
 
-.resource-plan-heading h1 {
-    font-size: var(--text-title);
-    font-weight: var(--weight-semibold);
-    line-height: var(--leading-title);
-    text-wrap: balance;
+/* Bridges the gap so the pointer can travel into the tooltip. */
+.toolbar-tip-body::before {
+    position: absolute;
+    inset: -8px 0 auto;
+    height: 8px;
+    content: "";
 }
 
-.resource-plan-heading p {
-    margin: 2px 0 0;
+.toolbar-tip.tip-end > .toolbar-tip-body {
+    right: 0;
+    left: auto;
 }
 
-.resource-plan-heading p {
-    max-width: 68ch;
+.toolbar-tip:hover > .toolbar-tip-body,
+.toolbar-tip:has(> .toolbar-tip-trigger:focus-visible) > .toolbar-tip-body,
+.toolbar-tip.is-open > .toolbar-tip-body {
+    display: block;
+}
+
+.toolbar-tip.is-dismissed > .toolbar-tip-body {
+    display: none;
+}
+
+.toolbar-tip-body > p {
+    margin: 0;
+    color: var(--muted);
     text-wrap: pretty;
 }
 
-.resource-plan-heading .editing-guidance {
-    max-width: 76ch;
-    margin-top: 7px;
-    font-size: var(--text-meta);
-    line-height: var(--leading-meta);
+.toolbar-tip-body > p + p {
+    margin-top: 6px;
 }
 
 .editing-guidance strong {
     color: var(--text);
 }
 
-.connection-unplaced-edit {
-    flex: 0 0 auto;
-    padding: 2px 8px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: transparent;
-    color: var(--accent);
-    font: inherit;
-    font-size: var(--text-meta);
-    cursor: pointer;
-}
-
-.connection-unplaced-edit:hover {
-    border-color: var(--relationship-color, var(--accent));
-}
-
-.connections-unplaced {
-    margin-top: 12px;
-}
-
-.connections-unplaced > ul {
-    display: grid;
-    gap: 4px;
-    margin: 6px 0 0;
-    padding: 0;
-    list-style: none;
-}
-
-.connections-unplaced-item {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 12px;
-    align-items: center;
-    padding: 4px 8px;
-}
-
-.connections-unplaced-item::before {
-    content: "";
-    flex: 0 0 10px;
-    height: 10px;
-    border-radius: 2px;
-    background: var(--relationship-color, var(--muted));
-}
-
-.connections-unplaced-item > .muted {
-    font-size: var(--text-meta);
-}
-
 .is-confirmed .editing-guidance {
     display: none;
 }
 
+/* Stacks above the map toolbar so the Snapshot details tooltip is never covered. */
 .proposal-state {
+    position: relative;
+    z-index: 7;
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface-inset);
+    min-height: 36px;
+    padding: 0 0 8px;
+    border-bottom: 1px solid var(--border-soft);
+}
+
+.proposal-state-main {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 10px;
 }
 
 .proposal-state strong {
@@ -439,37 +505,28 @@ body.is-loading .progress > span {
     text-wrap: pretty;
 }
 
-.proposal-diagnostics {
-    flex: 0 0 auto;
-    color: var(--muted);
-    font-size: var(--text-meta);
-}
-
-.proposal-diagnostics > summary {
-    min-height: 24px;
-    cursor: pointer;
-}
-
 .proposal-identity {
-    display: flex;
-    flex: 0 0 auto;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 5px 10px;
+    flex-direction: column;
+    gap: 2px;
     color: var(--muted);
-    font-size: var(--text-meta);
-    line-height: var(--leading-meta);
     font-variant-numeric: tabular-nums;
 }
 
-.proposal-diagnostics[open] .proposal-identity {
-    margin-top: 6px;
+.toolbar-tip:hover > .proposal-identity,
+.toolbar-tip:has(> .toolbar-tip-trigger:focus-visible) > .proposal-identity,
+.toolbar-tip.is-open > .proposal-identity {
+    display: flex;
+}
+
+.toolbar-tip.is-dismissed > .proposal-identity {
+    display: none;
 }
 
 .proposal-identity code {
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: var(--radius-inline);
     background: var(--surface-muted);
+    color: var(--text);
 }
 
 .compact-resources {
@@ -605,84 +662,192 @@ body.is-loading .progress > span {
     --resource-kind-color: var(--kind-external);
 }
 
+/*
+ * One framed box holds the map and, on request, the resource panel on its
+ * right. The frame fills the remaining height so the panel never outgrows it.
+ */
 .relationship-workspace {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
-    gap: 16px;
-    align-items: start;
-}
-
-.relationship-workspace.inspector-collapsed {
-    grid-template-columns: minmax(0, 1fr);
-}
-
-.review-guidance {
-    font-size: var(--text-meta);
-}
-
-.review-guidance > p {
-    margin-bottom: 0;
-}
-
-.connections-overview > summary,
-.review-guidance > summary {
-    cursor: pointer;
-    min-height: 28px;
-}
-
-.review-attention {
-    padding: 12px;
+    display: flex;
+    min-height: 220px;
+    flex: 1 1 auto;
+    overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    background: var(--surface-inset);
+    background: var(--surface-raised);
+}
+
+/* Review warning: one compact message bar above the map, like the dashboard's
+   "parameters need values" bar. Clicking the bar expands the details in place. */
+.review-warning {
+    --review-tone: var(--warning);
+    flex: 0 0 auto;
+    margin-bottom: 8px;
+    border: 1px solid color-mix(in srgb, var(--review-tone) 45%, var(--border));
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--review-tone) 10%, var(--surface));
     scroll-margin-block: 12px;
 }
 
-.review-attention h2 {
-    margin: 0 0 8px;
-    font-size: var(--text-heading);
+.review-warning.has-blockers {
+    --review-tone: var(--danger);
 }
 
-.review-attention h3 {
+.review-warning-bar {
+    display: flex;
+    width: 100%;
+    min-height: 36px;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    color: var(--text);
     font-size: var(--text-detail);
+    line-height: var(--leading-detail);
+    text-align: left;
+    cursor: pointer;
 }
 
-.review-attention li {
-    margin-block: 6px;
-    overflow-wrap: anywhere;
+.review-warning-bar:hover {
+    background: color-mix(in srgb, var(--review-tone) 8%, transparent);
 }
 
-.attention-blocker {
+.review-warning-bar:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+}
+
+.review-warning-bar[aria-expanded="true"] {
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.review-warning-icon {
+    flex: 0 0 auto;
+    color: var(--review-tone);
+}
+
+.review-warning-summary {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    font-weight: var(--weight-semibold);
+}
+
+.review-warning-chevron {
+    flex: 0 0 auto;
+    color: var(--muted);
+    transform: rotate(90deg);
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.review-warning-bar[aria-expanded="true"] .review-warning-chevron {
+    transform: rotate(-90deg);
+}
+
+.review-warning-panel {
+    display: grid;
+    gap: 10px;
+    padding: 8px 10px 10px 34px;
+    border-top: 1px solid color-mix(in srgb, var(--review-tone) 30%, var(--border-soft));
+}
+
+.review-warning-panel[hidden] {
+    display: none;
+}
+
+.review-warning-group:empty {
+    display: none;
+}
+
+.review-warning-group h3 {
+    margin: 0 0 2px;
+    font-size: var(--text-detail);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-detail);
+}
+
+.review-warning.has-blockers #attention-blockers h3 {
     color: var(--danger);
 }
 
-.review-attention .btn {
-    margin-inline-start: 8px;
+.review-warning-group > p {
+    margin: 0 0 4px;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
 }
 
-/* Legend: one quiet line that names the line styles used on the map. */
-.connection-legend {
+.review-warning-list {
+    display: grid;
+    gap: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.review-warning-item {
     display: flex;
-    flex-wrap: wrap;
+    min-height: 32px;
     align-items: center;
-    gap: 4px 14px;
-    margin: 0 0 10px;
+    gap: 12px;
+    padding: 2px 0;
+    font-size: var(--text-detail);
+    line-height: var(--leading-detail);
+    scroll-margin-block: 12px;
+}
+
+.review-warning-item + .review-warning-item {
+    border-top: 1px solid color-mix(in srgb, var(--review-tone) 18%, transparent);
+}
+
+.review-warning-item:focus-visible {
+    outline: 2px solid var(--focus, var(--accent));
+    outline-offset: -2px;
+}
+
+.review-warning-copy {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: baseline;
+    min-width: 0;
+    gap: 0 8px;
+    overflow-wrap: anywhere;
+}
+
+.review-warning-copy > .muted {
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.review-warning-item > .btn {
+    flex: 0 0 auto;
+}
+
+.review-warning-item > .btn + .btn {
+    margin-inline-start: -4px;
+}
+
+/* Legend: a toolbar tooltip naming the line styles on the map. It must not set
+   display, so the hidden tooltip state still applies. */
+.connection-legend {
     color: var(--muted);
     font-size: var(--text-meta);
     line-height: var(--leading-meta);
 }
 
 .connection-legend strong {
-    flex: 0 0 auto;
+    display: block;
     color: var(--text);
     font-weight: var(--weight-semibold);
 }
 
 .connection-legend-kinds {
     display: flex;
-    flex-wrap: wrap;
-    gap: 4px 14px;
-    margin: 0;
+    flex-direction: column;
+    gap: 4px;
+    margin: 6px 0 0;
     padding: 0;
     list-style: none;
 }
@@ -706,84 +871,41 @@ body.is-loading .progress > span {
     display: inline-block;
     width: 16px;
     height: 12px;
-    border-left: 2px solid color-mix(in srgb, var(--relation-parent) 55%, transparent);
-    border-radius: 0;
     background:
+        linear-gradient(
+            color-mix(in srgb, var(--relation-parent) 55%, transparent),
+            color-mix(in srgb, var(--relation-parent) 55%, transparent)
+        ) 0 0 / 2px 100% no-repeat,
         linear-gradient(var(--relationship-color), var(--relationship-color)) 4px 2px / 12px 3px no-repeat,
         linear-gradient(var(--relationship-color), var(--relationship-color)) 4px 7px / 12px 3px no-repeat;
     opacity: 0.8;
 }
 
-/* The map is one framed panel: toolbar, viewport, then the text overview. */
+/* The map fills whatever the frame leaves after the resource panel. */
 .plan-overview {
     display: flex;
     min-width: 0;
+    min-height: 0;
+    flex: 1 1 auto;
     flex-direction: column;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface-raised);
-}
-
-.topology-toolbar {
-    position: relative;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 6px;
-    min-height: 44px;
-    padding: 6px 8px 6px 14px;
-    border-bottom: 1px solid var(--border-soft);
-}
-
-.topology-toolbar h2 {
-    margin: 0 auto 0 0;
-    font-size: var(--text-heading);
-    line-height: var(--leading-heading);
-}
-
-.topology-keys > summary {
-    display: inline-flex;
-    min-height: 28px;
-    align-items: center;
-    padding: 0 10px;
-    border-radius: var(--radius-control);
-    color: var(--muted);
-    font-size: var(--text-meta);
-    font-weight: var(--weight-semibold);
-    list-style: none;
-    cursor: pointer;
-}
-
-.topology-keys > summary::-webkit-details-marker {
-    display: none;
-}
-
-.topology-keys > summary:hover,
-.topology-keys[open] > summary {
-    background: var(--surface-muted);
-    color: var(--text);
-}
-
-.topology-keys > p {
-    position: absolute;
-    z-index: 4;
-    top: calc(100% + 4px);
-    right: 8px;
-    width: min(340px, calc(100% - 16px));
-    margin: 0;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface-raised);
-    box-shadow: 0 8px 24px var(--shadow-medium);
-    color: var(--text);
-    font-size: var(--text-meta);
-    line-height: var(--leading-meta);
 }
 
 .topology-pan {
     display: flex;
     gap: 2px;
+}
+
+.topology-zoom {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.topology-zoom output {
+    min-width: 4ch;
+    text-align: center;
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
 }
 
 .btn-icon {
@@ -802,10 +924,21 @@ body.is-loading .progress > span {
     font-size: var(--text-meta);
 }
 
+/* The map viewport is a canvas: a faint dot grid that pans with the graph and
+   holds it centered, so space around a short graph reads as canvas. */
 .topology-scroll {
+    display: flex;
     min-width: 0;
-    max-height: 70vh;
+    min-height: 0;
+    flex: 1 1 auto;
     overflow: auto;
+    background-image: radial-gradient(
+        circle,
+        color-mix(in srgb, var(--text) 18%, transparent) 1px,
+        transparent 1.5px
+    );
+    background-attachment: local;
+    background-size: 20px 20px;
 }
 
 .topology-scroll:focus-visible {
@@ -813,10 +946,13 @@ body.is-loading .progress > span {
     outline-offset: -2px;
 }
 
+/* The surface takes the zoom. Auto margins center it in both axes and fall
+   back to the top-left edge when it overflows, so every part stays reachable. */
 .topology-surface {
     position: relative;
     width: max-content;
-    min-width: 100%;
+    flex: 0 0 auto;
+    margin: auto;
 }
 
 .topology-lines {
@@ -863,11 +999,13 @@ body.is-loading .progress > span {
     position: relative;
     display: grid;
     width: max-content;
-    min-width: 100%;
     gap: 12px 72px;
-    align-content: start;
     align-items: start;
     padding: 20px;
+}
+
+.topology-nodes.has-trailing-gutter {
+    padding-right: 72px;
 }
 
 .topology-branch {
@@ -899,10 +1037,10 @@ body.is-loading .progress > span {
     display: flex;
     width: 100%;
     min-width: 0;
-    min-height: 48px;
+    min-height: 56px;
     align-items: center;
     gap: 10px;
-    padding: 6px 12px 6px 10px;
+    padding: 8px 12px 8px 10px;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--surface-raised);
@@ -937,8 +1075,10 @@ body.is-loading .progress > span {
 }
 
 .topology-node > .overview-kind-marker {
-    flex: 0 0 4px;
-    height: 28px;
+    flex: 0 0 8px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
 }
 
 .topology-node-copy {
@@ -980,40 +1120,6 @@ body.is-loading .progress > span {
 .topology-node-copy > .overview-edited {
     font-size: var(--text-meta);
     line-height: var(--leading-meta);
-}
-
-/* Text overview and unplaced connections close the panel. */
-.connections-overview {
-    padding: 8px 14px;
-    border-top: 1px solid var(--border-soft);
-    font-size: var(--text-meta);
-}
-
-.connections-overview > summary {
-    display: flex;
-    align-items: center;
-    color: var(--muted);
-    font-weight: var(--weight-semibold);
-}
-
-.connections-overview[open] > summary {
-    color: var(--text);
-}
-
-.connections-overview > ul {
-    margin: 4px 0;
-    padding-left: 18px;
-}
-
-.connections-overview > p {
-    margin: 4px 0;
-}
-
-.plan-overview > .connections-unplaced {
-    margin: 0;
-    padding: 8px 14px 12px;
-    border-top: 1px solid var(--border-soft);
-    font-size: var(--text-meta);
 }
 
 .overview-role {
@@ -1164,11 +1270,16 @@ button.overview-node:hover {
     font-weight: var(--weight-semibold);
 }
 
+/* The resource panel docks inside the frame, so the frame bounds its height. */
 .plan-inspector {
-    position: sticky;
-    top: 12px;
+    width: 360px;
+    max-width: 48%;
     min-width: 0;
-    scroll-margin-top: 12px;
+    min-height: 0;
+    flex: 0 0 auto;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-left: 1px solid var(--border);
     container-type: inline-size;
 }
 
@@ -1190,15 +1301,15 @@ button.overview-node:hover {
     min-width: 0;
     flex-direction: column;
     gap: 14px;
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface-raised);
+    padding: 12px 16px 16px;
 }
 
-.inspector-back {
-    display: none;
-    align-self: flex-start;
+.inspector-close {
+    flex: 0 0 auto;
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+    justify-content: center;
 }
 
 .inspector-header {
@@ -1213,10 +1324,13 @@ button.overview-node:hover {
 
 .inspector-identity {
     min-width: 0;
+    flex: 1 1 auto;
 }
 
 .inspector-header h2 {
     margin: 0;
+    /* Centers the 22px title line on the 28px Remove and Close buttons. */
+    padding-block: 3px;
     font-size: var(--text-resource-title);
     font-weight: var(--weight-semibold);
     line-height: var(--leading-resource-title);
@@ -1233,27 +1347,16 @@ button.overview-node:hover {
 }
 
 .relationship-help {
-    max-width: 72ch;
-    margin: 0;
-    padding: 0 12px 8px;
-    font-size: var(--text-meta);
-    line-height: var(--leading-meta);
+    width: 300px;
 }
 
 .not-proposed {
-    margin-top: 16px;
-    padding: 10px 12px;
-    border: 1px dashed var(--border-color-default, #d1d9e0);
-    border-radius: var(--radius-lg);
-}
-
-.not-proposed h2 {
     margin: 0;
-    font-size: var(--text-detail);
 }
 
 .not-proposed > p {
-    margin: 2px 0 8px;
+    margin: 0 0 4px;
+    color: var(--muted);
     font-size: var(--text-meta);
     line-height: var(--leading-meta);
 }
@@ -1261,7 +1364,6 @@ button.overview-node:hover {
 .not-proposed-list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -1269,10 +1371,22 @@ button.overview-node:hover {
 
 .not-proposed-item {
     display: flex;
+    min-height: 32px;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 4px 12px;
+    gap: 2px 12px;
+    padding: 4px 0;
+    font-size: var(--text-detail);
+    line-height: var(--leading-detail);
+}
+
+.not-proposed-item + .not-proposed-item {
+    border-top: 1px solid color-mix(in srgb, var(--review-tone, var(--warning)) 18%, transparent);
+}
+
+.not-proposed-item strong {
+    font-weight: var(--weight-semibold);
 }
 
 .not-proposed-identity {
@@ -1344,6 +1458,11 @@ button.overview-node:hover {
 @media (pointer: coarse) {
     .external-dependency-details > summary {
         min-height: 44px;
+    }
+
+    /* Keyboard shortcuts stay in the map's description but leave the touch toolbar. */
+    .topology-keys {
+        display: none;
     }
 }
 
@@ -1684,12 +1803,10 @@ select.inline-resource-input {
 }
 
 .connection-label {
-    color: var(--muted);
-    font-size: var(--text-meta);
+    color: var(--text);
+    font-size: var(--text-detail);
     font-weight: var(--weight-semibold);
-    line-height: var(--leading-meta);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    line-height: var(--leading-detail);
 }
 
 .connection-chip {
@@ -1707,7 +1824,6 @@ select.inline-resource-input {
     );
     color: var(--text);
     cursor: pointer;
-    box-shadow: inset 3px 0 0 var(--relationship-color);
 }
 
 .connection-reference {
@@ -2044,7 +2160,8 @@ dialog form {
 #snapshot:not([hidden]) .resource-plan,
 #snapshot:not([hidden]) .review-section,
 #snapshot:not([hidden]) .proposal-state {
-    animation: rise 0.24s ease both;
+    /* Backwards fill drops the transform afterward, so no stacking context lingers. */
+    animation: rise 0.24s ease backwards;
 }
 
 @keyframes rise {
@@ -2074,23 +2191,41 @@ dialog form {
         position: static;
     }
 
+    /* Narrow screens stack the panel under the map, still inside the frame. */
     .relationship-workspace {
-        grid-template-columns: minmax(0, 1fr);
+        height: min(70dvh, 560px);
+        flex: 0 0 auto;
+        flex-direction: column;
     }
 
+    /* Stacked, the panel still never outgrows the map above it. */
     .plan-inspector {
-        position: static;
+        width: auto;
+        max-width: none;
+        max-height: 50%;
+        flex: 0 0 auto;
+        border-top: 1px solid var(--border);
+        border-left: 0;
     }
 
-    .inspector-back {
-        display: inline-flex;
-        min-height: 44px;
-        margin: -6px 0 -4px;
+    .inspector-close {
+        width: 44px;
+        min-width: 44px;
+        margin: -8px -8px 0 0;
     }
 
-    .connection-legend {
+    /* 44px touch targets overhang the 28px title line so their labels stay centered on it. */
+    .inspector-header > .compact-resource-actions {
+        margin-top: -8px;
+    }
+
+    .review-warning-copy {
+        flex-direction: column;
         align-items: flex-start;
-        margin-bottom: 4px;
+    }
+
+    .review-warning-panel {
+        padding-left: 10px;
     }
 
     .btn,
@@ -2122,11 +2257,13 @@ dialog form {
     }
 
     .connection-chip,
-    .connection-unplaced-edit,
-    .proposal-diagnostics > summary,
-    .connections-overview > summary,
-    .review-guidance > summary {
+    .toolbar-tip-trigger,
+    .review-warning-bar {
         min-height: 44px;
+    }
+
+    .toolbar-tip-icon {
+        width: 44px;
     }
 }
 
@@ -2143,16 +2280,44 @@ dialog form {
         max-width: 174px;
     }
 
-    .resource-plan-heading {
-        gap: 8px;
+    .plan-title {
+        flex: 1 1 auto;
     }
 
-    .topology-toolbar {
-        padding: 8px 10px 10px 14px;
+    .plan-add > span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
     }
 
-    .topology-toolbar h2 {
-        flex: 1 0 100%;
+    .plan-add {
+        width: 44px;
+        justify-content: center;
+        padding: 0;
+    }
+
+    .plan-toolbar-spacer {
+        display: none;
+    }
+
+    /* Zoom and pan share their own row below the title and help tips. */
+    .plan-toolbar {
+        row-gap: 0;
+    }
+
+    .plan-toolbar::after {
+        content: "";
+        order: 1;
+        flex: 0 0 100%;
+        height: 6px;
+    }
+
+    .topology-zoom,
+    .topology-pan {
+        order: 2;
     }
 
     .action-footer {
@@ -2191,11 +2356,6 @@ dialog form {
         grid-column: 1 / -1;
         grid-row: 1;
         margin: 0;
-    }
-
-    #attention-link {
-        grid-column: 1 / -1;
-        grid-row: 2;
     }
 
     .history-actions {
@@ -2311,5 +2471,11 @@ dialog form {
     #snapshot:not([hidden]) .review-section,
     #snapshot:not([hidden]) .proposal-state {
         animation: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .topology-scroll {
+        background-image: none;
     }
 }

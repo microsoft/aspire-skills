@@ -150,8 +150,32 @@ test("sources sit next to their nearest target and a source with inputs stays pu
     const graph = projectTopology(resources, [
         edge("a", "b"), edge("b", "c"), edge("d", "c"), edge("e", "a"),
     ]);
-    // d only points at c (column 2 after e → a → b), so it moves to column 1 beside b.
-    assert.deepEqual(["e", "a", "b", "c", "d"].map((id) => graph.nodes.get(`id:${id}`).column), [0, 1, 2, 2, 1]);
+    // d only points at c (column 3 after e -> a -> b), so it moves to column 2 beside b.
+    assert.deepEqual(["e", "a", "b", "c", "d"].map((id) => graph.nodes.get(`id:${id}`).column), [0, 1, 2, 3, 2]);
+});
+
+test("deep dependency chains assign a distinct column per depth without capping at three", () => {
+    const resources = ["frontend", "gateway", "api", "billing", "orders", "pg", "ordersdb", "worker"].map(resource);
+    const graph = projectTopology(resources, [
+        edge("frontend", "gateway"),
+        edge("gateway", "api"),
+        edge("api", "billing"),
+        edge("billing", "api"),
+        edge("api", "orders"),
+        edge("orders", "ordersdb"),
+        edge("ordersdb", "pg", "parent"),
+        edge("worker", "ordersdb"),
+    ]);
+    assert.deepEqual(
+        ["frontend", "gateway", "api", "billing", "orders", "pg", "worker"].map((id) => graph.nodes.get(`id:${id}`).column),
+        [0, 1, 2, 2, 3, 4, 3],
+    );
+    assert.equal(graph.nodes.get("id:ordersdb").parentId, "id:pg");
+    assert.deepEqual(graph.nodes.get("id:pg").children, ["id:ordersdb"]);
+    assert.equal(graph.columnWidths.length, 5);
+    assert.ok(graph.columnWidths[4] > graph.columnWidths[0]);
+    assert.deepEqual(graph.roots.slice(0, 2), ["id:frontend", "id:gateway"]);
+    assert.equal(graph.roots.at(-1), "id:pg");
 });
 
 test("columns are ordered to reduce crossings and roots follow reading order", () => {
