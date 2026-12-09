@@ -116,16 +116,19 @@ by the renderer's HTTP server.
 ## Agent resource commands
 
 The `list_resource_commands` canvas action lists visible commands, optionally
-filtered by `appHostId` and `resourceName`. It returns sanitized identities and
+filtered by `appHostId` and `resourceName`. The `resourceName` filter matches a
+resource name or display name, so replicas that share a display name are all
+listed. It returns sanitized identities and
 non-secret argument metadata without defaults. Use the exact returned identities
-with `run_resource_command`, providing `appHostId`, `resourceName`, `commandName`,
-and any `arguments`. Inputs with defaults require explicit values; defaults are
+with `run_resource_command`, providing `appHostId`, the returned `resourceName`
+(not the display name), `commandName`, and any `arguments`. Inputs with defaults require explicit values; defaults are
 not sent to the agent. Commands with secret or dynamically loaded inputs, or
 disabled inputs with defaults, must be run in the canvas instead. Listing uses
 the declared input metadata, not cached dynamically loaded choices. Arguments
-that cannot be displayed exactly in a confirmation must also run in the canvas.
+that cannot be displayed exactly in a confirmation, including values with
+invisible or text-direction characters, must also run in the canvas.
 Listings redact URL and connection-string credentials, and commands whose
-identities or choices were redacted or truncated for display are not
+identities or choices were redacted, truncated, or contain such characters are not
 agent-runnable. The canvas also shows choices too long to display exactly as
 disabled and rejects them; run those commands from the Aspire dashboard or CLI.
 
