@@ -6,7 +6,7 @@ description: >-
   Aspire CLI, AKS workload diagnostics, and deployed Azure resource health.
   USE FOR: aspire logs, aspire otel logs, aspire otel traces, aspire otel spans, aspire
   describe, aspire ps, aspire export, aspire dashboard run, describe --include-hidden,
-  browser logs in dashboard, DevTunnel URLs, WithBrowserLogs, App Insights
+  browser logs in dashboard, DevTunnel URLs, dashboard URL after restart, WithBrowserLogs, App Insights
   query, AKS pod logs, container app logs.
   DO NOT USE FOR: start/stop/wait (aspire-orchestration), deploy/publish/destroy
   (aspire-deployment), AppHost code edits (aspireify), Azure provisioning
@@ -107,6 +107,44 @@ ENDPOINT=$(aspire describe apiservice --format Json | jq -er '[.resources[0].url
 aspire describe --apphost ./src/MyApp.AppHost/
 ```
 
+## Dashboard Access After Restarts
+
+The dashboard login URL (`/login?t=<token>`) contains a credential. Every AppHost restart,
+especially `aspire start --isolated`, can change both the dashboard port and the token, so a
+previously captured URL stops working.
+
+- **Treat `t=` as a secret.** Never write it in chat, summaries, commit messages, files, or
+  logging/telemetry tools. When quoting command output, redact it as `t=***`.
+- **Refresh after every AppHost restart.** Assume the old URL is invalid and look it up again
+  before reopening a browser, canvas, or `--dashboard-url` query.
+- **Capture into a variable, not the transcript.** The `aspire ps` table and raw
+  `--format Json` output print the token. Read the `dashboardUrl` field from JSON straight into a
+  variable and pass the variable to the browser, canvas, or CLI. `aspire start --format Json`
+  returns `dashboardUrl` for the launch; `aspire ps --format Json` returns it for each running
+  AppHost, so filter by `appHostPath` when several are running.
+- **Show only the redacted base URL.** If the user needs the full login URL, tell them to run
+  `aspire ps` in their own terminal rather than printing it for them.
+- **`dashboardUrl` may be absent.** If it is missing or empty, report that the dashboard URL is
+  unavailable; do not guess ports or reuse an old URL.
+- **Keep the URL stable when possible.** If only one resource changed, use resource-level commands
+  (`aspire resource <name> restart` or `rebuild`) instead of restarting the AppHost; route
+  lifecycle decisions to `aspire-orchestration`.
+
+```bash
+# Bash: AppHost path as reported by aspire ps (full path to the project or apphost file)
+DASHBOARD_URL=$(aspire ps --format Json | jq -r --arg p "$APPHOST_PATH" \
+  '.[] | select(.appHostPath == $p) | .dashboardUrl // empty')
+[ -n "$DASHBOARD_URL" ] && echo "Dashboard: ${DASHBOARD_URL%%\?*} (login token withheld)"
+aspire otel logs --dashboard-url "$DASHBOARD_URL"   # pass the variable, never the literal
+```
+
+```powershell
+# PowerShell
+$dashboardUrl = (aspire ps --format Json | ConvertFrom-Json |
+  Where-Object appHostPath -eq $appHostPath).dashboardUrl
+if ($dashboardUrl) { "Dashboard: $(($dashboardUrl -split '\?')[0]) (login token withheld)" }
+```
+
 ## Version-Specific Diagnostics
 
 Check the running dashboard version and actual error before applying a historical fix.
@@ -133,7 +171,7 @@ aspire dashboard run
 # OTLP/HTTP:  http://localhost:4318
 ```
 
-> ⚠️ **Foreground / blocking.** `aspire dashboard run` does **not** return until you stop it (Ctrl-C). Agents must treat it as a long-running background process — start it with the bash tool's `mode="async"`, capture the dashboard URL and token from initial output, and leave it running. Do **not** invoke it as a one-shot synchronous command, and do **not** wait for it to "finish".
+> ⚠️ **Foreground / blocking.** `aspire dashboard run` does **not** return until you stop it (Ctrl-C). Agents must treat it as a long-running background process — start it with the bash tool's `mode="async"`, capture the dashboard URL and token from initial output without repeating the token in chat (see [Dashboard Access After Restarts](#dashboard-access-after-restarts)), and leave it running. Do **not** invoke it as a one-shot synchronous command, and do **not** wait for it to "finish".
 
 ### Connect the Aspire CLI to a standalone dashboard
 
