@@ -177,7 +177,31 @@ aspire dashboard run
 # OTLP/HTTP:  http://localhost:4318
 ```
 
-> ⚠️ **Foreground / blocking.** `aspire dashboard run` does **not** return until you stop it (Ctrl-C). Agents must treat it as a long-running background process — start it with the bash tool's `mode="async"`, redirect its output to a log file (for example `aspire dashboard run > "$LOG" 2>&1`) so the login URL never enters the tool transcript, read the URL from that file into a variable without echoing it, never repeat the token in chat or summaries (redact it as `t=***`; see [Dashboard Access After Restarts](#dashboard-access-after-restarts)), and leave it running. Do **not** invoke it as a one-shot synchronous command, and do **not** wait for it to "finish".
+> ⚠️ **Foreground / blocking.** `aspire dashboard run` does **not** return until you stop it (Ctrl-C). Agents must treat it as a long-running background process — start it in a persistent async shell session (for example the bash tool's `mode="async"`), read its output through a pipe into a variable as shown below so the login URL never reaches the tool transcript or disk, never repeat the token in chat or summaries (redact it as `t=***`; see [Dashboard Access After Restarts](#dashboard-access-after-restarts)), and leave it running. Do **not** redirect its output to a log file, invoke it as a one-shot synchronous command, or wait for it to "finish". Run later commands that use the variable in the same shell session.
+
+```bash
+# Bash: read the login URL from a pipe; keep draining output so the dashboard never blocks
+exec 3< <(aspire dashboard run 2>&1)
+while IFS= read -r line <&3; do
+  [[ $line =~ (https?://[^[:space:]]+/login\?t=[^[:space:]]+) ]] && { DASHBOARD_URL=${BASH_REMATCH[1]}; break; }
+done
+cat <&3 >/dev/null &
+if [ -n "$DASHBOARD_URL" ]; then echo "Dashboard: ${DASHBOARD_URL%%\?*} (login token withheld)"
+else echo "Dashboard URL unavailable"; fi
+```
+
+```powershell
+# PowerShell: same pattern with a redirected process stream
+$psi = [Diagnostics.ProcessStartInfo]::new('aspire', 'dashboard run')
+$psi.RedirectStandardOutput = $true; $psi.UseShellExecute = $false
+$dashboard = [Diagnostics.Process]::Start($psi)
+while ($null -ne ($line = $dashboard.StandardOutput.ReadLine())) {
+  if ($line -match '(https?://\S+/login\?t=\S+)') { $dashboardUrl = $Matches[1]; break }
+}
+$null = $dashboard.StandardOutput.BaseStream.CopyToAsync([IO.Stream]::Null)
+if ($dashboardUrl) { "Dashboard: $(($dashboardUrl -split '\?')[0]) (login token withheld)" }
+else { "Dashboard URL unavailable" }
+```
 
 ### Connect the Aspire CLI to a standalone dashboard
 
