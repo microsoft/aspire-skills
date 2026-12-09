@@ -1434,6 +1434,25 @@ test("long interior whitespace does not block command editing or submission", as
     assert.deepEqual(renderer.request("/api/command").body.arguments, { message: expected });
 });
 
+test("truncated choice options render disabled and are never used as defaults", async () => {
+    const renderer = await boot();
+    const clipped = "v".repeat(500);
+    await renderer.push({ type: "state", state: commandSnapshot(2, [
+        { name: "target", label: "Target", inputType: "Choice", value: clipped, required: true,
+            options: [{ value: clipped, label: clipped, valueTruncated: true }, { value: "short", label: "Short" }] },
+    ]) });
+    clickCommand(renderer);
+    const select = renderer.document.querySelector('[name="target"]');
+    const option = select.children.find((child) => child.value === clipped);
+    assert.equal(option.disabled, true);
+    assert.match(option.textContent, /too long; use the Aspire dashboard or CLI/);
+    assert.notEqual(option.selected, true);
+    assert.notEqual(option.textContent, clipped);
+    enterField(renderer, "target", "short", "change");
+    renderer.document.querySelector(".command-form").dispatch("submit");
+    assert.deepEqual(renderer.request("/api/command").body.arguments, { target: "short" });
+});
+
 test("submission normalizes uncommitted text and custom choices while preserving secrets", async () => {
     const renderer = await boot();
     await renderer.push({ type: "state", state: commandSnapshot(2, [

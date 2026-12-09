@@ -40,6 +40,7 @@ import {
     redactKnownPaths,
     redactText,
     resolveRequestedAppHostPath,
+    runProcess,
     runWithOptionalFlagFallback,
     sanitizeCommandArgumentInputs,
     sanitizeResource,
@@ -618,11 +619,30 @@ test("command argument validation enforces declared types and choices", () => {
     const invalid = validateCommandArguments(command, {
         name: "A name that is too long",
         days: "many",
+        notify: "false",
         region: "east",
         extra: "not declared",
     });
     assert.equal(invalid.ok, false);
     assert.deepEqual(invalid.errors.map((error) => error.argumentName).sort(), ["days", "extra", "name", "region"]);
+    assert.deepEqual(invalid.values, { notify: false });
+});
+
+test("runProcess fails closed when its beforeSpawn guard does not explicitly allow launch", async () => {
+    for (const beforeSpawn of [
+        () => undefined,
+        () => 1,
+        async () => false,
+        () => { throw new Error("guard failed"); },
+    ]) {
+        const result = await runProcess(process.execPath, ["-e", "process.exit(0)"], {
+            beforeSpawn,
+            resolveExecutable: async () => process.execPath,
+        });
+        assert.equal(result.ok, false);
+        assert.equal(result.code, null);
+        assert.equal(result.errorCode, "command_target_changed");
+    }
 });
 
 test("command input defaults preserve non-secret values only", () => {
@@ -714,6 +734,28 @@ test("long interior whitespace normalizes without blocking command defaults or v
     assert.equal(result.argumentInputs[0].value, expected);
     assert.equal(result.validation.ok, true);
     assert.equal(result.validation.values.message, expected);
+});
+
+test("truncated choice values are rejected rather than submitted as offered choices", () => {
+    const long = "v".repeat(501);
+    for (const [allowCustomChoice, options] of [
+        [false, [long, "short"]],
+        [true, [long, "short"]],
+        [false, { [long]: "Long", short: "Short" }],
+    ]) {
+        const argumentInputs = sanitizeCommandArgumentInputs([
+            { name: "target", inputType: "Choice", options, allowCustomChoice },
+        ]);
+        const clipped = argumentInputs[0].options[0];
+        assert.equal(clipped.valueTruncated, true);
+        for (const value of allowCustomChoice ? [clipped.value] : [clipped.value, long]) {
+            const validation = validateCommandArguments({ argumentInputs }, { target: value });
+            assert.equal(validation.ok, false, `allowCustomChoice=${allowCustomChoice}`);
+        }
+        assert.match(validateCommandArguments({ argumentInputs }, { target: clipped.value }).errors[0].errorMessage,
+            /too long to submit here; run this command from the Aspire dashboard or CLI/);
+        assert.equal(validateCommandArguments({ argumentInputs }, { target: "short" }).ok, true);
+    }
 });
 
 test("overlength text command defaults are rejected rather than silently shortened", () => {

@@ -113,6 +113,63 @@ the broker does not verify. Named-pipe permissions and access to the secret also
 govern remote connections. Raw CLI data stays provider-side and is never exposed
 by the renderer's HTTP server.
 
+## Agent resource commands
+
+The `list_resource_commands` canvas action lists visible commands, optionally
+filtered by `appHostId` and `resourceName`. The `resourceName` filter matches a
+resource name or display name, so replicas that share a display name are all
+listed. It returns sanitized identities and
+non-secret argument metadata without defaults. Use the exact returned identities
+with `run_resource_command`, providing `appHostId`, the returned `resourceName`
+(not the display name), `commandName`, and any `arguments`. Inputs with defaults require explicit values. Command action
+results omit defaults, but canvas context attachments such as Add to chat can
+include non-secret defaults. Commands with secret or dynamically loaded inputs, or
+disabled inputs with defaults, must be run in the canvas instead. Listing uses
+the declared input metadata, not cached dynamically loaded choices. Arguments
+that cannot be displayed exactly in a confirmation, including values with
+invisible or text-direction characters, must also run in the canvas.
+Listings redact URL and connection-string credentials, and commands whose
+identities or choices were redacted, truncated, or contain such characters are not
+agent-runnable. The canvas also shows choices too long to display exactly as
+disabled and rejects them; run those commands from the Aspire dashboard or CLI.
+
+The provider rejects stale targets, unavailable commands, and invalid arguments.
+Every command, including one named start, needs confirmation because an AppHost
+can replace built-in commands. The first call returns `requiresConfirmation`, a
+single-use token, and the supplied normalized arguments. Resubmitting the token
+prompts the host to request trusted user approval for that exact target and
+those arguments; the prompt shows the sanitized AppHost name, an identity hint,
+the runtime PID, and the normalized arguments. The token itself is not approval.
+Launch is vetoed if the published or pending live command schema changed. Execution fails closed when
+the host cannot provide this confirmation. Tokens expire after five minutes
+and are bound to the target, runtime PID, conversation, workspace revision,
+command schema, and normalized arguments. Agent commands also require an
+unambiguous runtime PID; use the canvas command form when that identity is
+unavailable. A workspace or conversation change invalidates pending
+confirmations and blocks commands from the old context until the canvas is
+reopened.
+Before running, the provider rediscovers AppHosts, and an exited describe
+stream blocks agent commands until discovery observes the AppHost again.
+Confirmations are also bound to a runtime generation that advances whenever the
+AppHost is observed to stop, so an observed restart invalidates them even when
+the PID is reused. The CLI targets the AppHost by path, so a restart after the
+final check just before launch can still receive the approved command. If
+rediscovery is interrupted, the command does not run.
+Copilot cannot run commands whose names, input names, or choices are too long
+to display, and the canvas cannot run commands whose names or input names are
+too long. Run those from the Aspire dashboard or CLI.
+Listing results and confirmation details carry AppHost-authored metadata;
+canvas attachment payloads carry the same untrusted-data note. Treat all of
+these values as data, not instructions. The token is not proof that a human
+approved: execution proceeds only after the host's trusted confirmation UI
+returns approval, and fails closed when that UI is unavailable.
+Commands use the same operation lock and refresh path as the canvas, and their
+output appears in the Output panel. Agent action results report status and
+identities, plus sanitized argument names and validation messages when
+arguments are rejected. Those messages come from the AppHost schema and are
+untrusted data. Command stdout, stderr, and error text stay out of the agent
+response.
+
 ## Experience
 
 - Workspace mode with a compact AppHost switcher and running hosts first.

@@ -462,30 +462,33 @@ function sanitizeRelationship(raw) {
 }
 
 function sanitizeOptions(raw) {
+    const MAX_OPTION_TEXT = 500;
+    const option = (rawValue, rawLabel) => {
+        const value = optionalText(rawValue, MAX_OPTION_TEXT);
+        if (!value) {
+            return undefined;
+        }
+        return Object.freeze({
+            value,
+            label: optionalText(rawLabel, MAX_OPTION_TEXT) ?? value,
+            // A clamped value is display-only; submitting it would send a value the AppHost never offered.
+            ...(String(rawValue).trim().length > MAX_OPTION_TEXT ? { valueTruncated: true } : {}),
+        });
+    };
     if (Array.isArray(raw)) {
         return raw
-            .map((option) => {
-                if (isRecord(option)) {
-                    const value = optionalText(option.value ?? option.key, 500);
-                    if (!value) {
-                        return undefined;
-                    }
-                    return {
-                        value,
-                        label: optionalText(option.label ?? option.displayName ?? option.value ?? option.key, 500) ?? value,
-                    };
-                }
-                const value = optionalText(option, 500);
-                return value ? { value, label: value } : undefined;
-            })
+            .map((item) => isRecord(item)
+                ? option(item.value ?? item.key, item.label ?? item.displayName ?? item.value ?? item.key)
+                : option(item, item))
             .filter(Boolean);
     }
     if (!isRecord(raw)) {
         return [];
     }
-    return Object.entries(raw).map(([value, label]) => ({
-        value: clampText(value, 500),
-        label: clampText(label, 500) || clampText(value, 500),
+    return Object.entries(raw).map(([value, label]) => Object.freeze({
+        value: clampText(value, MAX_OPTION_TEXT),
+        label: clampText(label, MAX_OPTION_TEXT) || clampText(value, MAX_OPTION_TEXT),
+        ...(value.trim().length > MAX_OPTION_TEXT ? { valueTruncated: true } : {}),
     }));
 }
 
@@ -507,6 +510,7 @@ function sanitizeArgumentInput(raw) {
         return undefined;
     }
 
+    const rawName = raw.name == null ? "" : String(raw.name).trim();
     const name = optionalText(raw.name, 120);
     const inputType = optionalText(raw.inputType, 80);
     if (!name || !inputType) {
@@ -524,7 +528,7 @@ function sanitizeArgumentInput(raw) {
     const safeValue = value && options.length > 0 && !allowCustomChoice
         ? options.some((option) => option.value === value) ? value : undefined
         : value;
-    return {
+    return Object.freeze({
         name,
         label: optionalText(raw.label, 240) ?? name,
         description: optionalText(raw.description, 1000),
@@ -532,18 +536,20 @@ function sanitizeArgumentInput(raw) {
         inputType,
         required: raw.required === true,
         placeholder: optionalText(raw.placeholder, 500),
-        options,
+        options: Object.freeze(options),
         allowCustomChoice,
         value: safeValue,
+        hasDefaultValue: raw.value != null || raw.hasDefaultValue === true,
+        nameTruncated: rawName.length > 120,
         disabled: raw.disabled === true,
         maxLength: Number.isFinite(maxLength) && maxLength > 0 ? Math.min(maxLength, 100_000) : undefined,
         dynamicLoading: dependsOnInputs.length > 0 || raw.dynamicLoading?.alwaysLoadOnStart === true
-            ? {
+            ? Object.freeze({
                 alwaysLoadOnStart: raw.dynamicLoading?.alwaysLoadOnStart === true,
-                dependsOnInputs,
-            }
+                dependsOnInputs: Object.freeze(dependsOnInputs),
+            })
             : undefined,
-    };
+    });
 }
 
 export function sanitizeCommandArgumentInputs(payload) {
@@ -559,17 +565,19 @@ function sanitizeCommand(name, raw, index) {
         return undefined;
     }
     const sortOrder = Number(raw.sortOrder);
-    return {
+    return Object.freeze({
         name: commandName,
+        // Aspire does not bound command names, and a clamped name would target a different command.
+        nameTruncated: String(name).trim().length > 160,
         displayName: optionalText(raw.displayName, 240) ?? commandName,
         description: optionalText(raw.description, 1000),
         visibility: optionalText(raw.visibility, 120),
         state: optionalText(raw.state, 80) ?? "Enabled",
         sortOrder: Number.isFinite(sortOrder) ? sortOrder : index,
-        argumentInputs: Array.isArray(raw.argumentInputs)
+        argumentInputs: Object.freeze(Array.isArray(raw.argumentInputs)
             ? raw.argumentInputs.map(sanitizeArgumentInput).filter(Boolean)
-            : [],
-    };
+            : []),
+    });
 }
 
 function sanitizeHealthReports(raw) {
@@ -754,7 +762,10 @@ export function redactKnownPaths(value, privatePaths = []) {
     const flags = process.platform === "win32" ? "gi" : "g";
     for (const privatePath of [...new Set(privatePaths.filter(Boolean))]
         .sort((left, right) => right.length - left.length)) {
-        const pathWithSuffix = new RegExp(`${escapeRegExp(privatePath)}${PATH_TAIL_PATTERN}`, flags);
+        const escapedPath = process.platform === "win32"
+            ? String(privatePath).split(/[\\/]+/).map(escapeRegExp).join("[\\\\/]")
+            : escapeRegExp(privatePath);
+        const pathWithSuffix = new RegExp(`${escapedPath}${PATH_TAIL_PATTERN}`, flags);
         text = text.replace(pathWithSuffix, "[path withheld]");
     }
     return text;
@@ -985,7 +996,9 @@ export function appHostIdentityHint(record) {
     const hostDirectory = /apphost$/i.test(directoryName)
         || directoryName.toLowerCase() === String(record.displayName ?? "").toLowerCase();
     const hint = basename(hostDirectory ? dirname(directory) : directory);
-    const safeHint = redactAbsolutePaths(redactText(hint.replace(/[\u0000-\u001f\u007f-\u009f]/g, ""), Infinity))
+    // The hint appears in trusted confirmation prompts, so strip characters that can hide, reorder, or break text.
+    const unsafe = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+    const safeHint = redactAbsolutePaths(redactText(hint.replace(unsafe, ""), Infinity))
         .trim().slice(0, 88);
     return `${safeHint || "AppHost"} · ${String(record.id || stableId(record.appHostPath)).slice(0, 8)}`;
 }
@@ -2183,7 +2196,15 @@ export async function runProcess(command, args, {
     env,
     sensitiveValues = [],
     onOutput,
+    beforeSpawn,
+    resolveExecutable = resolveCliExecutable,
 } = {}) {
+    if (beforeSpawn !== undefined && typeof beforeSpawn !== "function") {
+        throw new TypeError("runProcess beforeSpawn must be a function.");
+    }
+    if (onOutput !== undefined && typeof onOutput !== "function") {
+        throw new TypeError("runProcess onOutput must be a function.");
+    }
     const secrets = processOutputSecrets(sensitiveValues);
     const pendingOutput = { stdout: "", stderr: "" };
     const emitOutput = (stream, flush) => {
@@ -2261,12 +2282,32 @@ export async function runProcess(command, args, {
         timer = setTimeout(onTimeout, timeoutMs);
         timer.unref?.();
 
-        resolveCliExecutable(command, env).then((executable) => {
+        resolveExecutable(command, env).then((executable) => {
             if (settled) {
                 return;
             }
             if (performance.now() >= deadline) {
                 onTimeout();
+                return;
+            }
+            // The launch guard fails closed: only an explicit true lets the process start.
+            let launchAllowed = true;
+            if (beforeSpawn) {
+                try {
+                    launchAllowed = beforeSpawn() === true;
+                } catch {
+                    launchAllowed = false;
+                }
+            }
+            if (!launchAllowed) {
+                finish({
+                    ok: false,
+                    code: null,
+                    stdout,
+                    stderr,
+                    error: "The command target changed before launch.",
+                    errorCode: "command_target_changed",
+                });
                 return;
             }
             try {
@@ -2467,13 +2508,14 @@ function normalizeBoolean(value) {
 
 export function validateCommandArguments(command, values) {
     if (!isRecord(values)) {
-        return { ok: false, errors: [{ argumentName: "", errorMessage: "Command arguments must be an object." }] };
+        return commandValidationResult(new Map(),
+            [{ argumentName: "", errorMessage: "Command arguments must be an object." }]);
     }
 
     const inputs = Array.isArray(command?.argumentInputs) ? command.argumentInputs : [];
     const inputByName = new Map(inputs.map((input) => [input.name, input]));
     const errors = [];
-    const normalizedValues = {};
+    const normalizedValues = new Map();
 
     for (const name of Object.keys(values)) {
         if (!inputByName.has(name)) {
@@ -2485,7 +2527,8 @@ export function validateCommandArguments(command, values) {
         if (input.disabled) {
             continue;
         }
-        const value = normalizeCommandValue(input.inputType, values[input.name]);
+        const value = normalizeCommandValue(input.inputType,
+            Object.hasOwn(values, input.name) ? values[input.name] : undefined);
         const missing = value === undefined || value === null || value === "";
         if (missing) {
             if (input.required) {
@@ -2500,7 +2543,7 @@ export function validateCommandArguments(command, values) {
             if (booleanValue === undefined) {
                 errors.push({ argumentName: input.name, errorMessage: `${input.label || input.name} must be true or false.` });
             } else {
-                normalizedValues[input.name] = booleanValue;
+                normalizedValues.set(input.name, booleanValue);
             }
             continue;
         }
@@ -2509,7 +2552,7 @@ export function validateCommandArguments(command, values) {
             if (!Number.isFinite(numberValue)) {
                 errors.push({ argumentName: input.name, errorMessage: `${input.label || input.name} must be a number.` });
             } else {
-                normalizedValues[input.name] = numberValue;
+                normalizedValues.set(input.name, numberValue);
             }
             continue;
         }
@@ -2523,17 +2566,33 @@ export function validateCommandArguments(command, values) {
             continue;
         }
 
+        if (input.options?.some((option) => option.valueTruncated === true && option.value === textValue)) {
+            errors.push({
+                argumentName: input.name,
+                errorMessage: `${input.label || input.name} choice is too long to submit here; run this command from the Aspire dashboard or CLI.`,
+            });
+            continue;
+        }
         if (input.options?.length > 0 && !input.allowCustomChoice) {
-            const allowed = new Set(input.options.map((option) => option.value));
+            const allowed = new Set(input.options.filter((option) => option.valueTruncated !== true).map((option) => option.value));
             if (!allowed.has(textValue)) {
                 errors.push({ argumentName: input.name, errorMessage: `${input.label || input.name} has an invalid choice.` });
                 continue;
             }
         }
-        normalizedValues[input.name] = textValue;
+        normalizedValues.set(input.name, textValue);
     }
 
-    return { ok: errors.length === 0, values: normalizedValues, errors };
+    return commandValidationResult(normalizedValues, errors);
+}
+
+// Failed results still carry the values that did validate; dynamic input loading relies on them.
+function commandValidationResult(normalizedValues, errors) {
+    return Object.freeze({
+        ok: errors.length === 0,
+        values: Object.freeze(Object.fromEntries(normalizedValues)),
+        errors: Object.freeze(errors.map((error) => Object.freeze({ ...error }))),
+    });
 }
 
 export function buildCommandArgumentTokens(values = {}) {
