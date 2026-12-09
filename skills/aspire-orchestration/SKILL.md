@@ -200,16 +200,16 @@ For a "file in use" error on Aspire-managed build outputs, identify the AppHost
 and which project owns the locked output. Do not retry the build against the same
 lock or report a permanent build failure based on that error.
 
-- **One project resource:** Keep the AppHost running. If the resource is running
-  and exposes `rebuild`, use it to rebuild and restart the resource, then run
-  `aspire wait <name>`. If you need a separate build or test, stop just the
-  resource and confirm it is stopped before building or testing. When that work
-  is done and any required build has succeeded, explicitly `aspire resource
-  <name> start`, then `aspire wait <name>` before interacting with it.
-  `rebuild` can succeed on a stopped project
-  resource but leave it `Finished`; it does not replace `start`. Use the
-  [exact-target commands](references/resource-management.md#recover-a-project-resource-after-a-file-lock)
-  and defer to any IDE session already managing debug or hot reload.
+- **One project resource:** Keep the AppHost running. When giving or running
+  recovery commands, include `--apphost <filesystem-path>` on **every**
+  `aspire resource` and `aspire wait` command, using the selected AppHost's
+  filesystem path. For a running resource that exposes `rebuild`, rebuild it
+  and wait for readiness. If a separate build or test is needed, stop only
+  the affected resource and verify it stopped before continuing. Once any
+  required build succeeds, explicitly start the resource and wait before interacting;
+  a successful `rebuild` can leave a stopped project resource `Finished`.
+  See [the command sequences](references/resource-management.md#recover-a-project-resource-after-a-file-lock).
+  Defer to any IDE session already managing debug or hot reload.
 - **AppHost or shared outputs, or resource commands cannot release the lock:**
   Stop the exact AppHost through the [lifecycle routing](#vs-code-apphost-lifecycle)
   and confirm it is stopped before rebuilding. Restart through that same routing

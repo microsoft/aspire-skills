@@ -36,16 +36,16 @@ Use resource commands when the running AppHost already knows about the resource 
 For a running C# project resource that exposes rebuild:
 
 ```bash
-aspire resource api rebuild
-aspire wait api
+aspire resource api rebuild --non-interactive --apphost "<filesystem-path>" &&
+  aspire wait api --apphost "<filesystem-path>"
 ```
 
 For a resource that needs a process restart and does not have a better resource-specific command:
 
 ```bash
-aspire resource api stop
-aspire resource api start
-aspire wait api
+aspire resource api stop --non-interactive --apphost "<filesystem-path>" &&
+  aspire resource api start --non-interactive --apphost "<filesystem-path>" &&
+  aspire wait api --apphost "<filesystem-path>"
 ```
 
 Keep these points in mind:
