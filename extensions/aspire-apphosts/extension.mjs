@@ -2229,13 +2229,14 @@ function listResourceCommands(entry, input) {
         const sessionChanged = entry.sessionRevision !== commandSessionRevision;
         const runtimeUnavailable = sessionChanged
             || (record.status === "running" && !agentRuntimeIdentitySafe(entry, record));
+        const duplicateName = resource.commands.filter((candidate) => candidate.name === command.name).length !== 1;
         commands.push({
             appHostId: text(record.id), appHostName: text(record.displayName),
             resourceName: text(resource.name), resourceDisplayName: text(resource.displayName),
             commandName: text(command.name), displayName: text(command.displayName),
             description: text(command.description), state: text(command.state),
             requiresConfirmation: true,
-            agentRunnable: !policy.block && !runtimeUnavailable
+            agentRunnable: !policy.block && !runtimeUnavailable && !duplicateName
                 && command.state.toLowerCase() === "enabled"
                 && record.status === "running" && !entry.discoveryStale
                 && !entry.exitedAppHosts.has(record.runtimeId ?? record.id)
@@ -2245,7 +2246,9 @@ function listResourceCommands(entry, input) {
                     ? { unavailableReason: "The conversation changed; reopen the Aspire AppHosts canvas before running commands." }
                     : runtimeUnavailable
                         ? { unavailableReason: "The AppHost runtime identity is missing or ambiguous; refresh or run the command in the canvas." }
-                        : {}),
+                        : duplicateName
+                            ? { unavailableReason: "Several commands on this resource share this name." }
+                            : {}),
             arguments: command.argumentInputs.filter((item) => !item.inputType.toLowerCase().includes("secret")).map((item) => ({
                 name: text(item.name, 120), label: text(item.label, 240), description: text(item.description),
                 inputType: text(item.inputType, 80), required: item.required, disabled: item.disabled,
@@ -2329,14 +2332,17 @@ async function runAgentResourceCommand(entry, request) {
     await requestRefresh(entry, {
         force: true, freshRunning: true, authoritativeAppHostId: target.record.runtimeId ?? target.record.id, outcome: refresh,
     });
-    if (!refresh.published) {
+    if (!refresh.published && !entry.closed) {
         return {
             ok: false, status: 409,
             error: "AppHost state could not be refreshed after confirmation. The command was not run. Check the canvas, then confirm again.",
         };
     }
     const confirmedTarget = agentCommandTarget(entry, request);
-    if (confirmedTarget.error || confirmedTarget.signature !== target.signature) {
+    if (confirmedTarget.error) {
+        return { ok: false, ...confirmedTarget, error: `${confirmedTarget.error} The command was not run.` };
+    }
+    if (confirmedTarget.signature !== target.signature) {
         return { ok: false, status: 409, error: "The AppHost or command changed during confirmation. Refresh and confirm again." };
     }
     const workspaceChangeRevision = entry.workspaceChangeRevision;
@@ -2364,9 +2370,14 @@ async function runAgentResourceCommand(entry, request) {
         ...(result.ok ? { message: "The resource command completed. See the canvas Output panel for details." }
             : { error: result.errorCode === "apphost_busy"
                 ? "Another operation is running for this AppHost. The command was not run. Wait for it to finish, then confirm again."
-                : result.errorCode === "command_target_changed" || result.errorCode === "command_inputs_changed"
-                    ? "The AppHost, command, conversation, or workspace changed before launch. The command was not run. Refresh and confirm again."
-                    : "The resource command failed or could not run. If it started, see the canvas Output panel." }),
+                : result.errorCode === "command_revalidation_failed"
+                    ? "AppHost state could not be revalidated before launch. The command was not run. Check the canvas, then confirm again."
+                    : result.errorCode === "command_target_unavailable"
+                        ? `${result.error} The command was not run.`
+                        : result.errorCode === "command_target_changed" || result.errorCode === "command_inputs_changed"
+                            ? "The AppHost, command, conversation, or workspace changed before launch. The command was not run. Refresh and confirm again."
+                            : "The resource command failed or could not run. If it started, see the canvas Output panel." }),
+        ...(result.validationErrors ? { note: UNTRUSTED_APPHOST_NOTE, validationErrors: result.validationErrors } : {}),
         ...(result.errorCode ? { errorCode: result.errorCode } : {}),
     };
 }
@@ -2594,17 +2605,29 @@ async function runResourceCommand(entry, request, { agentSignature, beforeSpawn 
                     await requestRefresh(entry, {
                         force: true, freshRunning: true, authoritativeAppHostId: record.runtimeId ?? record.id, outcome: refresh,
                     });
-                    const target = agentCommandTarget(entry, request);
+                    const revalidationFailed = () => Object.assign(
+                        new Error("AppHost state could not be revalidated before launch."),
+                        { code: "command_revalidation_failed" },
+                    );
                     // A cancelled refresh leaves the previous snapshot, which cannot prove the runtime is unchanged.
-                    if (!refresh.published || target.signature !== agentSignature) {
+                    if (!refresh.published && !entry.closed) throw revalidationFailed();
+                    const target = agentCommandTarget(entry, request);
+                    if (target.error) {
+                        throw Object.assign(new Error(target.error), {
+                            code: "command_target_unavailable", status: target.status,
+                            ...(target.validationErrors ? { validationErrors: target.validationErrors } : {}),
+                        });
+                    }
+                    if (target.signature !== agentSignature) {
                         const error = new Error("The resource command changed before execution. Refresh and retry.");
                         error.code = "command_inputs_changed";
                         throw error;
                     }
                     const freshModel = await describeAppHost(entry, target.record);
+                    if (freshModel.error) throw revalidationFailed();
                     const freshResource = freshModel.resources.find((item) => item.name === resource.name);
                     const freshCommands = freshResource?.commands.filter((item) => item.name === command.name) ?? [];
-                    if (freshModel.error || freshCommands.length !== 1
+                    if (freshCommands.length !== 1
                         || JSON.stringify(freshCommands[0]) !== JSON.stringify(target.command)
                         || agentCommandTarget(entry, request).signature !== agentSignature) {
                         const error = new Error("The resource command could not be revalidated. Refresh and retry.");
@@ -2649,11 +2672,15 @@ async function runResourceCommand(entry, request, { agentSignature, beforeSpawn 
             },
         );
     } catch (error) {
+        const agentOnlyCode = ["apphost_busy", "command_revalidation_failed", "command_target_unavailable"]
+            .includes(error?.code);
         return {
             ok: false,
-            status: ["apphost_busy", "command_inputs_changed"].includes(error?.code) ? 409 : 500,
-            ...(error?.code === "command_inputs_changed" || (agentSignature && error?.code === "apphost_busy")
+            status: error?.code === "command_target_unavailable" ? error.status ?? 409
+                : ["apphost_busy", "command_inputs_changed", "command_revalidation_failed"].includes(error?.code) ? 409 : 500,
+            ...(error?.code === "command_inputs_changed" || (agentSignature && agentOnlyCode)
                 ? { errorCode: error.code } : {}),
+            ...(agentSignature && error?.validationErrors ? { validationErrors: error.validationErrors } : {}),
             error: (agentSignature ? publicAgentCommandText : publicCommandText)(
                 entry, record, error?.message || error, 1000, sensitiveValues),
         };

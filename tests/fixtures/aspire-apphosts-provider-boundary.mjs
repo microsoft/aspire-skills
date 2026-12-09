@@ -890,6 +890,45 @@ test("agent command execution requires trusted host confirmation for the exact t
     assert.match(h.controls.confirmPrompts[1], /"arguments":\{"environment":"prod"\}/);
 });
 
+test("agent command confirmation strips unsafe characters from the AppHost name", async (t) => {
+    const unsafePath = resolve("tests", "fixtures", "checkouts-unsafe", "Shop\u202eevil\u034fname.AppHost.csproj");
+    const h = await harness(t, {
+        userConfirmation: async () => false,
+        cliOverride: (args) => args[0] === "ps"
+            ? ok([{ appHostPath: unsafePath, appHostPid: 123, status: "running" }])
+            : undefined,
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const first = await h.action("run_resource_command", request);
+    assert.ok(first.confirmationToken, JSON.stringify(first));
+    const declined = await h.action("run_resource_command", { ...request, confirmationToken: first.confirmationToken });
+    assert.equal(declined.status, 403);
+    const lines = h.controls.confirmPrompts[0].split("\n");
+    assert.equal(lines.length, 4);
+    assert.equal(JSON.parse(lines[2]).appHostName, "Shopevilname");
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("agent command listing marks duplicate command names as not runnable", async (t) => {
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "describe") return undefined;
+            const data = describe([]);
+            data.resources[0].commands[" deploy "] = { displayName: "Deploy again", state: "Enabled" };
+            return ok(data);
+        },
+    });
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const { commands } = await h.action("list_resource_commands", { appHostId: request.appHostId, resourceName: "api" });
+    const deploys = commands.filter((item) => item.commandName === "deploy");
+    assert.equal(deploys.length, 1);
+    assert.equal(deploys[0].agentRunnable, false);
+    assert.match(deploys[0].unavailableReason, /share this name/);
+});
+
 test("agent command execution fails closed when trusted host confirmation is unavailable", async (t) => {
     const h = await harness(t, { userConfirmationAvailable: false });
     h.controls.inputs = [];
@@ -1893,10 +1932,19 @@ test("agent commands check fresh command metadata instead of a cached stream", a
     assert.equal(result.ok, false);
     assert.equal(h.commandCalls().length, 0);
     h.controls.inputs = [];
-    h.controls.failedHost = paths[0];
+    await h.request(opened, "/api/refresh", {});
     const next = (await h.action("run_resource_command", request)).confirmationToken;
+    assert.ok(next, "the refreshed model issues a confirmation token");
+    h.controls.confirmHandler = async () => {
+        h.controls.failedHost = paths[0];
+        return true;
+    };
     const failed = await h.action("run_resource_command", { ...request, confirmationToken: next });
     assert.equal(failed.ok, false);
+    assert.equal(failed.status, 409);
+    assert.match(failed.error, /not running or its state is stale/);
+    assert.match(failed.error, /The command was not run/);
+    assert.doesNotMatch(failed.error, /changed during confirmation/);
     assert.equal(h.commandCalls().length, 0);
 });
 
@@ -2113,7 +2161,107 @@ test("a cancelled refresh inside the operation lock blocks agent commands", asyn
     await changed;
     assert.equal(result.ok, false);
     assert.equal(result.status, 409);
-    assert.equal(result.errorCode, "command_inputs_changed");
+    assert.equal(result.errorCode, "command_revalidation_failed");
+    assert.match(result.error, /could not be revalidated/);
+    assert.equal(h.commandCalls().length, 0);
+    const { state } = await h.request(opened, "/api/state");
+    assert.ok(state.roots.every((root) => !root.operation), "a failed agent command clears its operation label");
+});
+
+test("an in-lock describe failure reports revalidation instead of changed inputs", async (t) => {
+    let failDescribeAfter = Infinity;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "describe" || args[2] !== paths[0]) return undefined;
+            failDescribeAfter -= 1;
+            return failDescribeAfter < 0 ? fail("describe unavailable") : undefined;
+        },
+    });
+    h.controls.inputs = [];
+    h.controls.confirmHandler = async () => {
+        failDescribeAfter = 2;
+        return true;
+    };
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 409);
+    assert.equal(result.errorCode, "command_revalidation_failed");
+    assert.match(result.error, /could not be revalidated/);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("an AppHost that stops inside the operation lock reports why the command did not run", async (t) => {
+    let psAfterConfirm = -1;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "ps" || psAfterConfirm < 0) return undefined;
+            psAfterConfirm += 1;
+            return psAfterConfirm === 2 ? ok([]) : undefined;
+        },
+    });
+    h.controls.inputs = [];
+    h.controls.confirmHandler = async () => {
+        psAfterConfirm = 0;
+        return true;
+    };
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 409);
+    assert.equal(result.errorCode, "command_target_unavailable");
+    assert.match(result.error, /The command was not run/);
+    assert.doesNotMatch(result.error, /changed before launch/);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("closing the canvas during the in-lock refresh reports the closed canvas", async (t) => {
+    let psAfterConfirm = -1;
+    let closing;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "ps" || psAfterConfirm < 0) return undefined;
+            psAfterConfirm += 1;
+            if (psAfterConfirm === 2) closing = h.close();
+            return undefined;
+        },
+    });
+    h.controls.inputs = [];
+    h.controls.confirmHandler = async () => {
+        psAfterConfirm = 0;
+        return true;
+    };
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    await closing;
+    assert.equal(result.ok, false);
+    assert.equal(result.errorCode, "command_target_unavailable");
+    assert.match(result.error, /canvas is closed/);
+    assert.match(result.error, /The command was not run/);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("closing the canvas during confirmation reports the closed canvas", async (t) => {
+    const h = await harness(t);
+    h.controls.inputs = [];
+    h.controls.confirmHandler = async () => {
+        await h.close();
+        return true;
+    };
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 409);
+    assert.match(result.error, /canvas is closed/);
+    assert.match(result.error, /The command was not run/);
     assert.equal(h.commandCalls().length, 0);
 });
 
