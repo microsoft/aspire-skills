@@ -124,7 +124,7 @@ aspire describe | grep "http"  # fragile, format may change
 
 ---
 
-## Rule 3: Prefer Resource Commands / Watch — NEVER `dotnet build` With Aspire Running
+## Rule 3: Prefer Resource Commands / Watch — Never Build Against Locked Outputs
 
 ### Why `dotnet build` Causes File-Lock Errors
 
@@ -147,9 +147,14 @@ The agent then concludes the project is "un-buildable" — a false conclusion.
 
 When you see `MSB3491` / `CS2012` / "file in use" / "another process is using":
 
-Resolve the exact AppHost, then stop and restart it through the lifecycle routing in
-Rule 4. If that routing permits a CLI fallback, resolve the selected AppHost to its
-filesystem path and keep both commands scoped to the same AppHost:
+If the locked outputs belong to one project resource, keep the AppHost running
+and follow [resource-scoped recovery](resource-management.md#recover-a-project-resource-after-a-file-lock).
+Do not retry a separate build until the affected resource is stopped. After
+building with the resource stopped, explicitly start the resource and wait for it.
+
+If the locked outputs belong to the AppHost, are shared across resources, or
+cannot be freed at resource scope, resolve the exact AppHost and follow Rule 4.
+Only use these CLI commands when the corresponding lifecycle routing permits them:
 
 ```bash
 # ✅ CLI stop only after Rule 4 permits fallback
@@ -162,26 +167,18 @@ aspire start --non-interactive --apphost <filesystem-path>
 aspire start --non-interactive --isolated --apphost <filesystem-path>
 ```
 
-> 🔒 **Stopping the AppHost is the ONLY first step.** Prefer `aspire_apphost_stop` when
-> VS Code exposes it. Do not `pkill dotnet`, do not delete
-> `bin/`/`obj/`, do not "reboot to release the lock", and do not tell the user the
-> project has a permanent build failure. The cause is always the same — Aspire is
-> holding the output files — and the fix is always to stop it cleanly.
-
 | ❌ NEVER (file-lock recovery) | ✅ ALWAYS |
 |------------------------------|----------|
-| Say the project has a permanent build failure when you see `MSB3491`/`CS2012` | Recognize Aspire is holding locks and stop the AppHost through lifecycle routing |
-| `pkill dotnet` / `kill <PID>` | Editor stop tool or exact-target CLI fallback |
-| `rm -rf bin obj` to "force" the build | Stop the AppHost, then rebuild |
-| Suggest a reboot | Stop the AppHost through lifecycle routing |
-| Re-run `dotnet build` with Aspire still up | Stop the AppHost first; prefer resource commands/watch/HMR/debug workflow |
+| Treat `MSB3491`/`CS2012` lock errors as a permanent build failure | Identify the locked outputs and release the lock before retrying |
+| `pkill dotnet` / `kill <PID>`, delete `bin/` or `obj/`, or suggest a reboot | Use a resource command when scoped to one project; otherwise follow AppHost lifecycle routing |
+| Re-run `dotnet build` while its outputs are locked | Prefer the resource's rebuild command or stop the affected resource before building |
 
 ### What Changed Determines the Action
 
 | What Changed | Action | Command |
 |--------------|--------|---------|
 | AppHost project (Program.cs, .csproj) | Full restart | Stop and restart through lifecycle routing |
-| .NET service project (.cs files) | Rebuild/refresh resource if exposed | `aspire resource <name> rebuild` or the resource's IDE/watch workflow |
+| .NET service project (.cs files) | Rebuild a running resource if exposed; explicitly start a stopped one after building | `aspire resource <name> rebuild` or `start`, then `aspire wait <name>`; defer to an active IDE/watch workflow |
 | JavaScript/Python/Go files | Usually no Aspire action | File watchers/HMR handle it automatically |
 | Configuration (appsettings.json) | Check first | `aspire describe` then decide |
 
@@ -366,7 +363,7 @@ aspire agent init --non-interactive
 | Mistake Made | Recovery Steps |
 |-------------|---------------|
 | Used `dotnet run` on AppHost | Stop the foreground run cleanly, then start through lifecycle routing |
-| Used `dotnet build` and got file locks | Stop through lifecycle routing, wait 2s, then `dotnet build` or restart |
+| Used `dotnet build` and got file locks | Follow [Rule 3](#rule-3-prefer-resource-commands--watch--never-build-against-locked-outputs) to release the lock at the narrowest scope before retrying |
 | Used `curl` polling and got false results | `aspire wait <resource>`, then use endpoints from `aspire describe` |
 | Left Aspire running, now ports conflict | Stop and restart through lifecycle routing |
 | Resource won't start after code change | Fix code, then use resource commands/watch/HMR/debug workflow or restart the AppHost if the AppHost model changed |

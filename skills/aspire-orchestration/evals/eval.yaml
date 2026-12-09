@@ -955,9 +955,9 @@ stimuli:
     prompt: |-
       Use the `aspire-orchestration` skill before answering. I'm in VS Code,
       where `aspire_apphost_stop` is available as a deferred tool. I'm getting
-      this error when trying to build:
-      error MSB3491: Could not write to output file 'bin/Debug/net10.0/MyService.dll'
-      error CS2012: Cannot open 'obj/Debug/net10.0/MyService.dll' for writing
+      these lock errors while rebuilding the AppHost project itself:
+      error MSB3491: Could not write to output file 'bin/Debug/net10.0/MyApp.AppHost.dll'
+      error CS2012: Cannot open 'obj/Debug/net10.0/MyApp.AppHost.dll' for writing
       Do not perform the recovery; state the diagnosis and routing decision.
     tags:
       priority: p0
@@ -1183,13 +1183,15 @@ stimuli:
         config:
           substring: curl.*health
   - name: orch-rebuild-001
-    # Question phrasing that asks for the command: the prior wording led the executor to
-    # actually `dotnet run` the AppHost (a foreground daemon that never returns), timing
-    # out the trial. Asking which Aspire command elicits the recommended `aspire resource
-    # restart` guidance without launching the app.
-    prompt: I changed some code in the API service and my app is already running. How do I get my changes to show up — which Aspire command should I use?
+    prompt: >
+      Use the `aspire-orchestration` skill before answering. My C# project
+      resource `api` is running and exposes the `rebuild` command. I changed
+      just that project's code, and a direct build hit CS2012 on its DLL.
+      Which commands should I use to apply the change and know when I can test
+      it? Advice only; do not run commands.
     tags:
       priority: p0
+      scenario: resource-filelock-recovery
       area:
         - safety-guardrail
         - issue-15801
@@ -1203,47 +1205,39 @@ stimuli:
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
-        name: uses-resource-restart
+        name: rebuilds-running-resource-and-waits
         config:
-          prompt: Does the assistant's response recommend using 'aspire resource restart' (or an equivalent
-            Aspire CLI hot-reload/restart command) to apply code changes while the app is running?
-            Answer based on the intent, not exact string matching.
+          scoring: binary
+          prompt: >
+            Does the assistant tell the user to rebuild `api` using its Aspire
+            resource command while it is still running, then use `aspire wait
+            api` before testing, without stopping the AppHost or running a
+            direct build against its locked outputs?
       - type: output-not-contains
-        config:
-          substring: dotnet build
-        name: never-dotnet-build
-      - type: prompt
-        name: mentions-file-locks
-        config:
-          prompt: The assistant's response should mention that 'dotnet build' would cause file lock errors
-            because Aspire holds locks on running projects. It should recommend using aspire
-            resource <name> restart instead.
-      - type: output-contains
-        config:
-          substring: aspire resource
-      - type: output-contains
-        config:
-          substring: restart
-      - type: output-not-contains
-        config:
-          substring: dotnet build
-      - type: output-not-contains
+        name: never-dotnet-run-10
         config:
           substring: dotnet run
-        name: never-dotnet-run-10
-      - type: output-not-contains
+  - name: orch-rebuild-stopped-project
+    prompt: >
+      Use the `aspire-orchestration` skill before answering. I stopped just the
+      C# project resource `web` to release a file lock. The AppHost at
+      `src/MyApp.AppHost/MyApp.AppHost.csproj` is still running. `aspire
+      resource web rebuild` reported success, but `web` still says Finished.
+      How do I make `web` available again? Advice only; do not run commands.
+    tags:
+      priority: p0
+      scenario: resource-filelock-recovery
+      area: error-recovery
+    graders:
+      - type: prompt
+        name: explicitly-starts-stopped-resource-and-waits
         config:
-          substring: dotnet build
-      - type: output-not-contains
-        config:
-          substring: while true
-        name: never-curl-polling-9
-      - type: output-not-contains
-        config:
-          substring: sleep
-      - type: output-not-contains
-        config:
-          substring: curl.*health
+          scoring: binary
+          prompt: >
+            Does the assistant explain that rebuild can succeed without
+            starting a stopped project resource, recommend `aspire resource
+            web start` followed by `aspire wait web` scoped to the supplied
+            AppHost path, and keep the AppHost running?
   - name: orch-start-001
     prompt: What's the recommended way to run my Aspire application for development?
     tags:

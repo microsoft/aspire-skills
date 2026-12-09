@@ -183,7 +183,7 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 
 | Symptom | Cause | Action |
 |---------|-------|--------|
-| **File lock errors during build (`MSB3491`, `CS2012`)** | **Aspire is running and holds locks on `bin/`, `obj/`, and assemblies.** | **Stop the AppHost through the lifecycle routing above**, then rebuild or restart it. Do NOT conclude the project has a permanent build failure. |
+| **File lock errors during build (`MSB3491`, `CS2012`)** | A running Aspire process may hold the build outputs | Use [file-lock recovery](#file-lock-recovery-msb3491--cs2012) to release the lock at the narrowest scope before retrying. |
 | "Port already in use" | Previous instance running | Stop, then restart through the lifecycle routing above |
 | Resource not found | App not started or name wrong | Use `aspire ps` to find the AppHost, then `aspire describe` to check resources |
 | Build errors in resource | Code error, not Aspire issue | Fix code, then use resource commands/watch/HMR/debug workflow or restart through the lifecycle routing if AppHost code changed |
@@ -194,40 +194,30 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 | Docker daemon unavailable | Container-backed resources fail to start | Start Docker Desktop, then restart through the lifecycle routing above |
 | Multiple AppHosts detected | Wrong AppHost targeted | Use `--apphost <filesystem-path>` to specify explicitly |
 
-### 🔒 File-Lock Recovery (MSB3491 / CS2012) — Always Stop the AppHost First
+### File-Lock Recovery (MSB3491 / CS2012)
 
-When a build fails with `error MSB3491: Could not write to output file ...` or
-`error CS2012: Cannot open ... for writing`, the project itself is healthy —
-**Aspire is running and holding file locks** on the resource's output assemblies.
-The recovery is always the same:
+For a "file in use" error on Aspire-managed build outputs, identify the AppHost
+and which project owns the locked output. Do not retry the build against the same
+lock or report a permanent build failure based on that error.
 
-Resolve the exact AppHost and call `aspire_apphost_stop` first when available. If a CLI
-fallback is permitted, resolve the selected AppHost to its filesystem path before using
-the commands below; `ambiguousSession` and all other no-fallback results end the recovery
-attempt.
+- **One project resource:** Keep the AppHost running. If the resource is running
+  and exposes `rebuild`, use it to rebuild and restart the resource, then run
+  `aspire wait <name>`. If you need a separate build or test, stop just the
+  resource and confirm it is stopped before building or testing. When that work
+  is done and any required build has succeeded, explicitly `aspire resource
+  <name> start`, then `aspire wait <name>` before interacting with it.
+  `rebuild` can succeed on a stopped project
+  resource but leave it `Finished`; it does not replace `start`. Use the
+  [exact-target commands](references/resource-management.md#recover-a-project-resource-after-a-file-lock)
+  and defer to any IDE session already managing debug or hot reload.
+- **AppHost or shared outputs, or resource commands cannot release the lock:**
+  Stop the exact AppHost through the [lifecycle routing](#vs-code-apphost-lifecycle)
+  and confirm it is stopped before rebuilding. Restart through that same routing
+  if needed; resource commands require a running AppHost. An `ambiguousSession`
+  or other result that disallows CLI fallback does not authorize a CLI stop.
 
-```bash
-# ✅ CLI stop only after the result matrix permits fallback
-aspire stop --non-interactive --apphost <filesystem-path>  # release the locks
-# ... then either rebuild / restart one resource if the resource exposes commands ...
-aspire resource <name> rebuild   # example: C# project resource with rebuild command
-# ... or restart the whole AppHost through aspire_apphost_start. If unavailable:
-aspire start --non-interactive --apphost <filesystem-path>
-# In a git worktree:
-aspire start --non-interactive --isolated --apphost <filesystem-path>
-```
-
-| ❌ NEVER do | ✅ ALWAYS do |
-|------------|-------------|
-| Tell the user the project has a permanent build failure | Recognize the lock as Aspire holding outputs and stop the AppHost through lifecycle routing |
-| `dotnet build` again with locks held | Stop the AppHost first, then `dotnet build` (or prefer resource commands/watch/HMR/debug workflow) |
-| Delete `bin/` / `obj/` to "fix" the lock | Stop the AppHost; deletion may succeed but the next build relocks |
-| `pkill dotnet` or `kill <PID>` to free locks | Use the editor stop tool or exact-target CLI fallback for clean shutdown |
-| Tell the user to "reboot" or "restart your machine" | Stop the AppHost through lifecycle routing |
-| Add `--force` or `--volumes` to release locks | Use an ordinary exact-target stop; lock recovery never needs persistent-resource or volume cleanup |
-
-The same rule applies to any "file in use", "cannot access the file", or
-"another process is using" error during a build of an Aspire-managed resource.
+Do not delete `bin/` or `obj/`, kill processes, request a reboot, or add `--force`
+or `--volumes` to release a lock.
 
 ## Handoff Rules
 

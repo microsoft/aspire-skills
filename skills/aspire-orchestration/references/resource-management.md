@@ -31,12 +31,39 @@ aspire resource <resource> <command>
   with Aspire CLI options.
 - If the resource's own framework watch/HMR/debug workflow is already handling the change, do not force an Aspire resource command.
 
+## Recover A Project Resource After A File Lock
+
+Keep the AppHost running if only one C# project resource owns the locked
+outputs. Use the AppHost's selected filesystem path throughout. For a running
+resource that exposes `rebuild`, the command rebuilds and restarts it:
+
+```bash
+aspire resource web rebuild --non-interactive --apphost "<filesystem-path>" &&
+  aspire wait web --apphost "<filesystem-path>"
+```
+
+If you need to build or test separately, use `aspire resource web stop
+--non-interactive --apphost "<filesystem-path>"` and confirm the resource is
+stopped before building or testing. If it is already stopped, skip the stop.
+When the build or test is done and any required build has succeeded, start the
+resource explicitly and wait for readiness:
+
+```bash
+aspire resource web start --non-interactive --apphost "<filesystem-path>" &&
+  aspire wait web --apphost "<filesystem-path>"
+```
+
+If you use `rebuild` instead of a separate build while the resource is stopped,
+it can succeed and leave the resource `Finished`. Use the same `start` and `wait`
+sequence; a successful `rebuild` is not a readiness signal. If a command fails,
+report and investigate the failure instead of continuing.
+
 ## What Changed Determines the Action
 
 | What Changed | Action | Command |
 |--------------|--------|---------|
 | AppHost project (Program.cs, .csproj) | Full restart | `aspire stop` → edit → `aspire start` |
-| .NET service project (.cs files) | Rebuild/refresh resource if exposed | `aspire resource <name> rebuild` or the resource's IDE/watch workflow |
+| .NET service project (.cs files) | Rebuild a running resource if exposed; explicitly start a stopped one after building | `aspire resource <name> rebuild` or `start`, then `aspire wait <name>`; defer to an active IDE/watch workflow |
 | JavaScript/Python/Go files | Usually no Aspire action | File watchers/HMR handle it automatically |
 | Configuration (appsettings.json) | Check first | `aspire describe` then decide |
 | TypeScript or Go AppHost deps | Restore | `aspire restore` |
