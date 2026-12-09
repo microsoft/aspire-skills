@@ -147,12 +147,13 @@ unambiguous runtime PID; use the canvas command form when that identity is
 unavailable. A workspace or conversation change invalidates pending
 confirmations and blocks commands from the old context until the canvas is
 reopened.
-Before running, the provider rediscovers AppHosts so a
-restarted runtime cannot reuse an earlier confirmation, and an exited describe
+Before running, the provider rediscovers AppHosts, and an exited describe
 stream blocks agent commands until discovery observes the AppHost again.
 Confirmations are also bound to a runtime generation that advances whenever the
-AppHost is observed to stop, so a restart that reuses the same PID still
-invalidates them. If that rediscovery is interrupted, the command does not run.
+AppHost is observed to stop, so an observed restart invalidates them even when
+the PID is reused. The CLI targets the AppHost by path, so a restart after the
+final check just before launch can still receive the approved command. If
+rediscovery is interrupted, the command does not run.
 Copilot cannot run commands whose names, input names, or choices are too long
 to display, and the canvas cannot run commands whose names or input names are
 too long. Run those from the Aspire dashboard or CLI.

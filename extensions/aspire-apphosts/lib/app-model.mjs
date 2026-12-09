@@ -996,7 +996,9 @@ export function appHostIdentityHint(record) {
     const hostDirectory = /apphost$/i.test(directoryName)
         || directoryName.toLowerCase() === String(record.displayName ?? "").toLowerCase();
     const hint = basename(hostDirectory ? dirname(directory) : directory);
-    const safeHint = redactAbsolutePaths(redactText(hint.replace(/[\u0000-\u001f\u007f-\u009f]/g, ""), Infinity))
+    // The hint appears in trusted confirmation prompts, so strip characters that can hide, reorder, or break text.
+    const unsafe = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+    const safeHint = redactAbsolutePaths(redactText(hint.replace(unsafe, ""), Infinity))
         .trim().slice(0, 88);
     return `${safeHint || "AppHost"} · ${String(record.id || stableId(record.appHostPath)).slice(0, 8)}`;
 }

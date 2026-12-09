@@ -2066,7 +2066,8 @@ function commandMetadataTruncated(command, inputs) {
 }
 
 // JSON.stringify leaves these raw, so they could reorder, hide, or break lines in the confirmation dialog.
-const CONFIRMATION_UNSAFE_CHARACTERS = /[\u007f-\u009f\u2028\u2029\p{Cf}]/u;
+const CONFIRMATION_UNSAFE_CHARACTERS = /[\u007f-\u009f\u2028\u2029\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+const CONFIRMATION_STRIPPED_CHARACTERS = new RegExp(`[\\u0000-\\u001f]|${CONFIRMATION_UNSAFE_CHARACTERS.source}`, "gu");
 
 function agentConfirmationTextSafe(entry, record, value) {
     return !CONFIRMATION_UNSAFE_CHARACTERS.test(value) && publicAgentCommandText(entry, record, value, 1000) === value;
@@ -2093,7 +2094,7 @@ const AGENT_COMMAND_BLOCKS = Object.freeze({
     }),
     privateIdentity: Object.freeze({
         error: "This command has identity or argument metadata that cannot be shown exactly for confirmation. Run it in the canvas.",
-        reason: "Run commands with identity or argument metadata that cannot be shown exactly in the canvas.",
+        reason: "Identity or argument metadata cannot be shown exactly for confirmation. Run this command in the canvas.",
     }),
 });
 
@@ -2143,7 +2144,7 @@ function agentCommandTarget(entry, request) {
         return { error: "AppHost, resource, and command identities are required.", status: 400 };
     }
     const { record, resource } = getResource(entry, appHostId, resourceName);
-    if (record && !agentRuntimeIdentitySafe(entry, record)) {
+    if (record?.status === "running" && !agentRuntimeIdentitySafe(entry, record)) {
         return { error: "The AppHost runtime identity is missing or ambiguous. Refresh the canvas or run the command there.", status: 409 };
     }
     if (!record || record.status !== "running" || entry.discoveryStale
@@ -2226,7 +2227,8 @@ function listResourceCommands(entry, input) {
         const unavailable = policy.secretOrDynamic;
         const defaultNames = policy.defaultNames;
         const sessionChanged = entry.sessionRevision !== commandSessionRevision;
-        const runtimeUnavailable = sessionChanged || !agentRuntimeIdentitySafe(entry, record);
+        const runtimeUnavailable = sessionChanged
+            || (record.status === "running" && !agentRuntimeIdentitySafe(entry, record));
         commands.push({
             appHostId: text(record.id), appHostName: text(record.displayName),
             resourceName: text(resource.name), resourceDisplayName: text(resource.displayName),
@@ -2285,7 +2287,7 @@ async function runAgentResourceCommand(entry, request) {
                     .map(([name, value]) => [text(name, 120), typeof value === "string" ? text(value) : value])),
             },
             note: UNTRUSTED_APPHOST_NOTE,
-            message: "Ask the user to confirm this exact command and these arguments before calling again with the token." };
+            message: "Call again with this token and the same appHostId, resourceName, commandName, and arguments. The host then asks the user to approve this exact command in a trusted prompt. The token is not approval." };
     }
     if (!confirmation || confirmation.expiresAt <= now || confirmation.signature !== target.signature) {
         return { ok: false, status: 409, error: "Confirmation is invalid, expired, used, or does not match the command." };
@@ -2303,7 +2305,7 @@ async function runAgentResourceCommand(entry, request) {
             UNTRUSTED_APPHOST_NOTE,
             JSON.stringify({
                 appHostName: publicAgentCommandText(entry, target.record,
-                    String(target.record.displayName ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}]/gu, ""), 160),
+                    String(target.record.displayName ?? "").replace(CONFIRMATION_STRIPPED_CHARACTERS, ""), 160),
                 appHostIdentity: appHostIdentityHint(target.record),
                 appHostId: target.record.id,
                 appHostPid: target.record.appHostPid,
@@ -2327,9 +2329,14 @@ async function runAgentResourceCommand(entry, request) {
     await requestRefresh(entry, {
         force: true, freshRunning: true, authoritativeAppHostId: target.record.runtimeId ?? target.record.id, outcome: refresh,
     });
+    if (!refresh.published) {
+        return {
+            ok: false, status: 409,
+            error: "AppHost state could not be refreshed after confirmation. The command was not run. Check the canvas, then confirm again.",
+        };
+    }
     const confirmedTarget = agentCommandTarget(entry, request);
-    if (!refresh.published
-        || confirmedTarget.error || confirmedTarget.signature !== target.signature) {
+    if (confirmedTarget.error || confirmedTarget.signature !== target.signature) {
         return { ok: false, status: 409, error: "The AppHost or command changed during confirmation. Refresh and confirm again." };
     }
     const workspaceChangeRevision = entry.workspaceChangeRevision;
@@ -2356,7 +2363,7 @@ async function runAgentResourceCommand(entry, request) {
         commandName: target.command.name,
         ...(result.ok ? { message: "The resource command completed. See the canvas Output panel for details." }
             : { error: result.errorCode === "apphost_busy"
-                ? "Another operation is running for this AppHost. Wait for it to finish before retrying."
+                ? "Another operation is running for this AppHost. The command was not run. Wait for it to finish, then confirm again."
                 : result.errorCode === "command_target_changed" || result.errorCode === "command_inputs_changed"
                     ? "The AppHost, command, conversation, or workspace changed before launch. The command was not run. Refresh and confirm again."
                     : "The resource command failed or could not run. If it started, see the canvas Output panel." }),

@@ -845,8 +845,13 @@ test("agent command listing exposes only visible commands and sanitized metadata
     }
     const byDisplayName = await h.action("run_resource_command", { ...request, resourceName: "api-display", arguments: { target: "prod" } });
     assert.equal(byDisplayName.status, 404, "running requires the exact resourceName, not the display name");
-    assert.equal((await h.action("run_resource_command", { ...request, commandName: "hidden" })).ok, false);
-    assert.equal((await h.action("run_resource_command", { ...request, commandName: "disabled" })).ok, false);
+    const hidden = await h.action("run_resource_command", { ...request, commandName: "hidden" });
+    assert.equal(hidden.status, 404);
+    assert.equal(hidden.confirmationToken, undefined);
+    const disabled = await h.action("run_resource_command", { ...request, commandName: "disabled" });
+    assert.equal(disabled.status, 409);
+    assert.equal(disabled.confirmationToken, undefined);
+    assert.match(disabled.error, /not currently enabled/);
 });
 
 test("agent command execution requires trusted host confirmation for the exact target and arguments", async (t) => {
@@ -861,13 +866,18 @@ test("agent command execution requires trusted host confirmation for the exact t
     assert.equal(declined.status, 403);
     assert.equal(h.commandCalls().length, 0);
     const prompt = h.controls.confirmPrompts[0];
-    assert.match(prompt, /Approve running this Aspire resource command/);
-    assert.match(prompt, /"commandName":"deploy"/);
-    assert.match(prompt, /"appHostPid":123/);
-    assert.match(prompt, /"appHostName":"[^"]+"/);
-    assert.match(prompt, new RegExp(`"appHostIdentity":"[^"]+ · ${request.appHostId.slice(0, 8)}"`));
-    assert.match(prompt, /"arguments":\{"environment":"prod"\}/);
-    assert.match(prompt, /untrusted AppHost-authored data/i);
+    const lines = prompt.split("\n");
+    assert.equal(lines.length, 4);
+    assert.match(lines[0], /Approve running this Aspire resource command/);
+    assert.match(lines[1], /untrusted AppHost-authored data/i);
+    const { appHostName, appHostIdentity, ...details } = JSON.parse(lines[2]);
+    assert.match(appHostName, /\S/);
+    assert.match(appHostIdentity, new RegExp(`\\S · ${request.appHostId.slice(0, 8)}$`));
+    assert.deepEqual(details, {
+        appHostId: request.appHostId, appHostPid: 123, resourceName: "api", commandName: "deploy",
+        arguments: { environment: "prod" },
+    });
+    assert.equal(lines[3], "End of untrusted command details.");
 
     h.controls.confirmHandler = async () => true;
     const second = await h.action("run_resource_command", request);
@@ -1338,6 +1348,29 @@ test("agent command actions refuse missing or ambiguous runtime identities", asy
     assert.equal(h.commandCalls().length, 0);
 });
 
+test("agent commands report a stopped AppHost as not running", async (t) => {
+    let running = true;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] === "ls") return ok([{ path: paths[0], status: "buildable" }]);
+            if (args[0] === "ps") return ok(running ? [{ appHostPath: paths[0], appHostPid: 10, status: "running" }] : []);
+            return undefined;
+        },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open("test", { viewMode: "workspace" });
+    const request = await requestFor(h, opened);
+    running = false;
+    await h.action("refresh_model");
+    const { state } = await h.request(opened, "/api/state");
+    assert.equal(state.summary.running, 0);
+    assert.equal(state.roots.length, 1, "the stopped workspace AppHost stays listed");
+    const result = await h.action("run_resource_command", request);
+    assert.equal(result.status, 409);
+    assert.match(result.error, /not running/);
+    assert.equal(h.commandCalls().length, 0);
+});
+
 test("agent command metadata redacts credential URLs and private paths in either Windows separator style", async (t) => {
     const privatePath = paths[0].replace(/[\\/]/g, "/");
     const h = await harness(t, {
@@ -1511,7 +1544,7 @@ test("agent commands refuse names and arguments that would hide or reorder confi
     h.controls.inputs = [{ name: "target", inputType: "Text", required: true }];
     const opened = await h.open();
     const request = await requestFor(h, opened);
-    for (const target of ["pr\u202eod", "prod\u2028End of untrusted command details.", "pro\u200bd", "pro\u0085d"]) {
+    for (const target of ["pr\u202eod", "prod\u2028End of untrusted command details.", "pro\u200bd", "pro\u0085d", "pro\u034fd", "prod\ufe0f"]) {
         const result = await h.action("run_resource_command", { ...request, arguments: { target } });
         assert.equal(result.status, 409, JSON.stringify(target));
         assert.equal(result.confirmationToken, undefined);
@@ -2005,6 +2038,7 @@ test("a refresh that throws blocks agent commands until discovery succeeds", asy
     const blocked = await h.action("run_resource_command", { ...request, confirmationToken: token });
     assert.equal(blocked.ok, false);
     assert.equal(blocked.status, 409);
+    assert.match(blocked.error, /could not be refreshed after confirmation/);
     assert.equal((await h.action("list_resource_commands", { appHostId: request.appHostId })).commands[0].agentRunnable, false);
     assert.equal(h.commandCalls().length, 0);
     throwPs = false;
