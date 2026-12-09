@@ -200,7 +200,7 @@ aspire dashboard run
 # OTLP/HTTP:  http://localhost:4318
 ```
 
-> **Foreground / blocking.** `aspire dashboard run` does not return until stopped. Agents must treat it as a long-running background process, capture the dashboard URL and token from initial output without repeating the token in chat or later summaries (redact it as `t=***`), and leave it running. Do not invoke it as a one-shot synchronous command, and do not wait for it to "finish".
+> **Foreground / blocking.** `aspire dashboard run` does not return until stopped. Agents must treat it as a long-running background process, redirect its output to a log file so the login URL never enters the tool transcript, read the URL from that file into a variable without echoing it, never repeat the token in chat or summaries (redact it as `t=***`), and leave it running. Do not invoke it as a one-shot synchronous command, and do not wait for it to "finish".
 
 ### Connect the Aspire CLI to a standalone dashboard
 

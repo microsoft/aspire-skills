@@ -148,6 +148,7 @@ fi
 $dashboardUrl = (aspire ps --format Json | ConvertFrom-Json |
   Where-Object appHostPath -eq $appHostPath).dashboardUrl
 if ($dashboardUrl) { "Dashboard: $(($dashboardUrl -split '\?')[0]) (login token withheld)" }
+else { "Dashboard URL unavailable for $appHostPath" }
 ```
 
 ## Version-Specific Diagnostics
@@ -176,7 +177,7 @@ aspire dashboard run
 # OTLP/HTTP:  http://localhost:4318
 ```
 
-> ⚠️ **Foreground / blocking.** `aspire dashboard run` does **not** return until you stop it (Ctrl-C). Agents must treat it as a long-running background process — start it with the bash tool's `mode="async"`, capture the dashboard URL and token from initial output without repeating the token in chat or re-reading that output into later summaries (redact it as `t=***`; see [Dashboard Access After Restarts](#dashboard-access-after-restarts)), and leave it running. Do **not** invoke it as a one-shot synchronous command, and do **not** wait for it to "finish".
+> ⚠️ **Foreground / blocking.** `aspire dashboard run` does **not** return until you stop it (Ctrl-C). Agents must treat it as a long-running background process — start it with the bash tool's `mode="async"`, redirect its output to a log file (for example `aspire dashboard run > "$LOG" 2>&1`) so the login URL never enters the tool transcript, read the URL from that file into a variable without echoing it, never repeat the token in chat or summaries (redact it as `t=***`; see [Dashboard Access After Restarts](#dashboard-access-after-restarts)), and leave it running. Do **not** invoke it as a one-shot synchronous command, and do **not** wait for it to "finish".
 
 ### Connect the Aspire CLI to a standalone dashboard
 
