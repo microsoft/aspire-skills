@@ -193,8 +193,9 @@ else echo "Dashboard URL unavailable"; fi
 ```powershell
 # PowerShell: same pattern with a redirected process stream
 $psi = [Diagnostics.ProcessStartInfo]::new('aspire', 'dashboard run')
-$psi.RedirectStandardOutput = $true; $psi.UseShellExecute = $false
+$psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
 $dashboard = [Diagnostics.Process]::Start($psi)
+$null = $dashboard.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
 while ($null -ne ($line = $dashboard.StandardOutput.ReadLine())) {
   if ($line -match '(https?://\S+/login\?t=\S+)') { $dashboardUrl = $Matches[1]; break }
 }
