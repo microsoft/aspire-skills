@@ -121,8 +121,9 @@ resource name or display name, so replicas that share a display name are all
 listed. It returns sanitized identities and
 non-secret argument metadata without defaults. Use the exact returned identities
 with `run_resource_command`, providing `appHostId`, the returned `resourceName`
-(not the display name), `commandName`, and any `arguments`. Inputs with defaults require explicit values; defaults are
-not sent to the agent. Commands with secret or dynamically loaded inputs, or
+(not the display name), `commandName`, and any `arguments`. Inputs with defaults require explicit values. Command action
+results omit defaults, but canvas context attachments such as Add to chat can
+include non-secret defaults. Commands with secret or dynamically loaded inputs, or
 disabled inputs with defaults, must be run in the canvas instead. Listing uses
 the declared input metadata, not cached dynamically loaded choices. Arguments
 that cannot be displayed exactly in a confirmation, including values with

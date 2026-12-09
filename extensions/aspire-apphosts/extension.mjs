@@ -2158,6 +2158,12 @@ function agentCommandTarget(entry, request) {
     const commandNodes = nodes.filter((node) => node.kind === "command"
         && node.appHostId === appHostId && node.resourceName === resourceName && node.commandName === commandName);
     const matchingCommands = resource?.commands.filter((candidate) => candidate.name === commandName) ?? [];
+    if (resourceNodes.length === 1 && commandNodes.length === 1 && matchingCommands.length > 1) {
+        return {
+            error: "Several commands on this resource share this name. Run it from the Aspire dashboard or CLI.",
+            status: 409,
+        };
+    }
     if (resourceNodes.length !== 1 || commandNodes.length !== 1 || matchingCommands.length !== 1) {
         return {
             error: "No visible command matches this resource and command. Use the exact resourceName and commandName from list_resource_commands.",
@@ -2609,27 +2615,29 @@ async function runResourceCommand(entry, request, { agentSignature, beforeSpawn 
                         new Error("AppHost state could not be revalidated before launch."),
                         { code: "command_revalidation_failed" },
                     );
+                    const targetUnavailable = (unavailable) => Object.assign(new Error(unavailable.error), {
+                        code: "command_target_unavailable", status: unavailable.status,
+                        ...(unavailable.validationErrors ? { validationErrors: unavailable.validationErrors } : {}),
+                    });
                     // A cancelled refresh leaves the previous snapshot, which cannot prove the runtime is unchanged.
                     if (!refresh.published && !entry.closed) throw revalidationFailed();
                     const target = agentCommandTarget(entry, request);
-                    if (target.error) {
-                        throw Object.assign(new Error(target.error), {
-                            code: "command_target_unavailable", status: target.status,
-                            ...(target.validationErrors ? { validationErrors: target.validationErrors } : {}),
-                        });
-                    }
+                    if (target.error) throw targetUnavailable(target);
                     if (target.signature !== agentSignature) {
                         const error = new Error("The resource command changed before execution. Refresh and retry.");
                         error.code = "command_inputs_changed";
                         throw error;
                     }
                     const freshModel = await describeAppHost(entry, target.record);
+                    // The canvas can close or the AppHost can stop while describe runs.
+                    const freshTarget = agentCommandTarget(entry, request);
+                    if (freshTarget.error) throw targetUnavailable(freshTarget);
                     if (freshModel.error) throw revalidationFailed();
                     const freshResource = freshModel.resources.find((item) => item.name === resource.name);
                     const freshCommands = freshResource?.commands.filter((item) => item.name === command.name) ?? [];
                     if (freshCommands.length !== 1
                         || JSON.stringify(freshCommands[0]) !== JSON.stringify(target.command)
-                        || agentCommandTarget(entry, request).signature !== agentSignature) {
+                        || freshTarget.signature !== agentSignature) {
                         const error = new Error("The resource command could not be revalidated. Refresh and retry.");
                         error.code = "command_inputs_changed";
                         throw error;

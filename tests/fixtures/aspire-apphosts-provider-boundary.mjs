@@ -911,7 +911,7 @@ test("agent command confirmation strips unsafe characters from the AppHost name"
     assert.equal(h.commandCalls().length, 0);
 });
 
-test("agent command listing marks duplicate command names as not runnable", async (t) => {
+test("agent commands with duplicate names are not runnable and explain why", async (t) => {
     const h = await harness(t, {
         cliOverride: (args) => {
             if (args[0] !== "describe") return undefined;
@@ -927,6 +927,12 @@ test("agent command listing marks duplicate command names as not runnable", asyn
     assert.equal(deploys.length, 1);
     assert.equal(deploys[0].agentRunnable, false);
     assert.match(deploys[0].unavailableReason, /share this name/);
+    const result = await h.action("run_resource_command", request);
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 409);
+    assert.match(result.error, /share this name/);
+    assert.equal(result.confirmationToken, undefined);
+    assert.equal(h.commandCalls().length, 0);
 });
 
 test("agent command execution fails closed when trusted host confirmation is unavailable", async (t) => {
@@ -1334,6 +1340,66 @@ test("the real runProcess veto launches when pending stream updates keep the com
     const result = await running;
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(await readFile(marker, "utf8"), "x");
+});
+
+test("the real runProcess veto sees stream schema changes while another refresh is in flight", { timeout: 15_000 }, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "aspire-veto-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const marker = join(directory, "spawned");
+    const started = deferred();
+    const release = deferred();
+    const streams = [];
+    let psGate = null;
+    t.after(() => psGate?.resolve());
+    const resolveExecutable = async (command, env) => {
+        started.resolve();
+        await release.promise;
+        return model.resolveCliExecutable(command, env);
+    };
+    const h = await harness(t, {
+        stream: (args, options) => {
+            streams.push({ args, ...options });
+            return { kill() {} };
+        },
+        cliOverride: async (args, options) => {
+            if (args[0] === "ps" && psGate) {
+                await psGate.promise;
+                return undefined;
+            }
+            if (args[0] !== "resource" || args.includes("--load-arguments")) return undefined;
+            const result = await model.runProcess(process.execPath,
+                ["-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")`],
+                { beforeSpawn: options.beforeSpawn, resolveExecutable });
+            psGate?.resolve();
+            return result;
+        },
+    });
+    h.controls.inputs = [];
+    const opened = await h.open();
+    await waitUntil(() => streams.length === paths.length);
+    for (const stream of streams) stream.onLine(JSON.stringify(describe([])));
+    await waitUntil(() => h.calls.filter(({ args }) => args[0] === "describe").length >= paths.length);
+    const request = await requestFor(h, opened);
+    const first = await h.action("run_resource_command", request);
+    const running = h.action("run_resource_command", { ...request, confirmationToken: first.confirmationToken });
+    let refreshing;
+    try {
+        await started.promise;
+        // Hold a user refresh in flight so the stream update cannot publish before the spawn check.
+        psGate = deferred();
+        const psCalls = h.calls.filter(({ args }) => args[0] === "ps").length;
+        refreshing = h.action("refresh_model");
+        await waitUntil(() => h.calls.filter(({ args }) => args[0] === "ps").length > psCalls);
+        for (const stream of streams) {
+            stream.onLine(JSON.stringify(describe([{ name: "region", inputType: "Text", required: true }])));
+        }
+    } finally {
+        release.resolve();
+    }
+    const result = await running;
+    await refreshing;
+    assert.equal(result.errorCode, "command_target_changed", JSON.stringify(result));
+    await assert.rejects(readFile(marker), { code: "ENOENT" });
 });
 
 test("a canvas open started before a new conversation does not adopt its revision", async (t) => {
@@ -2190,6 +2256,60 @@ test("an in-lock describe failure reports revalidation instead of changed inputs
     assert.equal(result.status, 409);
     assert.equal(result.errorCode, "command_revalidation_failed");
     assert.match(result.error, /could not be revalidated/);
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("a command schema change seen by the in-lock describe blocks the launch", async (t) => {
+    let describesAfterConfirm = -1;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "describe" || args[2] !== paths[0] || describesAfterConfirm < 0) return undefined;
+            describesAfterConfirm += 1;
+            // After confirmation: refresh, in-lock refresh, then the in-lock describe.
+            return describesAfterConfirm === 3 ? ok(describe([{ name: "region", inputType: "Text" }])) : undefined;
+        },
+    });
+    h.controls.inputs = [];
+    h.controls.confirmHandler = async () => {
+        describesAfterConfirm = 0;
+        return true;
+    };
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    assert.equal(describesAfterConfirm, 3);
+    assert.equal(result.ok, false);
+    assert.equal(result.errorCode, "command_inputs_changed", JSON.stringify(result));
+    assert.equal(h.commandCalls().length, 0);
+});
+
+test("closing the canvas during the in-lock describe reports the closed canvas", async (t) => {
+    let describesAfterConfirm = -1;
+    let closing;
+    const h = await harness(t, {
+        cliOverride: (args) => {
+            if (args[0] !== "describe" || args[2] !== paths[0] || describesAfterConfirm < 0) return undefined;
+            describesAfterConfirm += 1;
+            if (describesAfterConfirm === 3) closing = h.close();
+            return undefined;
+        },
+    });
+    h.controls.inputs = [];
+    h.controls.confirmHandler = async () => {
+        describesAfterConfirm = 0;
+        return true;
+    };
+    const opened = await h.open();
+    const request = await requestFor(h, opened);
+    const token = (await h.action("run_resource_command", request)).confirmationToken;
+    const result = await h.action("run_resource_command", { ...request, confirmationToken: token });
+    await closing;
+    assert.equal(describesAfterConfirm, 3);
+    assert.equal(result.ok, false);
+    assert.equal(result.errorCode, "command_target_unavailable", JSON.stringify(result));
+    assert.match(result.error, /canvas is closed/);
+    assert.match(result.error, /The command was not run/);
     assert.equal(h.commandCalls().length, 0);
 });
 
