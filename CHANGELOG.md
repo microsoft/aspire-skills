@@ -7,7 +7,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ### Changed
 - `aspire-monitoring` explains how to refresh the dashboard URL after AppHost
   restarts by reading `dashboardUrl` from JSON output into a variable, and how
-  to keep the dashboard login token out of chat, shell output, and logs.
+  to keep the dashboard login token out of chat, shell output, and logs. The
+  standalone dashboard examples wait a bounded time for the login URL and report
+  it as unavailable without stopping the dashboard.
 - AppHosts **Add to chat** records recent context for Copilot to retrieve when
   the host does not deliver its attachment. Context cannot be retrieved from a
   different workspace, and feedback distinguishes attachment requests from
