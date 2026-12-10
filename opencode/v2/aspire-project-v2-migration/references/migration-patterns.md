@@ -56,9 +56,13 @@ builder.AddDotnetProject("api", "../Api/Api.csproj",
 Preserve existing `ProjectResourceOptions`, including
 `ExcludeKestrelEndpoints`. Do not confuse an omitted argument with explicit null.
 
-Because `AddDotnetProject` is experimental, wrap approved C# Project v2
-declarations in a paired, local suppression unless the repository has an equally
-narrow established convention:
+Check the diagnostic from the actual resolved package before adding a C# pragma.
+Aspire's [diagnostic documentation](https://aspire.dev/diagnostics/aspiredotnetproject001/)
+says `ASPIREDOTNETPROJECT001` stopped being emitted for `AddDotnetProject` in
+Aspire 13.6, and Aspire 17 documents the `Aspire.Hosting.Dotnet` package as
+stable. Aspire 17 requires no suppression. Older pre-release packages may still
+report the diagnostic; if the selected compiler does, use a narrow paired
+suppression around the affected declaration:
 
 ```csharp
 #pragma warning disable ASPIREDOTNETPROJECT001
@@ -66,7 +70,8 @@ var api = builder.AddDotnetProject("api", "../Api/Api.csproj");
 #pragma warning restore ASPIREDOTNETPROJECT001
 ```
 
-Do not add an unbounded file-wide disable or suppress unrelated diagnostics.
+Only use that suppression when the selected build reports the diagnostic. Do not
+add an unbounded file-wide disable or suppress unrelated diagnostics.
 
 ## TypeScript AppHosts
 

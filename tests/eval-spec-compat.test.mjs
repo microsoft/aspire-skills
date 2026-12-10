@@ -117,6 +117,207 @@ test("nested safety spec resolves the original skills and fixtures", () => {
   }
 });
 
+test("shared AppHost fixtures keep separate 13.x history and 17.0 current baselines", () => {
+  const csharp17 = readFileSync(
+    join(root, "evals", "csharp-apphost-17", "MyApp.AppHost", "MyApp.AppHost.csproj"),
+    "utf8",
+  );
+  const serviceDefaults17 = readFileSync(
+    join(root, "evals", "csharp-apphost-17", "MyApp.ServiceDefaults", "MyApp.ServiceDefaults.csproj"),
+    "utf8",
+  );
+  const ts17 = parse(readFileSync(
+    join(root, "evals", "ts-apphost-17", "aspire.config.json"),
+    "utf8",
+  ));
+  const ts17Source = readFileSync(join(root, "evals", "ts-apphost-17", "apphost.mts"), "utf8");
+  const go17 = parse(readFileSync(join(root, "evals", "go-apphost", "aspire.config.json"), "utf8"));
+  const external17 = readFileSync(
+    join(root, "evals", "version-preservation", "csharp-apphost-17", "AppHost.csproj"),
+    "utf8",
+  );
+  const externalPackages17 = readFileSync(
+    join(root, "evals", "version-preservation", "csharp-apphost-17", "Directory.Packages.props"),
+    "utf8",
+  );
+  const external13 = readFileSync(
+    join(root, "evals", "version-preservation", "csharp-apphost", "AppHost.csproj"),
+    "utf8",
+  );
+  const externalPackages13 = readFileSync(
+    join(root, "evals", "version-preservation", "csharp-apphost", "Directory.Packages.props"),
+    "utf8",
+  );
+  const csharp13 = readFileSync(
+    join(root, "evals", "csharp-apphost", "MyApp.AppHost", "MyApp.AppHost.csproj"),
+    "utf8",
+  );
+  const serviceDefaults13 = readFileSync(
+    join(root, "evals", "csharp-apphost", "MyApp.ServiceDefaults", "MyApp.ServiceDefaults.csproj"),
+    "utf8",
+  );
+  const ts13 = parse(readFileSync(
+    join(root, "evals", "ts-apphost", "aspire.config.json"),
+    "utf8",
+  ));
+
+  assert.match(csharp17, /Aspire\.AppHost\.Sdk" Version="17\.0\.0"/);
+  assert.match(serviceDefaults17, /Aspire\.ServiceDefaults" Version="17\.0\.0"/);
+  assert.deepEqual(ts17.packages, {
+    "Aspire.Hosting.Dotnet": "17.0.0",
+    "Aspire.Hosting.JavaScript": "17.0.0",
+    "Aspire.Hosting.Redis": "17.0.0",
+  });
+  assert.match(ts17Source, /addDotnetProject\(/);
+  assert.doesNotMatch(ts17Source, /\.addProject\(/);
+  assert.ok(!existsSync(join(root, "evals", "ts-apphost-17", ".modules")));
+  assert.ok(!existsSync(join(root, "evals", "ts-apphost-17", ".aspire", "modules")));
+  assert.deepEqual(go17.packages, {
+    "Aspire.Hosting.Go": "17.0.0",
+    "Aspire.Hosting.Redis": "17.0.0",
+  });
+  assert.match(external17, /Aspire\.AppHost\.Sdk" Version="17\.0\.0"/);
+  assert.match(externalPackages17, /<AspireVersion>17\.0\.0<\/AspireVersion>/);
+  assert.match(external13, /Aspire\.AppHost\.Sdk" Version="13\.6\.0"/);
+  assert.match(externalPackages13, /<AspireVersion>13\.6\.0<\/AspireVersion>/);
+  for (const packageName of ["Aspire.Hosting.AppHost", "Aspire.Hosting.Redis", "Aspire.Hosting.Docker"]) {
+    assert.match(
+      externalPackages17,
+      new RegExp(`<PackageVersion Include="${packageName}" Version="\\$\\(AspireVersion\\)"\\s*/>`),
+    );
+  }
+  assert.match(csharp13, /Aspire\.AppHost\.Sdk" Version="13\.5\.3"/);
+  assert.match(serviceDefaults13, /Aspire\.ServiceDefaults" Version="13\.5\.3"/);
+  assert.deepEqual(ts13.packages, {
+    "Aspire.Hosting.JavaScript": "13.5.3",
+    "Aspire.Hosting.Redis": "13.5.3",
+  });
+});
+
+test("historical Aspire 13.5.3 fixtures are documented as compatibility-only", () => {
+  const fixtureGuide = readFileSync(join(root, "evals", "README.md"), "utf8");
+  assert.match(fixtureGuide, /CVE-2026-120006/);
+  assert.match(fixtureGuide, /compatibility-only/);
+  assert.match(fixtureGuide, /do not build, run, deploy, or recommend (?:these fixtures|them) for\s+runtime\s+use/i);
+  assert.match(fixtureGuide, /version-preservation\/csharp-apphost-17/);
+  assert.match(fixtureGuide, /distinct from the common TypeScript\s+AppHost/);
+  assert.match(fixtureGuide, /generated `.aspire\/modules`\s+are intentionally omitted/);
+  assert.match(fixtureGuide, /not evidence that\s+the current generated module surface has been qualified/);
+});
+
+test("monitoring current-behavior cases use Aspire 17 while historical cases retain 13.x fixtures", () => {
+  const evaluation = parse(readFileSync(join(root, "skills", "aspire-monitoring", "evals", "eval.yaml"), "utf8"));
+  const getStimulus = name => evaluation.stimuli.find(stimulus => stimulus.name === name);
+  const sourcesFor = name => {
+    const stimulus = getStimulus(name);
+    assert.ok(stimulus, `Missing monitoring stimulus: ${name}`);
+    return stimulus.environment.files.map(file => file.src);
+  };
+  const monitoringSpecDir = join(root, "skills", "aspire-monitoring", "evals");
+  const currentCases = [
+    "mon-azure-001",
+    "mon-docker-001",
+    "mon-bridge-001",
+    "mon-export-001",
+    "mon-investigate-001",
+    "mon-logs-001",
+    "mon-otel-001",
+  ];
+
+  for (const name of currentCases) {
+    const sources = sourcesFor(name);
+    assert.ok(sources.length > 0, `${name} should include fixture files`);
+    assert.ok(
+      sources.every(source => source.includes("evals/csharp-apphost-17/")),
+      `${name} should use the current Aspire 17 C# fixture`,
+    );
+    for (const source of sources) {
+      assert.ok(existsSync(resolve(monitoringSpecDir, source)), `Missing fixture: ${source}`);
+    }
+  }
+  assert.ok(sourcesFor("mon-include-hidden-001").every(source =>
+    source.includes("evals/csharp-apphost/")));
+  assert.ok(sourcesFor("mon-devtunnel-1353-001").every(source =>
+    source.includes("evals/ts-apphost/")));
+});
+
+test("remaining shared-fixture evals use 17.0 baselines except explicit historical cases", () => {
+  const load = path => parse(readFileSync(join(root, path), "utf8"));
+  const sourcesFor = (evaluation, name) => {
+    const stimulus = evaluation.stimuli.find(entry => entry.name === name);
+    assert.ok(stimulus, `Missing stimulus: ${name}`);
+    return stimulus.environment.files.map(file => file.src);
+  };
+  const assertFixture = (spec, evaluation, names, expectedPath) => {
+    for (const name of names) {
+      const sources = sourcesFor(evaluation, name);
+      assert.ok(sources.length > 0, `${name} should include fixture files`);
+      assert.ok(sources.every(source => source.includes(expectedPath)), `${spec}: ${name}`);
+      for (const source of sources) {
+        assert.ok(existsSync(resolve(join(root, "skills", spec, "evals"), source)), `Missing fixture: ${source}`);
+      }
+    }
+  };
+
+  const initSpec = "aspire-init";
+  const init = load(join("skills", initSpec, "evals", "eval.yaml"));
+  assertFixture(initSpec, init, ["init-skip-001"], "evals/csharp-apphost-17/");
+
+  const routerSpec = "aspire";
+  const router = load(join("skills", routerSpec, "evals", "eval.yaml"));
+  assertFixture(routerSpec, router, [
+    "router-init-001",
+    "router-agent-init-registers-sources-17-001",
+    "router-stale-skill-copy-17-001",
+    "router-azdiag-001",
+    "router-deploy-001",
+    "router-mon-001",
+    "router-orch-001",
+  ], "evals/csharp-apphost-17/");
+  assertFixture(routerSpec, router, [
+    "router-agent-init-default-no-mcp-136-001",
+    "router-agent-init-explicit-mcp-136-001",
+  ], "evals/csharp-apphost/");
+
+  const authoringSpec = "aspireify";
+  const authoring = load(join("skills", authoringSpec, "evals", "eval.yaml"));
+  assertFixture(authoringSpec, authoring, [
+    "aspireify-nextjs-001",
+    "aspireify-defaults-001",
+    "aspireify-validate-001",
+    "aspireify-csharp-001",
+    "aspireify-private-endpoint-001",
+    "aspireify-stale-bind-mount-001",
+  ], "evals/csharp-apphost-17/");
+  assertFixture(authoringSpec, authoring, [
+    "aspireify-modules-001",
+    "aspireify-unified-env-001",
+    "aspireify-ts-001",
+    "aspireify-ts-named-volume-001",
+    "aspireify-ts-foundry-001",
+    "aspireify-ts-yarp-routing-001",
+    "aspireify-package-manager-fallback-001",
+  ], "evals/ts-apphost-17/");
+  assertFixture(authoringSpec, authoring, [
+    "aspireify-command-arguments-135-001",
+    "aspireify-stale-volume-multidb-001",
+  ], "evals/csharp-apphost/");
+  assertFixture(authoringSpec, authoring, [
+    "aspireify-ts-interaction-service-135-001",
+  ], "evals/ts-apphost/");
+  assertFixture(authoringSpec, authoring, [
+    "aspireify-preserves-selected-version-001",
+  ], "evals/version-preservation/csharp-apphost");
+  assertFixture(authoringSpec, authoring, [
+    "aspireify-preserves-selected-version-17-001",
+  ], "evals/version-preservation/csharp-apphost-17");
+
+  const safetyPath = join(root, "skills", "aspireify", "evals", "safety", "eval.yaml");
+  const safety = parse(readFileSync(safetyPath, "utf8"));
+  const safetySources = sourcesFor(safety, "aspireify-shared-bind-mount-001");
+  assert.ok(safetySources.every(source => source.includes("evals/csharp-apphost-17/")));
+});
+
 test("positive routing stimuli mirror the host matching-skill policy", () => {
   const activation = /Before answering, invoke the matching available Aspire skill or skills/;
   const spec = join("skills", "aspire", "evals", "eval.yaml");

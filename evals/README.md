@@ -38,15 +38,32 @@ Shared fixtures live at the **repo-root** `evals/` directory and are referenced 
 
 ```
 evals/
-├── csharp-apphost/      # Wired C# AppHost (Aspire.AppHost.Sdk + Program.cs)
-├── ts-apphost/          # TypeScript AppHost (apphost.mts + .aspire/modules/)
+├── csharp-apphost/      # Aspire 13.5.3 C# baseline, retained for historical-version tests
+├── csharp-apphost-17/   # Aspire 17.0.0 C# AppHost baseline
+├── ts-apphost/          # Aspire 13.5.3 TypeScript baseline, retained for historical-version tests
+├── ts-apphost-17/       # Aspire 17.0.0 TypeScript AppHost with current .NET project registration
 ├── go-apphost/          # Go AppHost shaped like aspire-go-starter (apphost.go + aspire.config.json + go.mod; no api/ service or generated .aspire/modules/)
 ├── non-aspire/          # Non-Aspire .NET project (for "should not trigger" stimuli)
 ├── project-v2-migration/ # Legacy inputs, captured-edit contracts, and qualification guidance
 ├── service-defaults-template/ # Template-shaped ServiceDefaults shared project and service, with no AppHost
 ├── terminals/           # Terminal authoring fixtures, captured-edit checks and example compilation
-└── version-preservation/ # Read-only C# AppHost fixture with concrete, centrally managed Aspire versions
+└── version-preservation/ # C# external-package AppHost: 13.6.0 history and 17.0.0 current baseline
 ```
+
+`version-preservation/csharp-apphost-17/` is distinct from the common TypeScript
+AppHost: it tests a C# AppHost whose AppHost, Redis, and Docker hosting packages
+are external NuGet dependencies selected centrally through `Directory.Packages.props`.
+The 17.0 TypeScript fixture pins `Aspire.Hosting.Dotnet`, JavaScript, and Redis,
+and uses `addDotnetProject` for .NET services. Its generated `.aspire/modules`
+are intentionally omitted; it is a source/config eval fixture, not evidence that
+the current generated module surface has been qualified.
+
+The un-suffixed 13.5.3 C#/TypeScript fixtures and
+`version-preservation/csharp-apphost/` (13.6.0) are compatibility-only inputs
+for historical evals; do not build, run, deploy, or recommend them for runtime
+use. The historical C# fixtures pin Aspire AppHost SDK/hosting packages below
+the 13.6.5 fix for CVE-2026-120006. Use the `*-17` fixtures for
+current-behavior evals.
 
 `src` is resolved relative to the eval spec file (so the canonical reference from `skills/<skill>/evals/eval.yaml` is `../../../evals/<fixture-path>`). `dest` is the workspace-relative path the executor sees.
 

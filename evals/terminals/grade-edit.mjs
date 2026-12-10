@@ -13,14 +13,14 @@ export function assertTerminalEdit(source, diff, mode) {
     .filter(token => !token.startsWith("//") && !token.startsWith("/*")).join("");
   assert.match(code, /builder\.AddExecutable\("worker",\s*"dotnet",\s*builder\.AppHostDirectory,\s*toolPath\)/);
   assert.match(code, /builder\.Build\(\)\.Run\(\)/);
-  assert.match(code, /#pragma warning disable ASPIRETERMINAL001/);
-  assert.match(code, /#pragma warning restore ASPIRETERMINAL001/);
   assert.doesNotMatch(code, /Aspire\.Hosting\.Terminals|new TerminalService|WaitForExitAsync|\.ExitCode|TerminalOptions\.Shell/);
   if (mode === "resource") {
     assert.match(code, /(?:resource|builder\.AddExecutable\("worker",\s*"dotnet",\s*builder\.AppHostDirectory,\s*toolPath\))\s*\.WithTerminal\(/);
     assert.doesNotMatch(code, /CreateTerminal|TerminalPlacement/);
     return;
   }
+  assert.match(code, /#pragma warning disable ASPIRETERMINAL001/);
+  assert.match(code, /#pragma warning restore ASPIRETERMINAL001/);
   assert.ok(["dock", "prompt", "headless"].includes(mode), `Unknown edit mode: ${mode}`);
   assert.match(code, /if\s*\(builder\.ExecutionContext\.IsRunMode\)/);
   assert.match(code, /resource\.WithCommand\(/);
