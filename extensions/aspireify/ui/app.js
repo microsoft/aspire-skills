@@ -209,16 +209,27 @@ document.addEventListener("DOMContentLoaded", () => {
     elements.redo.addEventListener("click", () => void applyHistoryChange("redo", elements.redo));
     elements.compactAddResource.addEventListener("click", () => openAddResourceDialog("all"));
     const toolbarTips = [...document.querySelectorAll(".toolbar-tip")];
-    for (const tip of toolbarTips) {
+    // The icon-only Add resource button shows a hover tip on narrow screens.
+    const tipHosts = [...toolbarTips, elements.compactAddResource];
+    let hoveredTip = null;
+    for (const tip of tipHosts) {
         const reset = () => tip.classList.remove("is-open", "is-dismissed");
-        tip.querySelector(".toolbar-tip-trigger")?.addEventListener("click", () => {
-            const open = !tip.classList.contains("is-open");
-            reset();
-            tip.classList.toggle("is-open", open);
+        tip.addEventListener("mouseenter", () => {
+            hoveredTip = tip;
         });
-        tip.addEventListener("mouseleave", reset);
+        tip.addEventListener("mouseleave", () => {
+            if (hoveredTip === tip) hoveredTip = null;
+            reset();
+        });
         tip.addEventListener("focusout", (event) => {
             if (!tip.contains(event.relatedTarget)) reset();
+        });
+    }
+    for (const tip of toolbarTips) {
+        tip.querySelector(".toolbar-tip-trigger")?.addEventListener("click", () => {
+            const open = !tip.classList.contains("is-open");
+            tip.classList.remove("is-open", "is-dismissed");
+            tip.classList.toggle("is-open", open);
         });
     }
     document.addEventListener("click", (event) => {
@@ -226,10 +237,14 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!tip.contains(event.target)) tip.classList.remove("is-open");
         }
     });
+    // Escape hides a focused or hovered tip without moving the pointer or focus.
     document.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape") return;
-        const tip = event.target.closest?.(".toolbar-tip");
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        if (event.target.closest?.("dialog")) return;
+        const tip = tipHosts.find((host) => host.contains(event.target)) ?? hoveredTip;
         if (!tip || tip.classList.contains("is-dismissed")) return;
+        const body = tip.querySelector(".toolbar-tip-body, .plan-add-tip");
+        if (body?.checkVisibility?.() === false) return;
         tip.classList.remove("is-open");
         tip.classList.add("is-dismissed");
         event.preventDefault();

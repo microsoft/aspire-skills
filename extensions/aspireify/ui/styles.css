@@ -292,10 +292,11 @@ body.is-loading .progress > span {
     justify-content: center;
 }
 
+/* These never shrink below their content, so a long resource panel scrolls the
+   page rather than its own box. */
 .plan,
 #plan-content {
     display: flex;
-    min-height: 0;
     flex: 1 1 auto;
     flex-direction: column;
     gap: 12px;
@@ -303,7 +304,6 @@ body.is-loading .progress > span {
 
 .plan-workspace {
     display: flex;
-    min-height: 0;
     flex: 1 1 auto;
     flex-direction: column;
     gap: 12px;
@@ -311,7 +311,6 @@ body.is-loading .progress > span {
 
 .resource-plan {
     display: flex;
-    min-height: 0;
     flex: 1 1 auto;
     flex-direction: column;
     overflow: visible;
@@ -348,12 +347,18 @@ body.is-loading .progress > span {
 }
 
 .plan-add {
+    position: relative;
     display: inline-flex;
     flex: 0 0 auto;
     align-items: center;
     gap: 6px;
     margin-left: 6px;
     white-space: nowrap;
+}
+
+/* Names the button on hover or focus once narrow screens hide its label. */
+.plan-add-tip {
+    display: none;
 }
 
 .plan-toolbar-spacer {
@@ -664,12 +669,13 @@ body.is-loading .progress > span {
 
 /*
  * One framed box holds the map and, on request, the resource panel on its
- * right. The frame fills the remaining height so the panel never outgrows it.
+ * right. The frame fills the remaining height and grows to fit the panel, so
+ * the map always matches the panel and the panel never scrolls on its own.
  */
 .relationship-workspace {
     display: flex;
     min-height: 220px;
-    flex: 1 1 auto;
+    flex: 1 0 auto;
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -932,6 +938,8 @@ body.is-loading .progress > span {
     min-height: 0;
     flex: 1 1 auto;
     overflow: auto;
+    /* The zoomed graph never sizes the frame; the frame sizes the fit. */
+    contain: size;
     background-image: radial-gradient(
         circle,
         color-mix(in srgb, var(--text) 18%, transparent) 1px,
@@ -1270,15 +1278,12 @@ button.overview-node:hover {
     font-weight: var(--weight-semibold);
 }
 
-/* The resource panel docks inside the frame, so the frame bounds its height. */
+/* The resource panel docks inside the frame at its natural height. */
 .plan-inspector {
     width: 360px;
     max-width: 48%;
     min-width: 0;
-    min-height: 0;
     flex: 0 0 auto;
-    overflow: auto;
-    overscroll-behavior: contain;
     border-left: 1px solid var(--border);
     container-type: inline-size;
 }
@@ -2191,18 +2196,21 @@ dialog form {
         position: static;
     }
 
-    /* Narrow screens stack the panel under the map, still inside the frame. */
+    /* Narrow screens stack the panel under a fixed-height map, still inside the
+       frame; the page scrolls to the panel instead of the panel scrolling. */
     .relationship-workspace {
-        height: min(70dvh, 560px);
         flex: 0 0 auto;
         flex-direction: column;
     }
 
-    /* Stacked, the panel still never outgrows the map above it. */
+    .plan-overview {
+        height: min(70dvh, 560px);
+        flex: 0 0 auto;
+    }
+
     .plan-inspector {
         width: auto;
         max-width: none;
-        max-height: 50%;
         flex: 0 0 auto;
         border-top: 1px solid var(--border);
         border-left: 0;
@@ -2280,11 +2288,8 @@ dialog form {
         max-width: 174px;
     }
 
-    .plan-title {
-        flex: 1 1 auto;
-    }
-
-    .plan-add > span {
+    /* The add button stays beside the title at every width; only its label hides. */
+    .plan-add > span:not(.plan-add-tip) {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -2299,7 +2304,38 @@ dialog form {
         padding: 0;
     }
 
-    .plan-toolbar-spacer {
+    .plan-add-tip {
+        position: absolute;
+        z-index: 30;
+        top: calc(100% + 6px);
+        left: 0;
+        width: max-content;
+        padding: 6px 10px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        background: var(--surface-raised);
+        box-shadow: 0 8px 24px var(--shadow-medium);
+        color: var(--text);
+        font-size: var(--text-meta);
+        font-weight: var(--font-weight-normal, 400);
+        line-height: var(--leading-meta);
+        cursor: default;
+    }
+
+    /* Bridges the gap so the pointer can travel into the tip. */
+    .plan-add-tip::before {
+        position: absolute;
+        inset: -8px 0 auto;
+        height: 8px;
+        content: "";
+    }
+
+    .plan-add:hover > .plan-add-tip,
+    .plan-add:focus-visible > .plan-add-tip {
+        display: block;
+    }
+
+    .plan-add.is-dismissed > .plan-add-tip {
         display: none;
     }
 
