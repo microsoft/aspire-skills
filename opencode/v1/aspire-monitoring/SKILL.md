@@ -115,8 +115,9 @@ previously captured URL stops working.
 
 - **Treat `t=` as a secret.** Never write it in chat, summaries, commit messages, files, or
   logging/telemetry tools. When quoting command output, redact it as `t=***`.
-- **Refresh after every AppHost restart.** Assume the old URL is invalid and look it up again
-  before reopening a browser, canvas, or `--dashboard-url` query.
+- **Refresh after every AppHost restart.** The dashboard port and login token can both change, so
+  assume the old URL is invalid and look it up again before reopening a browser, canvas, or
+  `--dashboard-url` query.
 - **Capture into a variable, not the transcript.** The `aspire ps` table and raw
   `--format Json` output print the token. Read the `dashboardUrl` field from JSON straight into a
   variable and pass the variable to the browser, canvas, or CLI. `aspire start --format Json`
