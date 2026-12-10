@@ -97,6 +97,7 @@ async function createRenderer(initialSnapshot) {
     return {
         node,
         requests,
+        evaluate: (source) => runInContext(source, context),
         openRestart() {
             assert.equal(node("restart-review").disabled, false);
             node("restart-review").listeners.get("click")();
@@ -167,4 +168,23 @@ test("a same-target restart notification failure keeps the dialog available for 
     renderer.respond(renderer.requests[1], { delivered: true });
     await retried;
     assert.equal(renderer.node("restart-review-dialog").open, false);
+});
+
+test("editing a connection that an update removed reports it instead of opening Add connection", async () => {
+    const renderer = await createRenderer(review(targetA, 4));
+    renderer.pushSnapshot(review(targetA, 5, {
+        confirmed: false,
+        confirmationDelivered: false,
+        confirmedGeneration: null,
+        proposal: {
+            generatedAt: "2026-01-01T00:00:00.000Z",
+            resources: ["api", "db"].map((name) => ({ id: name, name, type: "Container", include: true })),
+            edges: [],
+        },
+    }));
+    renderer.evaluate('openConnectionDialog("api-db")');
+    assert.equal(renderer.node("connection-dialog").open, false);
+    assert.equal(renderer.node("connection-dialog-title").textContent, "");
+    assert.match(renderer.node("footer-note").textContent, /connection no longer exists/);
+    assert.equal(renderer.requests.length, 0);
 });
