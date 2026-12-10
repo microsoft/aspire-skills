@@ -93,7 +93,8 @@ export function checkPlaceholders(root, run = execute) {
   } finally {
     try {
       if (added) {
-        run("git", ["-c", "core.symlinks=false", "worktree", "remove", checkout], { cwd: root });
+        // Disposable checkout: tests may dirty it, so force removal to avoid stale registrations.
+        run("git", ["-c", "core.symlinks=false", "worktree", "remove", "--force", checkout], { cwd: root });
       }
     } finally {
       rmSync(temporary, { recursive: true, force: true, maxRetries: 3 });

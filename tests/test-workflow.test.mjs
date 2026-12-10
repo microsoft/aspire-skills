@@ -168,6 +168,7 @@ test("tests cover release PRs without duplicate release-branch push runs", () =>
       if (command === process.execPath) throw new Error("placeholder failed");
     }), /placeholder failed/);
     assert.ok(calls.at(-1).includes("remove"));
+    assert.ok(calls.at(-1).includes("--force"));
     assert.ok(!existsSync(checkout));
   });
 
