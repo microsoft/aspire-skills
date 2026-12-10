@@ -10,8 +10,31 @@ Before opening a PR, run:
 
 ```powershell
 npm ci --ignore-scripts
-npm test
+npm run ci:local
 ```
+
+`ci:local` runs `npm test` and `npm run catalog:check` on Windows, macOS, and
+Linux, failing on any executed check failure. On Windows it also runs CI's
+detached Git symlink-placeholder checkout checks; other platforms explicitly
+skip that Windows-only check.
+
+When `gh aw` matches the compiler version pinned in the **Tests** workflow,
+the command compiles workflows with the same flags and rejects generated-file
+drift. Missing GitHub CLI, missing `gh aw`, or a different compiler version
+prints an explicit **skipped** notice with the reason. It does not install or
+upgrade tools. Extension detection and compiler execution errors fail rather
+than being treated as absence.
+
+The compiler runs in a disposable clone of committed `HEAD`, so `--purge`
+cannot overwrite local edits. Like `catalog:check`, it checks the committed
+tree, not staged, unstaged, or untracked edits; commit intended source and
+generated changes before checking parity. The temporary compiler clone and
+Windows placeholder worktree are removed afterward.
+
+This is a local reproduction, not the three-OS CI matrix. It does not install
+prerequisites, run model-billed evals, run `vally lint`, or reproduce other
+workflows such as release/publication checks. Browser-dependent tests still
+require `CHROME_BIN`; their skips remain visible in `npm test` output.
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for skill formatting and agent-host checks.
 Set `CHROME_BIN` to a Chromium executable when running `npm test` to include the
