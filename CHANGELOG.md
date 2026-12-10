@@ -5,11 +5,8 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
 ### Changed
-- For workspaces created by VS Code, Copilot gets conditional chat-first
-  AppHosts guidance, with an explicit-request or missing-extension canvas
-  fallback. Subagents receive the current guidance too, and blocked or child
-  prompts cannot consume the parent's fallback. The workspace creator hint
-  does not verify the currently attached client; other hints keep default guidance.
+- Across clients, Copilot keeps one-shot AppHosts answers in chat and opens
+  the canvas when requested or when an interactive view adds value.
 - AppHosts **Add to chat** records recent context for Copilot to retrieve when
   the host does not deliver its attachment. Context cannot be retrieved from a
   different workspace, and feedback distinguishes attachment requests from
