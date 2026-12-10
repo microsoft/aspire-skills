@@ -873,18 +873,8 @@ body.is-loading .progress > span {
     border-top-style: dashed;
 }
 
-.connection-nesting {
-    display: inline-block;
-    width: 16px;
-    height: 12px;
-    background:
-        linear-gradient(
-            color-mix(in srgb, var(--relation-parent) 55%, transparent),
-            color-mix(in srgb, var(--relation-parent) 55%, transparent)
-        ) 0 0 / 2px 100% no-repeat,
-        linear-gradient(var(--relationship-color), var(--relationship-color)) 4px 2px / 12px 3px no-repeat,
-        linear-gradient(var(--relationship-color), var(--relationship-color)) 4px 7px / 12px 3px no-repeat;
-    opacity: 0.8;
+.connection-parent .connection-line {
+    border-top-style: dotted;
 }
 
 /* The map fills whatever the frame leaves after the resource panel. */
@@ -954,11 +944,11 @@ body.is-loading .progress > span {
     outline-offset: -2px;
 }
 
-/* The surface takes the zoom. Auto margins center it in both axes and fall
-   back to the top-left edge when it overflows, so every part stays reachable. */
+/* The surface takes the zoom and its size from the layout bounds. Auto margins
+   center it in both axes and fall back to the top-left edge when it
+   overflows, so every part stays reachable. */
 .topology-surface {
     position: relative;
-    width: max-content;
     flex: 0 0 auto;
     margin: auto;
 }
@@ -988,6 +978,12 @@ body.is-loading .progress > span {
     stroke-dasharray: 5 4;
 }
 
+.topology-edge-parent {
+    stroke-dasharray: 0.1 5;
+    stroke-linecap: round;
+    stroke-width: 2;
+}
+
 .topology-edge.is-highlighted {
     --edge-color: var(--relation-reference);
     stroke-width: 2;
@@ -997,137 +993,170 @@ body.is-loading .progress > span {
     --edge-color: var(--relation-wait);
 }
 
+.topology-edge-parent.is-highlighted {
+    --edge-color: var(--relation-parent);
+    stroke-width: 2.5;
+}
+
+/* Nodes sit at layout coordinates; the list nesting only carries parent and child structure. */
 .topology-nodes,
 .topology-children {
     margin: 0;
+    padding: 0;
     list-style: none;
 }
 
 .topology-nodes {
-    position: relative;
-    display: grid;
-    width: max-content;
-    gap: 12px 72px;
-    align-items: start;
-    padding: 20px;
+    position: absolute;
+    inset: 0;
 }
 
-.topology-nodes.has-trailing-gutter {
-    padding-right: 72px;
-}
-
-.topology-branch {
-    min-width: 0;
-}
-
-/* A parent becomes a container: its own row on top, children indented on a rail. */
-.topology-branch.has-children {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface-raised);
-}
-
-.topology-branch.has-children > .topology-node:not(.is-selected, .has-issues) {
-    border-color: transparent;
-}
-
-.topology-children {
-    display: grid;
-    gap: 6px;
-    margin: 0 8px 8px 16px;
-    padding: 0 0 0 10px;
-    border-left: 2px solid color-mix(in srgb, var(--relation-parent) 45%, transparent);
-}
-
+/*
+ * A node is a disc with its kind glyph, then the name and type beneath it, like
+ * the Aspire dashboard graph. The whole stack is one button.
+ */
 .topology-node {
-    position: relative;
+    position: absolute;
     z-index: 2;
     display: flex;
-    width: 100%;
-    min-width: 0;
-    min-height: 56px;
+    width: 136px;
+    flex-direction: column;
     align-items: center;
-    gap: 10px;
-    padding: 8px 12px 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface-raised);
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
     color: inherit;
     font: inherit;
-    text-align: left;
+    text-align: center;
     cursor: pointer;
-    transition: border-color 120ms ease, background-color 120ms ease;
 }
 
-.topology-node:hover {
-    background: var(--card-hover);
+.topology-node-disc {
+    position: relative;
+    display: grid;
+    width: 56px;
+    height: 56px;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 1.5px solid color-mix(in srgb, var(--resource-kind-color) 55%, var(--border));
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--resource-kind-color) 10%, var(--surface-raised));
+    color: var(--resource-kind-color);
+    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
 }
 
-.topology-node.is-connected {
-    border-color: var(--border-strong);
+.topology-node-glyph {
+    width: 24px;
+    height: 24px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.4;
 }
 
-.topology-node.is-selected {
+.topology-node:hover .topology-node-disc {
+    border-color: var(--resource-kind-color);
+    background: color-mix(in srgb, var(--resource-kind-color) 18%, var(--surface-raised));
+}
+
+.topology-node.is-isolated .topology-node-disc {
+    border-style: dashed;
+}
+
+.topology-node.is-connected .topology-node-disc {
+    border-color: var(--resource-kind-color);
+}
+
+.topology-node.is-selected .topology-node-disc {
     border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 6%, var(--surface-raised));
-    box-shadow: inset 0 0 0 1px var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
-.topology-node.has-issues {
+.topology-node.has-issues .topology-node-disc {
     border-color: var(--danger);
 }
 
 .topology-node:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
+    outline: none;
 }
 
-.topology-node > .overview-kind-marker {
-    flex: 0 0 8px;
-    width: 8px;
-    height: 8px;
+.topology-node:focus-visible .topology-node-disc {
+    outline: 2px solid var(--focus);
+    outline-offset: 3px;
+}
+
+.topology-node-badge {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--surface-raised);
     border-radius: 50%;
 }
 
-.topology-node-copy {
-    display: grid;
-    min-width: 0;
-    gap: 0;
+.topology-node-badge.is-danger {
+    background: var(--danger);
 }
 
-/* On the map the kind marker already carries color, so the type reads as plain text. */
+.topology-node-badge.is-warning {
+    background: var(--warning);
+}
+
+.topology-node-badge.is-accent {
+    background: var(--accent);
+}
+
+/* Labels sit on a backing so lines that pass beneath them stay out of the text. */
+.topology-node-copy {
+    display: grid;
+    max-width: 100%;
+    min-width: 0;
+    padding: 0 6px;
+    border-radius: var(--radius-sm, 4px);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+}
+
 .topology-node .resource-title-line {
     flex-direction: column;
-    align-items: flex-start;
+    flex-wrap: nowrap;
+    align-items: center;
     gap: 0;
 }
 
 .topology-node .resource-title-name {
     max-width: 100%;
     overflow: hidden;
+    font-size: var(--text-detail);
     font-weight: var(--weight-semibold);
+    line-height: var(--leading-detail);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
+.topology-node.is-selected .resource-title-name {
+    color: var(--accent);
+}
+
 .topology-node .resource-type-badge {
+    max-width: 100%;
     min-height: 0;
+    overflow: hidden;
     padding: 0;
     border: 0;
     background: none;
     color: var(--muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .topology-node .resource-type-badge::before,
 .topology-node .resource-type-badge > [aria-hidden="true"] {
     display: none;
-}
-
-.topology-node-copy > .muted,
-.topology-node-copy > .overview-invalid,
-.topology-node-copy > .overview-edited {
-    font-size: var(--text-meta);
-    line-height: var(--leading-meta);
 }
 
 .overview-role {
@@ -2513,5 +2542,21 @@ dialog form {
 @media (forced-colors: active) {
     .topology-scroll {
         background-image: none;
+    }
+
+    .topology-node-disc,
+    .topology-node.is-selected .topology-node-disc {
+        border-color: CanvasText;
+        color: CanvasText;
+    }
+
+    .topology-node.is-selected .topology-node-disc {
+        border-width: 3px;
+        border-color: Highlight;
+    }
+
+    .topology-node-badge {
+        forced-color-adjust: none;
+        background: Mark;
     }
 }

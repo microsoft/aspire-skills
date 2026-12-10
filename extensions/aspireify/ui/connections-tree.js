@@ -35,79 +35,206 @@ function resolveConnections(resources, edges) {
     return { connections, unplaced, ambiguous, unresolvedPeers, unresolvedParentClaims };
 }
 
-// Collapse cycles before assigning dependency columns; no resource is copied.
-function topologyColumns(roots, connections, rootForResource) {
-    const outgoing = new Map(roots.map((id) => [id, new Set()]));
-    const incoming = new Map(roots.map((id) => [id, new Set()]));
-    for (const { edge, fromId, toId } of connections) {
-        if (edge.kind === "parent") continue;
-        const from = rootForResource.get(fromId);
-        const to = rootForResource.get(toId);
-        if (from === to) continue;
-        outgoing.get(from).add(to);
-        incoming.get(to).add(from);
-    }
+// The map footprint of one resource: a disc with its name and type centered below.
+export const TOPOLOGY_NODE = Object.freeze({ radius: 28, width: 136, height: 100, padding: 36 });
 
-    const visited = new Set();
-    const finish = [];
-    for (const root of roots) {
-        if (visited.has(root)) continue;
-        visited.add(root);
-        const stack = [{ id: root, peers: [...outgoing.get(root)], index: 0 }];
-        while (stack.length) {
-            const frame = stack[stack.length - 1];
-            if (frame.index === frame.peers.length) {
-                finish.push(frame.id);
-                stack.pop();
-                continue;
-            }
-            const peer = frame.peers[frame.index++];
-            if (!visited.has(peer)) {
-                visited.add(peer);
-                stack.push({ id: peer, peers: [...outgoing.get(peer)], index: 0 });
-            }
-        }
-    }
+const NODE_GAP = 16;
+const FORCE_LIMIT = 250;
+const TICKS = 300;
+const CHARGE = -600;
+const layoutCache = new Map();
 
-    const componentOf = new Map();
-    const components = [];
-    for (const root of finish.reverse()) {
-        if (componentOf.has(root)) continue;
-        const component = components.length;
-        components.push({ outgoing: new Set(), incoming: 0, depth: 0 });
-        const stack = [root];
-        componentOf.set(root, component);
-        while (stack.length) {
-            const id = stack.pop();
-            for (const peer of incoming.get(id)) {
-                if (!componentOf.has(peer)) {
-                    componentOf.set(peer, component);
-                    stack.push(peer);
+// A seeded generator keeps the simulation, and so the map, the same on every render.
+function createJiggle() {
+    let seed = 1;
+    return () => ((seed = (1664525 * seed + 1013904223) % 4294967296) / 4294967296 - 0.5) * 1e-6;
+}
+
+function gridLayout(count) {
+    const columns = Math.ceil(Math.sqrt(count));
+    const x = new Float64Array(count);
+    const y = new Float64Array(count);
+    for (let index = 0; index < count; index++) {
+        x[index] = (index % columns) * (TOPOLOGY_NODE.width + NODE_GAP);
+        y[index] = Math.floor(index / columns) * (TOPOLOGY_NODE.height + NODE_GAP);
+    }
+    return { x, y };
+}
+
+// Labels are wider than discs, so finish by pushing apart any overlapping footprints.
+function separateFootprints(x, y) {
+    const width = TOPOLOGY_NODE.width + NODE_GAP;
+    const height = TOPOLOGY_NODE.height + NODE_GAP;
+    for (let pass = 0; pass < 100; pass++) {
+        let moved = false;
+        for (let left = 0; left < x.length; left++) {
+            for (let right = left + 1; right < x.length; right++) {
+                const dx = x[right] - x[left];
+                const dy = y[right] - y[left];
+                const overlapX = width - Math.abs(dx);
+                const overlapY = height - Math.abs(dy);
+                if (overlapX <= 0 || overlapY <= 0) continue;
+                moved = true;
+                if (overlapX / width < overlapY / height) {
+                    const shift = ((overlapX + 0.5) / 2) * (dx < 0 ? -1 : 1);
+                    x[left] -= shift;
+                    x[right] += shift;
+                } else {
+                    const shift = ((overlapY + 0.5) / 2) * (dy < 0 ? -1 : 1);
+                    y[left] -= shift;
+                    y[right] += shift;
                 }
             }
         }
+        if (!moved) return true;
     }
-    for (const root of roots) {
-        const from = componentOf.get(root);
-        for (const peer of outgoing.get(root)) {
-            const to = componentOf.get(peer);
-            if (from !== to && !components[from].outgoing.has(to)) {
-                components[from].outgoing.add(to);
-                components[to].incoming++;
+    return false;
+}
+
+// A force simulation in the spirit of the Aspire dashboard's resource graph:
+// connected resources pull together, every resource pushes the others away,
+// and a gentle pull toward the middle keeps the map centered and compact.
+function forceLayout(count, links) {
+    const neighbors = Array.from({ length: count }, () => new Set());
+    for (const [source, target] of links) {
+        neighbors[source].add(target);
+        neighbors[target].add(source);
+    }
+    const degree = neighbors.map((peers) => peers.size);
+    const maxDegree = degree.reduce((max, value) => Math.max(max, value), 0);
+    const x = new Float64Array(count);
+    const y = new Float64Array(count);
+    const vx = new Float64Array(count);
+    const vy = new Float64Array(count);
+    // Seed hubs at the middle on a sunflower spiral so the busiest resources end up central.
+    Array.from({ length: count }, (_, index) => index)
+        .sort((left, right) => degree[right] - degree[left] || left - right)
+        .forEach((node, rank) => {
+            const radius = 10 * Math.sqrt(0.5 + rank);
+            const angle = rank * Math.PI * (3 - Math.sqrt(5));
+            x[node] = radius * Math.cos(angle);
+            y[node] = radius * Math.sin(angle);
+        });
+    const jiggle = createJiggle();
+    const distance = Math.min(170 + maxDegree * 8, 230);
+    const springs = links.map(([source, target]) => ({
+        source,
+        target,
+        bias: degree[source] / (degree[source] + degree[target]),
+        strength: 1 / Math.min(degree[source], degree[target]),
+    }));
+    const radii = degree.map((value) => 74 + Math.min(value, 6) * 4);
+    const collisions = count > 60 ? 3 : 10;
+    const decay = 1 - Math.pow(0.001, 1 / TICKS);
+    let alpha = 1;
+    for (let tick = 0; tick < TICKS; tick++) {
+        alpha -= alpha * decay;
+        for (const spring of springs) {
+            const { source, target } = spring;
+            let dx = x[target] + vx[target] - x[source] - vx[source] || jiggle();
+            let dy = y[target] + vy[target] - y[source] - vy[source] || jiggle();
+            const length = Math.sqrt(dx * dx + dy * dy);
+            const pull = ((length - distance) / length) * alpha * spring.strength;
+            dx *= pull;
+            dy *= pull;
+            vx[target] -= dx * spring.bias;
+            vy[target] -= dy * spring.bias;
+            vx[source] += dx * (1 - spring.bias);
+            vy[source] += dy * (1 - spring.bias);
+        }
+        for (let left = 0; left < count; left++) {
+            for (let right = left + 1; right < count; right++) {
+                const dx = x[right] - x[left] || jiggle();
+                const dy = y[right] - y[left] || jiggle();
+                let length = dx * dx + dy * dy;
+                if (length < 1) length = Math.sqrt(length);
+                const push = (CHARGE * alpha) / length;
+                vx[left] += dx * push;
+                vy[left] += dy * push;
+                vx[right] -= dx * push;
+                vy[right] -= dy * push;
             }
         }
-    }
-    const queue = components.flatMap((component, index) =>
-        component.incoming === 0 ? [index] : [],
-    );
-    for (let index = 0; index < queue.length; index++) {
-        const component = components[queue[index]];
-        for (const target of component.outgoing) {
-            components[target].depth = Math.max(components[target].depth, component.depth + 1);
-            if (--components[target].incoming === 0) queue.push(target);
+        for (let node = 0; node < count; node++) {
+            vx[node] -= x[node] * 0.2 * alpha;
+            vy[node] -= y[node] * 0.35 * alpha;
+        }
+        for (let iteration = 0; iteration < collisions; iteration++) {
+            for (let left = 0; left < count; left++) {
+                for (let right = left + 1; right < count; right++) {
+                    const reach = radii[left] + radii[right];
+                    let dx = x[left] + vx[left] - x[right] - vx[right];
+                    let dy = y[left] + vy[left] - y[right] - vy[right];
+                    let length = dx * dx + dy * dy;
+                    if (length >= reach * reach) continue;
+                    if (dx === 0) {
+                        dx = jiggle();
+                        length += dx * dx;
+                    }
+                    if (dy === 0) {
+                        dy = jiggle();
+                        length += dy * dy;
+                    }
+                    length = Math.sqrt(length);
+                    const push = (reach - length) / length;
+                    const share = (radii[right] ** 2) / (radii[left] ** 2 + radii[right] ** 2);
+                    vx[left] += dx * push * share;
+                    vy[left] += dy * push * share;
+                    vx[right] -= dx * push * (1 - share);
+                    vy[right] -= dy * push * (1 - share);
+                }
+            }
+        }
+        for (let node = 0; node < count; node++) {
+            x[node] += vx[node] *= 0.6;
+            y[node] += vy[node] *= 0.6;
         }
     }
-    return new Map(roots.map((id) => [id, components[componentOf.get(id)].depth]));
+    return separateFootprints(x, y) ? { x, y } : gridLayout(count);
+}
+
+// Returns each resource's disc center and the map size, cached by graph shape only.
+function layoutTopology(count, links) {
+    const key = `${count}|${links.map((link) => link.join("-")).join(",")}`;
+    let layout = layoutCache.get(key);
+    if (!layout) {
+        const { x, y } = count > FORCE_LIMIT ? gridLayout(count) : forceLayout(count, links);
+        const { width, height, radius, padding } = TOPOLOGY_NODE;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (let index = 0; index < count; index++) {
+            minX = Math.min(minX, x[index]);
+            minY = Math.min(minY, y[index]);
+            maxX = Math.max(maxX, x[index]);
+            maxY = Math.max(maxY, y[index]);
+        }
+        const round = (value) => Math.round(value * 10) / 10;
+        layout = {
+            positions: Array.from({ length: count }, (_, index) => ({
+                x: round(x[index] - minX + padding + width / 2),
+                y: round(y[index] - minY + padding + radius),
+            })),
+            bounds: count
+                ? { width: round(maxX - minX + width + padding * 2), height: round(maxY - minY + height + padding * 2) }
+                : { width: 0, height: 0 },
+        };
+        layoutCache.set(key, layout);
+        if (layoutCache.size > 8) layoutCache.delete(layoutCache.keys().next().value);
+    }
+    return layout;
+}
+
+// Rows top to bottom, then left to right, so DOM, Home/End and screen reader order match the map.
+function readingOrder(ids, nodes) {
+    const rows = [];
+    for (const id of [...ids].sort((left, right) => nodes.get(left).y - nodes.get(right).y)) {
+        const row = rows.at(-1);
+        if (row && nodes.get(id).y - row.y < TOPOLOGY_NODE.height / 2) row.ids.push(id);
+        else rows.push({ y: nodes.get(id).y, ids: [id] });
+    }
+    return rows.flatMap((row) => row.ids.sort((left, right) => nodes.get(left).x - nodes.get(right).x));
 }
 
 export function projectTopology(resources, edges) {
@@ -187,95 +314,26 @@ export function projectTopology(resources, edges) {
         else nodes.get(node.parentId).children.push(resource.id);
     }
 
-    const rootForResource = new Map();
-    for (const resource of resources) {
-        let current = resource.id;
-        const path = [];
-        while (!rootForResource.has(current) && parentOf.has(current)) {
-            path.push(current);
-            current = parentOf.get(current);
-        }
-        const root = rootForResource.get(current) ?? current;
-        rootForResource.set(current, root);
-        for (const id of path) rootForResource.set(id, root);
+    const index = new Map(resources.map((resource, position) => [resource.id, position]));
+    const pairs = new Set();
+    const links = [];
+    for (const { fromId, toId } of connections) {
+        if (fromId === toId) continue;
+        const [source, target] = [index.get(fromId), index.get(toId)].sort((left, right) => left - right);
+        if (pairs.has(`${source}-${target}`)) continue;
+        pairs.add(`${source}-${target}`);
+        links.push([source, target]);
     }
-    const columns = topologyColumns(roots, connections, rootForResource);
-    const neighbors = new Map(roots.map((id) => [id, { targets: new Set(), peers: new Set() }]));
-    for (const { edge, fromId, toId } of connections) {
-        if (edge.kind === "parent") continue;
-        const from = rootForResource.get(fromId);
-        const to = rootForResource.get(toId);
-        if (from === to) continue;
-        neighbors.get(from).targets.add(to);
-        neighbors.get(from).peers.add(to);
-        neighbors.get(to).peers.add(from);
+    const { positions, bounds } = layoutTopology(resources.length, links);
+    resources.forEach((resource, position) => Object.assign(nodes.get(resource.id), positions[position]));
+    for (const node of nodes.values()) {
+        if (node.children.length > 1) node.children = readingOrder(node.children, nodes);
     }
-    // Pull pure sources next to their nearest target so their lines don't cross a column.
-    for (const root of roots) {
-        const { targets, peers } = neighbors.get(root);
-        if (!targets.size || peers.size !== targets.size) continue;
-        const nearest = Math.min(...[...targets].map((target) => columns.get(target)));
-        columns.set(root, Math.max(columns.get(root), nearest - 1));
-    }
-
-    const columnWidths = [];
-    const byColumn = [];
-    const size = new Map();
-    for (const root of roots) {
-        const column = columns.get(root);
-        (byColumn[column] ??= []).push(root);
-        let count = 0;
-        let width = 232;
-        const stack = [{ id: root, depth: 0 }];
-        while (stack.length) {
-            const { id, depth } = stack.pop();
-            count++;
-            width = Math.max(width, 232 + depth * 20);
-            for (const child of nodes.get(id).children) stack.push({ id: child, depth: depth + 1 });
-        }
-        size.set(root, count);
-        columnWidths[column] = Math.max(columnWidths[column] ?? 0, width);
-    }
-
-    // Order each column by the average position of its neighbors to reduce crossings.
-    const center = new Map();
-    const place = (column) => {
-        let row = 0;
-        for (const id of byColumn[column] ?? []) {
-            nodes.get(id).row = row;
-            center.set(id, row + (size.get(id) - 1) / 2);
-            row += size.get(id);
-        }
-    };
-    const reorder = (column, from) => {
-        const ids = byColumn[column];
-        if (!ids?.length) return;
-        const key = new Map(ids.map((id) => {
-            const adjacent = [...neighbors.get(id).peers].filter((peer) => columns.get(peer) === from);
-            return [id, adjacent.length
-                ? adjacent.reduce((sum, peer) => sum + center.get(peer), 0) / adjacent.length
-                : center.get(id)];
-        }));
-        ids.sort((left, right) => key.get(left) - key.get(right));
-        place(column);
-    };
-    for (let column = 0; column < byColumn.length; column++) place(column);
-    for (let pass = 0; pass < 2; pass++) {
-        for (let column = 1; column < byColumn.length; column++) reorder(column, column - 1);
-        for (let column = byColumn.length - 2; column >= 0; column--) reorder(column, column + 1);
-    }
-    for (const root of roots) {
-        nodes.get(root).column = columns.get(root);
-        nodes.get(root).rowSpan = size.get(root);
-    }
-    const columnCount = Math.max(1, byColumn.length);
-    // Keep DOM and keyboard order the same as the visual reading order.
-    const ordered = byColumn.flat();
     return {
         nodes,
-        roots: ordered,
+        roots: readingOrder(roots, nodes),
         connections,
         unplaced,
-        columnWidths: Array.from({ length: columnCount }, (_, index) => columnWidths[index] ?? 232),
+        bounds,
     };
 }

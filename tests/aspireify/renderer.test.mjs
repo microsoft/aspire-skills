@@ -122,6 +122,12 @@ async function createRenderer(initialSnapshot, { renderPlan = false, narrow = fa
             assert.ok(button, `Resource ${id} is present on the map`);
             button.listeners.get("click")();
         },
+        // Pin disc centers so spatial keyboard tests don't depend on the force layout.
+        place(positions) {
+            runInContext(`for (const [id, point] of Object.entries(${JSON.stringify(positions)})) {
+                Object.assign(topology.nodes.get(id), point);
+            }`, context);
+        },
         press(key, target = dom.document.activeElement, { prevented: expected = true, ...modifiers } = {}) {
             let prevented = false;
             node("topology-nodes").listeners.get("keydown")({
@@ -218,7 +224,7 @@ function graphReview(names = ["api", "worker", "db", "isolated"], edges = [
     });
 }
 
-test("one topology contains each resource once, nests children, and shows shared connections beside the inspector", async () => {
+test("one topology contains each resource once, nests children, and draws every connection beside the inspector", async () => {
     const renderer = await createRenderer(graphReview(
         ["web", "worker", "api", "postgres", "catalog", "queue"],
         [
@@ -238,9 +244,14 @@ test("one topology contains each resource once, nests children, and shows shared
     assert.equal(group.tagName, "ul");
     assert.equal(group.getAttribute("aria-label"), "Children of postgres");
     assert.equal(group.parentElement.children[0].dataset.resourceId, "postgres");
-    assert.equal(renderer.paths().length, 4);
+    assert.equal(renderer.paths().length, 5);
     assert.equal(renderer.paths().filter((path) => path.matches(".topology-edge-reference")).length, 3);
     assert.equal(renderer.paths().filter((path) => path.matches(".topology-edge-wait")).length, 1);
+    const parentEdge = renderer.paths().find((path) => path.matches(".topology-edge-parent"));
+    assert.equal(parentEdge.dataset.edgeId, "catalog-postgres");
+    assert.equal(parentEdge.getAttribute("marker-end"), null, "a child link has no arrowhead");
+    assert.ok(renderer.paths().filter((path) => path !== parentEdge)
+        .every((path) => path.getAttribute("marker-end") === "url(#topology-arrow)"));
     assert.equal(renderer.node("topology-lines").getAttribute("aria-hidden"), "true");
     // The details pane is closed on load while the first resource keeps the single tab stop.
     assert.equal(renderer.node("plan-inspector").hidden, true);
@@ -289,17 +300,21 @@ test("keyboard selection follows nested resources, has one tab stop, and leaves 
         { id: "api-catalog", from: "api", to: "catalog", kind: "reference" },
         { id: "catalog-postgres", from: "catalog", to: "postgres", kind: "parent" },
     ]), { renderPlan: true });
+    const map = { postgres: { x: 0, y: 0 }, catalog: { x: 200, y: 0 }, api: { x: 100, y: 200 } };
     renderer.select("postgres");
     assert.equal(renderer.document.activeElement.dataset.resourceId, "postgres");
+    renderer.place(map);
     renderer.press("ArrowRight");
     assert.equal(renderer.document.activeElement.dataset.resourceId, "catalog");
     assert.match(renderer.node("plan-inspector").textContent, /catalog/);
+    renderer.place(map);
     renderer.press("ArrowLeft");
     assert.equal(renderer.document.activeElement.dataset.resourceId, "postgres");
+    const order = renderer.nodes().map((node) => node.dataset.resourceId);
     renderer.press("Home");
-    assert.equal(renderer.document.activeElement.dataset.resourceId, "api");
+    assert.equal(renderer.document.activeElement.dataset.resourceId, order[0]);
     renderer.press("End");
-    assert.equal(renderer.document.activeElement.dataset.resourceId, "catalog");
+    assert.equal(renderer.document.activeElement.dataset.resourceId, order.at(-1));
     renderer.press("a");
     assert.equal(renderer.document.activeElement.dataset.resourceId, "api");
     assert.equal(renderer.nodes().filter((node) => node.tabIndex === 0).length, 1);
@@ -363,6 +378,7 @@ test("narrow-screen activation focuses the close button, which closes the detail
     assert.equal(renderer.node("relationship-workspace").matches(".pane-open"), false);
     assert.equal(renderer.document.activeElement.dataset.resourceId, "worker");
     assert.equal(renderer.document.activeElement.getAttribute("aria-expanded"), "false");
+    renderer.place({ api: { x: 0, y: 0 }, worker: { x: 0, y: 200 }, db: { x: 200, y: 100 }, isolated: { x: 400, y: 400 } });
     renderer.press("ArrowUp");
     assert.equal(renderer.document.activeElement.dataset.resourceId, "api");
     assert.equal(renderer.node("plan-inspector").hidden, true, "arrow navigation does not open the details");
@@ -722,8 +738,9 @@ test("the details pane stays closed through navigation and snapshots until activ
     assert.equal(renderer.node("toggle-inspector"), null);
     assert.equal(inspector.hidden, true);
     assert.equal(workspace.matches(".pane-open"), false);
-    renderer.nodes()[0].focus();
+    nodeFor("api").focus();
     renderer.press("Escape", renderer.document.activeElement, { prevented: false });
+    renderer.place({ api: { x: 0, y: 0 }, worker: { x: 0, y: 150 }, db: { x: 200, y: 300 }, isolated: { x: 400, y: 0 } });
     renderer.press("ArrowDown");
     assert.equal(renderer.document.activeElement.dataset.resourceId, "worker");
     renderer.pushSnapshot({ ...initial, revision: 5 });
@@ -783,28 +800,35 @@ test("pan buttons scroll the named map viewport without changing selection", asy
 test("pan controls appear only while the map overflows its viewport", async () => {
     const renderer = await createRenderer(graphReview(), { renderPlan: true });
     const viewport = renderer.node("topology-scroll");
-    renderer.node("topology-surface").bounds = { left: 0, top: 0, width: 900, height: 300 };
     for (const [scrollWidth, hidden] of [[1000, false], [400, true]]) {
         Object.assign(viewport, { scrollWidth, clientWidth: 400 });
-        renderer.evaluate("drawTopologyConnections()");
+        renderer.evaluate("fitTopologyView()");
         assert.equal(renderer.node("topology-pan").hidden, hidden);
     }
 });
 
-test("arrow keys follow the map's column-by-column reading order", async () => {
-    // y2 is drawn above y1 because x1 points at it, so the keyboard visits it first.
-    const renderer = await createRenderer(graphReview(["x1", "x2", "y1", "y2"], [
-        { id: "x1-y2", from: "x1", to: "y2", kind: "reference" },
-        { id: "x2-y1", from: "x2", to: "y1", kind: "reference" },
-    ]), { renderPlan: true });
-    renderer.select("x1");
-    const visited = ["x1"];
-    for (let step = 0; step < 3; step++) {
-        renderer.press("ArrowDown");
-        visited.push(renderer.document.activeElement.dataset.resourceId);
-    }
-    assert.deepEqual(visited, ["x1", "x2", "y2", "y1"]);
-    assert.deepEqual(renderer.nodes().map((node) => node.dataset.resourceId), visited);
+test("arrow keys move to the closest resource in that direction, preferring ones in line", async () => {
+    const renderer = await createRenderer(graphReview(["center", "north", "south", "east", "west", "corner"], []),
+        { renderPlan: true });
+    // corner is nearer to center than east or north, but sits off both axes.
+    const map = {
+        center: { x: 200, y: 200 }, north: { x: 200, y: 0 }, south: { x: 200, y: 400 },
+        east: { x: 400, y: 200 }, west: { x: 0, y: 200 }, corner: { x: 350, y: 60 },
+    };
+    const step = (from, key) => {
+        renderer.select(from);
+        renderer.place(map);
+        renderer.press(key);
+        return renderer.document.activeElement.dataset.resourceId;
+    };
+    assert.equal(step("center", "ArrowRight"), "east");
+    assert.equal(step("center", "ArrowUp"), "north");
+    assert.equal(step("center", "ArrowDown"), "south");
+    assert.equal(step("center", "ArrowLeft"), "west");
+    assert.equal(step("east", "ArrowUp"), "corner");
+    assert.equal(step("north", "ArrowRight"), "corner");
+    assert.equal(renderer.node("plan-inspector").hidden, false, "the open pane follows the moved selection");
+    assert.match(renderer.node("plan-inspector").textContent, /corner/);
 });
 
 test("the review warning separates authoritative blockers from linked omissions and unplaced connections and expands on demand", async () => {
@@ -916,158 +940,61 @@ test("duplicate connection defaults are disabled, rechecked on changes and submi
     assert.equal(renderer.node("connection-validation").hidden, true);
 });
 
-test("connection paths preserve direction and separate parallel links", async () => {
+test("connection paths run between disc edges, straight by default and curved when bent", async () => {
     const renderer = await createRenderer(graphReview(), { renderPlan: true });
-    const horizontal = renderer.evaluate(`topologyConnectionPath(
-        {left:0, top:0, right:100, bottom:50, width:100, height:50},
-        {left:200, top:0, right:300, bottom:50, width:100, height:50},
-        {left:0, top:0}, 0)`);
-    assert.equal(horizontal, "M 100 25 C 150 25, 150 25, 200 25");
-    const parallel = renderer.evaluate(`topologyConnectionPath(
-        {left:0, top:0, right:100, bottom:50, width:100, height:50},
-        {left:200, top:0, right:300, bottom:50, width:100, height:50},
-        {left:0, top:0}, 5)`);
-    assert.notEqual(parallel, horizontal);
-    const reverse = renderer.evaluate(`topologyConnectionPath(
-        {left:200, top:0, right:300, bottom:50, width:100, height:50},
-        {left:0, top:0, right:100, bottom:50, width:100, height:50},
-        {left:0, top:0}, 0)`);
-    assert.equal(reverse, "M 200 25 C 150 25, 150 25, 100 25");
-    const self = renderer.evaluate(`topologyConnectionPath(
-        {left:0, top:0, right:100, bottom:50, width:100, height:50},
-        {left:0, top:0, right:100, bottom:50, width:100, height:50},
-        {left:0, top:0}, 0, true)`);
-    assert.match(self, /^M 100 20 C 152 /);
+    const path = (from, to, bend = 0) => renderer.evaluate(
+        `topologyConnectionPath(${JSON.stringify(from)}, ${JSON.stringify(to)}, ${bend})`);
+    // Discs have a 28px radius; the start clears it by 2px and the arrowhead end by 3px.
+    assert.equal(path({ x: 0, y: 0 }, { x: 100, y: 0 }), "M 30 0 L 69 0");
+    assert.equal(path({ x: 100, y: 0 }, { x: 0, y: 0 }), "M 70 0 L 31 0");
+    assert.equal(path({ x: 0, y: 0 }, { x: 60, y: 80 }), "M 18 24 L 41.4 55.2");
+    // A positive bend curves to the left of travel, a negative one to the right.
+    assert.match(path({ x: 0, y: 0 }, { x: 100, y: 0 }, 11), /^M \S+ \S+ Q 50 -22, /);
+    assert.match(path({ x: 0, y: 0 }, { x: 100, y: 0 }, -11), /^M \S+ \S+ Q 50 22, /);
+    const loop = renderer.evaluate("(() => { const node = { x: 100, y: 100 }; return topologyConnectionPath(node, node); })()");
+    assert.match(loop, /^M [\d.]+ [\d.]+ C /, "a self-reference loops back to its own disc");
 });
 
-test("connections sharing an endpoint use distinct attachment positions", async () => {
-    const renderer = await createRenderer(graphReview(["api", "worker", "db"], [
-        { id: "api-db", from: "api", to: "db", kind: "reference" },
-        { id: "worker-db", from: "worker", to: "db", kind: "waitFor" },
+test("links between the same two resources curve apart while single links stay straight", async () => {
+    const renderer = await createRenderer(graphReview(["a", "b", "c"], [
+        { id: "a-b", from: "a", to: "b", kind: "reference" },
+        { id: "b-a", from: "b", to: "a", kind: "waitFor" },
+        { id: "a-c", from: "a", to: "c", kind: "reference" },
     ]), { renderPlan: true });
-    renderer.node("topology-surface").bounds = { left: 0, top: 0, width: 400, height: 300 };
-    const bounds = {
-        api: { left: 0, right: 100, top: 0, bottom: 50, width: 100, height: 50 },
-        worker: { left: 0, right: 100, top: 100, bottom: 150, width: 100, height: 50 },
-        db: { left: 200, right: 300, top: 50, bottom: 100, width: 100, height: 50 },
-    };
-    for (const node of renderer.nodes()) node.bounds = bounds[node.dataset.resourceId];
-    renderer.evaluate("drawTopologyConnections()");
-    const endpoints = renderer.paths().map((path) => path.getAttribute("d").match(/, (\d+) (\d+)$/)[2]);
-    assert.equal(new Set(endpoints).size, 2);
+    const d = (id) => renderer.paths().find((path) => path.dataset.edgeId === id).getAttribute("d");
+    assert.match(d("a-c"), / L /);
+    const control = (id) => d(id).match(/ Q (\S+) (\S+),/).slice(1).map(Number);
+    const [a, b] = ["a", "b"].map((id) => renderer.evaluate(`JSON.stringify(topology.nodes.get("${id}"))`))
+        .map((json) => JSON.parse(json));
+    const [forward, backward] = [control("a-b"), control("b-a")];
+    // Mirror images around the midpoint, so the two arrows never overlap.
+    assert.ok(Math.abs(forward[0] + backward[0] - (a.x + b.x)) < 0.2);
+    assert.ok(Math.abs(forward[1] + backward[1] - (a.y + b.y)) < 0.2);
+    assert.ok(Math.hypot(forward[0] - backward[0], forward[1] - backward[1]) > 40);
+
+    renderer.select("c");
+    assert.equal(renderer.paths().at(-1).dataset.edgeId, "a-c", "the selection's links paint on top");
+    assert.equal(renderer.paths().at(-1).matches(".is-highlighted"), true);
 });
 
-test("deep topologies expand beyond three grid columns", async () => {
-    const renderer = await createRenderer(graphReview(
-        ["frontend", "gateway", "api", "orders", "ordersdb"],
-        [
-            { id: "fg", from: "frontend", to: "gateway", kind: "reference" },
-            { id: "ga", from: "gateway", to: "api", kind: "reference" },
-            { id: "ao", from: "api", to: "orders", kind: "reference" },
-            { id: "od", from: "orders", to: "ordersdb", kind: "reference" },
-        ],
-    ), { renderPlan: true });
-    assert.equal(renderer.node("topology-nodes").style.gridTemplateColumns.split(" ").length, 5);
-    assert.equal(renderer.node("topology-nodes").matches(".has-trailing-gutter"), false);
-    const gridColumns = ["frontend", "gateway", "api", "orders", "ordersdb"].map((id) =>
-        renderer.nodes().find((node) => node.dataset.resourceId === id).parentElement.style.gridColumn,
-    );
-    assert.deepEqual(gridColumns, ["1", "2", "3", "4", "5"]);
-});
-
-test("same-column edges route visibly through the right gutter for both directions and parallel links", async () => {
-    const renderer = await createRenderer(graphReview(["a", "b", "pg", "db1", "db2"], [
-        { id: "a-b-ref", from: "a", to: "b", kind: "reference" },
-        { id: "a-b-wait", from: "a", to: "b", kind: "waitFor" },
-        { id: "b-a-ref", from: "b", to: "a", kind: "reference" },
-        { id: "db1-pg", from: "db1", to: "pg", kind: "parent" },
-        { id: "db2-pg", from: "db2", to: "pg", kind: "parent" },
-        { id: "db1-db2", from: "db1", to: "db2", kind: "reference" },
-    ]), { renderPlan: true });
-    assert.equal(renderer.node("topology-nodes").matches(".has-trailing-gutter"), true);
-
-    // Direct helper preserves separation for large spans, both directions, and parallel offsets.
-    const downward = renderer.evaluate(`topologyConnectionPath(
-        {left:20, top:20, right:252, bottom:68, width:232, height:48},
-        {left:20, top:420, right:252, bottom:468, width:232, height:48},
-        {left:0, top:0}, -4)`);
-    const downwardParallel = renderer.evaluate(`topologyConnectionPath(
-        {left:20, top:20, right:252, bottom:68, width:232, height:48},
-        {left:20, top:420, right:252, bottom:468, width:232, height:48},
-        {left:0, top:0}, 4)`);
-    const upward = renderer.evaluate(`topologyConnectionPath(
-        {left:20, top:420, right:252, bottom:468, width:232, height:48},
-        {left:20, top:20, right:252, bottom:68, width:232, height:48},
-        {left:0, top:0}, 0)`);
-    const parseCubic = (d) => {
-        const match = d.match(/^M ([\d.]+) ([\d.]+) C ([\d.]+) ([\d.]+), ([\d.]+) ([\d.]+), ([\d.]+) ([\d.]+)$/);
-        assert.ok(match, `Expected cubic path in right gutter, got: ${d}`);
-        return match.slice(1).map(Number);
-    };
-    const [dStartX, , dCtrl1X, , dCtrl2X, , dEndX] = parseCubic(downward);
-    const [, , dpCtrl1X] = parseCubic(downwardParallel);
-    const [uStartX, , uCtrl1X, , uCtrl2X, , uEndX] = parseCubic(upward);
-    assert.equal(dStartX, 252);
-    assert.equal(dEndX, 252);
-    assert.equal(uStartX, 252);
-    assert.equal(uEndX, 252);
-    assert.ok(dCtrl1X > 252 && dCtrl2X === dCtrl1X);
-    assert.ok(uCtrl1X > 252 && uCtrl2X === uCtrl1X);
-    assert.equal(new Set([dCtrl1X, dpCtrl1X, uCtrl1X]).size, 3);
-
-    // Full draw assigns distinct lanes for parallel + bidirectional edges and clears wider parent cards.
-    renderer.node("topology-surface").bounds = { left: 0, top: 0, width: 400, height: 420 };
-    const bounds = {
-        a: { left: 20, right: 272, top: 20, bottom: 68, width: 252, height: 48 },
-        b: { left: 20, right: 272, top: 140, bottom: 188, width: 252, height: 48 },
-        pg: { left: 20, right: 272, top: 220, bottom: 268, width: 252, height: 48 },
-        db1: { left: 48, right: 263, top: 276, bottom: 324, width: 215, height: 48 },
-        db2: { left: 48, right: 263, top: 332, bottom: 380, width: 215, height: 48 },
-    };
-    for (const node of renderer.nodes()) node.bounds = bounds[node.dataset.resourceId];
-    renderer.evaluate("drawTopologyConnections()");
-    const byId = new Map(renderer.paths().map((path) => [path.dataset.edgeId, parseCubic(path.getAttribute("d"))]));
-    const cycleCtrls = ["a-b-ref", "a-b-wait", "b-a-ref"].map((id) => byId.get(id)[2]);
-    assert.equal(new Set(cycleCtrls).size, 3);
-    for (const ctrlX of cycleCtrls) {
-        const apex = 272 + 0.75 * (ctrlX - 272);
-        assert.ok(apex > 272 && apex < 272 + 72, `Expected apex inside 72px gutter, got ${apex}`);
-    }
-    const [childStartX, , childCtrlX, , , , childEndX] = byId.get("db1-db2");
-    assert.equal(childStartX, 263);
-    assert.equal(childEndX, 263);
-    assert.ok(0.25 * childStartX + 0.75 * childCtrlX > 272, "Nested child link must clear wider parent column");
-
-    // Lane geometry remains stable when selection changes.
-    const beforeSelect = new Map([...byId.entries()].map(([id, coords]) => [id, coords.join(",")]));
-    renderer.select("b");
-    for (const node of renderer.nodes()) node.bounds = bounds[node.dataset.resourceId];
-    renderer.evaluate("drawTopologyConnections()");
-    for (const path of renderer.paths()) {
-        assert.equal(parseCubic(path.getAttribute("d")).join(","), beforeSelect.get(path.dataset.edgeId));
-    }
-});
-
-test("ArrowLeft and ArrowRight on nodes without parent or child prevent horizontal scroll", async () => {
-    const renderer = await createRenderer(graphReview(["api", "postgres", "catalog"], [
+test("arrow keys with nothing in that direction keep focus and still prevent scrolling", async () => {
+    const renderer = await createRenderer(graphReview(["api", "catalog"], [
         { id: "api-catalog", from: "api", to: "catalog", kind: "reference" },
-        { id: "catalog-postgres", from: "catalog", to: "postgres", kind: "parent" },
     ]), { renderPlan: true });
+    const map = { api: { x: 0, y: 0 }, catalog: { x: 200, y: 0 } };
     renderer.select("api");
-    renderer.press("ArrowLeft", renderer.document.activeElement, { prevented: true });
-    renderer.press("ArrowRight", renderer.document.activeElement, { prevented: true });
-    assert.equal(renderer.document.activeElement.dataset.resourceId, "api");
+    for (const key of ["ArrowLeft", "ArrowUp", "ArrowDown"]) {
+        renderer.place(map);
+        renderer.press(key, renderer.document.activeElement, { prevented: true });
+        assert.equal(renderer.document.activeElement.dataset.resourceId, "api");
+    }
     assert.equal(renderer.evaluate("selectedResourceId"), "api");
-
-    renderer.select("postgres");
-    renderer.press("ArrowLeft", renderer.document.activeElement, { prevented: true });
-    assert.equal(renderer.document.activeElement.dataset.resourceId, "postgres");
+    renderer.place(map);
     renderer.press("ArrowRight", renderer.document.activeElement, { prevented: true });
     assert.equal(renderer.document.activeElement.dataset.resourceId, "catalog");
+    renderer.place(map);
     renderer.press("ArrowRight", renderer.document.activeElement, { prevented: true });
     assert.equal(renderer.document.activeElement.dataset.resourceId, "catalog");
-    renderer.press("ArrowLeft", renderer.document.activeElement, { prevented: true });
-    assert.equal(renderer.document.activeElement.dataset.resourceId, "postgres");
 });
 
 test("pan buttons disable at scroll edges and update on scroll, resize, and redraw", async () => {
@@ -1076,13 +1003,12 @@ test("pan buttons disable at scroll edges and update on scroll, resize, and redr
     const viewport = renderer.node("topology-scroll");
     const left = renderer.node("pan-map-left");
     const right = renderer.node("pan-map-right");
-    renderer.node("topology-surface").bounds = { left: 0, top: 0, width: 1000, height: 300 };
 
     const topologyObserver = renderer.resizeObservers.find((observer) => observer.observed.has(viewport));
     assert.ok(topologyObserver, "ResizeObserver must observe topology-scroll");
 
     Object.assign(viewport, { scrollWidth: 1000, clientWidth: 400, scrollLeft: 0 });
-    renderer.evaluate("drawTopologyConnections()");
+    renderer.evaluate("fitTopologyView()");
     assert.equal(renderer.node("topology-pan").hidden, false);
     assert.equal(left.disabled, true);
     assert.equal(right.disabled, false);
@@ -1117,13 +1043,8 @@ test("the map fits both dimensions by default and supports manual zoom and refit
     const surface = renderer.node("topology-surface");
     const viewport = renderer.node("topology-scroll");
     Object.assign(viewport, { clientWidth: 402, clientHeight: 740, scrollLeft: 200, scrollTop: 50 });
-    // Model zoomed bounding boxes as the browser does, while keeping intrinsic dimensions fixed.
-    surface.getBoundingClientRect = () => {
-        const scale = Number(surface.style.zoom) || 1;
-        return { left: 0, top: 0, right: 1000 * scale, bottom: 2000 * scale,
-            width: 1000 * scale, height: 2000 * scale };
-    };
-    renderer.evaluate("drawTopologyConnections()");
+    // A tall layout; the surface zooms around its intrinsic size.
+    renderer.evaluate("topology.bounds = { width: 1000, height: 2000 }; fitTopologyView()");
     // The fit uses the map viewport's box (740px tall here), less the surface's 2px border allowance.
     assert.equal(Number(surface.style.zoom), 738 / 2000, "height constrains a tall graph");
     assert.equal(viewport.scrollLeft, 0);
@@ -1133,7 +1054,6 @@ test("the map fits both dimensions by default and supports manual zoom and refit
     viewport.clientWidth = 202;
     renderer.windowListeners.get("resize")();
     assert.ok(Math.abs(Number(surface.style.zoom) - 0.2) < 1e-10, "fit follows the available width");
-    assert.equal(surface.style.minHeight ?? "", "", "the map keeps its natural row spacing");
     renderer.node("zoom-map-in").listeners.get("click")();
     assert.ok(Math.abs(Number(surface.style.zoom) - 0.3) < 1e-10);
     assert.equal(renderer.node("fit-map").getAttribute("aria-pressed"), "false");
@@ -1158,14 +1078,31 @@ test("narrow screens start the map at a readable 100% instead of fitting it", as
     const renderer = await createRenderer(graphReview(), { renderPlan: true, narrow: true });
     const surface = renderer.node("topology-surface");
     Object.assign(renderer.node("topology-scroll"), { clientWidth: 360, clientHeight: 500 });
-    surface.getBoundingClientRect = () => {
-        const scale = Number(surface.style.zoom) || 1;
-        return { left: 0, top: 0, right: 1000 * scale, bottom: 300 * scale,
-            width: 1000 * scale, height: 300 * scale };
-    };
-    renderer.evaluate("drawTopologyConnections()");
+    renderer.evaluate("topology.bounds = { width: 1000, height: 300 }; fitTopologyView()");
     assert.equal(surface.style.zoom, "1");
     assert.equal(renderer.node("fit-map").getAttribute("aria-pressed"), "false");
+});
+
+test("a map wider than the screen opens on its middle and zooms around the viewport center", async () => {
+    const renderer = await createRenderer(graphReview(), { renderPlan: true, narrow: true });
+    const surface = renderer.node("topology-surface");
+    const viewport = renderer.node("topology-scroll");
+    Object.assign(viewport, { clientWidth: 360, clientHeight: 500, scrollLeft: 0, scrollTop: 0 });
+    Object.defineProperty(viewport, "scrollWidth", { get: () => 1000 * (Number(surface.style.zoom) || 1) });
+    Object.defineProperty(viewport, "scrollHeight", { get: () => 600 * (Number(surface.style.zoom) || 1) });
+    renderer.evaluate("topology.bounds = { width: 1000, height: 600 }; fitTopologyView()");
+    assert.equal(viewport.scrollLeft, 320);
+    assert.equal(viewport.scrollTop, 50);
+
+    // Later redraws leave the reader's position alone.
+    viewport.scrollLeft = 100;
+    renderer.evaluate("fitTopologyView()");
+    assert.equal(viewport.scrollLeft, 100);
+
+    // The point under the viewport's middle (x 280 of 1000) stays there at 110%.
+    renderer.node("zoom-map-in").listeners.get("click")();
+    assert.ok(Math.abs(Number(surface.style.zoom) - 1.1) < 1e-10);
+    assert.ok(Math.abs(viewport.scrollLeft - (0.28 * 1100 - 180)) < 1e-9);
 });
 
 test("Escape from an inspector connection action returns focus to the selected map node", async () => {

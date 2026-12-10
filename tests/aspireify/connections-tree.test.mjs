@@ -1,11 +1,43 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { projectTopology } from "../../extensions/aspireify/ui/connections-tree.js";
+import { projectTopology, TOPOLOGY_NODE } from "../../extensions/aspireify/ui/connections-tree.js";
 import { freezeSnapshot, stableProposalHash } from "../../extensions/aspireify/proposal-model.mjs";
 
 const resource = (id) => ({ id: `id:${id}`, name: id, type: "Container", include: true });
 const edge = (from, to, kind = "reference") => ({ id: `${from}:${kind}:${to}`, from, to, kind });
-test("topology projection preserves the snapshot and orders roots column by column", () => {
+
+// Every node footprint (disc plus label) fits inside the map and none overlap.
+function assertLayout(graph) {
+    const { width, height, radius } = TOPOLOGY_NODE;
+    const nodes = [...graph.nodes.values()];
+    for (const node of nodes) {
+        assert.ok(Number.isFinite(node.x) && Number.isFinite(node.y));
+        assert.ok(node.x - width / 2 >= 0 && node.x + width / 2 <= graph.bounds.width);
+        assert.ok(node.y - radius >= 0 && node.y - radius + height <= graph.bounds.height);
+    }
+    for (let left = 0; left < nodes.length; left++) {
+        for (let right = left + 1; right < nodes.length; right++) {
+            const dx = Math.abs(nodes[left].x - nodes[right].x);
+            const dy = Math.abs(nodes[left].y - nodes[right].y);
+            assert.ok(dx >= width || dy >= height, `${nodes[left].resource.name} overlaps ${nodes[right].resource.name}`);
+        }
+    }
+}
+
+// Top to bottom, then left to right within a row.
+function assertReadingOrder(graph, ids) {
+    for (let index = 1; index < ids.length; index++) {
+        const before = graph.nodes.get(ids[index - 1]);
+        const after = graph.nodes.get(ids[index]);
+        assert.ok(after.y >= before.y || (after.x > before.x && before.y - after.y < TOPOLOGY_NODE.height / 2));
+    }
+}
+
+const distance = (graph, from, to) => {
+    const [a, b] = [from, to].map((id) => graph.nodes.get(`id:${id}`));
+    return Math.hypot(a.x - b.x, a.y - b.y);
+};
+test("topology projection preserves the snapshot and orders roots as the map reads", () => {
     const proposal = freezeSnapshot({
         generatedAt: "2026-01-01T00:00:00.000Z",
         resources: ["db", "api", "worker", "isolated"].map(resource),
@@ -13,8 +45,9 @@ test("topology projection preserves the snapshot and orders roots column by colu
     });
     const before = stableProposalHash({ proposalGeneration: 2, proposal });
     const graph = projectTopology(proposal.resources, proposal.edges);
-    assert.deepEqual(graph.roots, ["id:api", "id:worker", "id:isolated", "id:db"]);
-    assert.deepEqual(graph.roots.map((id) => graph.nodes.get(id).column), [0, 0, 0, 1]);
+    assert.deepEqual([...graph.roots].sort(), ["id:api", "id:db", "id:isolated", "id:worker"]);
+    assertReadingOrder(graph, graph.roots);
+    assertLayout(graph);
     assert.equal(graph.nodes.size, proposal.resources.length);
     assert.deepEqual(graph.connections.map((connection) => connection.edge), proposal.edges);
     assert.equal(graph.nodes.get("id:isolated").disconnected, true);
@@ -79,9 +112,6 @@ test("topology nests ownership once and preserves shared dependencies and distin
     assert.equal(graph.nodes.get("id:catalog").parentId, "id:postgres");
     assert.equal(graph.roots.includes("id:catalog"), false);
     assert.equal(graph.connections.filter(({ toId }) => toId === "id:catalog").length, 2);
-    assert.equal(graph.nodes.get("id:web").column, 0);
-    assert.equal(graph.nodes.get("id:api").column, 1);
-    assert.equal(graph.nodes.get("id:postgres").column, 2);
     assert.deepEqual(graph.unplaced, []);
 });
 
@@ -95,8 +125,7 @@ test("topology retains cycles, disconnected resources, and parallel relation kin
     ];
     const graph = projectTopology(resources, edges);
     assert.equal(graph.connections.length, 4);
-    assert.equal(graph.nodes.get("id:a").column, graph.nodes.get("id:b").column);
-    assert.equal(graph.nodes.get("id:c").column, graph.nodes.get("id:b").column + 1);
+    assertLayout(graph);
     assert.equal(graph.nodes.get("id:isolated").disconnected, true);
     assert.equal(graph.nodes.get("id:a").disconnected, false);
 });
@@ -145,18 +174,21 @@ test("topology reports multiple parents and ownership cycles instead of inventin
     assert.equal(graph.connections.some(({ edge }) => unplacedEdges.has(edge)), false);
 });
 
-test("sources sit next to their nearest target and a source with inputs stays put", () => {
-    const resources = ["a", "b", "c", "d", "e"].map(resource);
+test("connected resources sit closer together than unconnected ones", () => {
+    const resources = ["a", "b", "c", "d", "e", "f"].map(resource);
     const graph = projectTopology(resources, [
-        edge("a", "b"), edge("b", "c"), edge("d", "c"), edge("e", "a"),
+        edge("a", "b"), edge("b", "c"), edge("d", "e"), edge("e", "f", "waitFor"),
     ]);
-    // d only points at c (column 3 after e -> a -> b), so it moves to column 2 beside b.
-    assert.deepEqual(["e", "a", "b", "c", "d"].map((id) => graph.nodes.get(`id:${id}`).column), [0, 1, 2, 3, 2]);
+    const connected = [["a", "b"], ["b", "c"], ["d", "e"], ["e", "f"]];
+    const apart = [["a", "d"], ["a", "e"], ["a", "f"], ["b", "d"], ["b", "e"], ["b", "f"], ["c", "d"], ["c", "e"], ["c", "f"]];
+    const mean = (pairs) => pairs.reduce((sum, [from, to]) => sum + distance(graph, from, to), 0) / pairs.length;
+    assert.ok(mean(connected) < mean(apart));
+    assertLayout(graph);
 });
 
-test("deep dependency chains assign a distinct column per depth without capping at three", () => {
+test("deep dependency chains lay out without overlap, in reading order, and the same way every time", () => {
     const resources = ["frontend", "gateway", "api", "billing", "orders", "pg", "ordersdb", "worker"].map(resource);
-    const graph = projectTopology(resources, [
+    const edges = [
         edge("frontend", "gateway"),
         edge("gateway", "api"),
         edge("api", "billing"),
@@ -165,38 +197,29 @@ test("deep dependency chains assign a distinct column per depth without capping 
         edge("orders", "ordersdb"),
         edge("ordersdb", "pg", "parent"),
         edge("worker", "ordersdb"),
-    ]);
-    assert.deepEqual(
-        ["frontend", "gateway", "api", "billing", "orders", "pg", "worker"].map((id) => graph.nodes.get(`id:${id}`).column),
-        [0, 1, 2, 2, 3, 4, 3],
-    );
+    ];
+    const graph = projectTopology(resources, edges);
     assert.equal(graph.nodes.get("id:ordersdb").parentId, "id:pg");
     assert.deepEqual(graph.nodes.get("id:pg").children, ["id:ordersdb"]);
-    assert.equal(graph.columnWidths.length, 5);
-    assert.ok(graph.columnWidths[4] > graph.columnWidths[0]);
-    assert.deepEqual(graph.roots.slice(0, 2), ["id:frontend", "id:gateway"]);
-    assert.equal(graph.roots.at(-1), "id:pg");
+    assert.equal(graph.roots.includes("id:ordersdb"), false);
+    assert.equal(graph.roots.length, resources.length - 1);
+    assertReadingOrder(graph, graph.roots);
+    assertLayout(graph);
+    // A fresh copy of the same graph lands in the same place.
+    const again = projectTopology(resources.map((entry) => ({ ...entry })), edges.map((entry) => ({ ...entry })));
+    assert.deepEqual([...again.nodes.values()].map(({ x, y }) => [x, y]), [...graph.nodes.values()].map(({ x, y }) => [x, y]));
+    assert.deepEqual(again.bounds, graph.bounds);
 });
 
-test("columns are ordered to reduce crossings and roots follow reading order", () => {
-    const resources = ["x1", "x2", "y1", "y2"].map(resource);
-    const graph = projectTopology(resources, [edge("x1", "y2"), edge("x2", "y1")]);
-    assert.ok(graph.nodes.get("id:y2").row < graph.nodes.get("id:y1").row);
-    assert.deepEqual(graph.roots, ["id:x1", "id:x2", "id:y2", "id:y1"]);
-});
-
-test("a parent with children spans one row per resource and widens its column", () => {
-    const resources = ["api", "pg", "db1", "db2", "cache"].map(resource);
-    const graph = projectTopology(resources, [
-        edge("db1", "pg", "parent"), edge("db2", "pg", "parent"),
-        edge("api", "db1"), edge("api", "cache"),
-    ]);
-    assert.equal(graph.nodes.get("id:pg").rowSpan, 3);
-    assert.equal(graph.nodes.get("id:cache").rowSpan, 1);
-    const [pg, cache] = ["pg", "cache"].map((id) => graph.nodes.get(`id:${id}`));
-    assert.equal(pg.column, cache.column);
-    assert.ok(cache.row >= pg.row + 3 || pg.row >= cache.row + 1);
-    assert.ok(graph.columnWidths[pg.column] > graph.columnWidths[0]);
+test("the map stays balanced rather than stretching into one row or column", () => {
+    const resources = Array.from({ length: 40 }, (_, index) => resource(`r${index}`));
+    // A few hubs with spokes, plus a chain, like an app with shared data stores.
+    const edges = resources.slice(4).map((entry, index) => edge(entry.name, `r${index % 4}`));
+    edges.push(edge("r0", "r1"), edge("r1", "r2"), edge("r2", "r3"));
+    const graph = projectTopology(resources, edges);
+    assertLayout(graph);
+    const aspect = graph.bounds.width / graph.bounds.height;
+    assert.ok(aspect > 0.5 && aspect < 2.5, `aspect ${aspect}`);
 });
 
 test("topology projection remains iterative on large cyclic graphs", () => {
@@ -205,7 +228,13 @@ test("topology projection remains iterative on large cyclic graphs", () => {
     const graph = projectTopology(resources, edges);
     assert.equal(graph.nodes.size, resources.length);
     assert.equal(graph.connections.length, edges.length);
-    assert.equal(graph.columnWidths.length, 1);
+    assert.ok(graph.bounds.width > 0 && Number.isFinite(graph.bounds.width));
+    assert.ok(graph.bounds.height > 0 && Number.isFinite(graph.bounds.height));
+    const aspect = graph.bounds.width / graph.bounds.height;
+    assert.ok(aspect > 0.5 && aspect < 2.5, `aspect ${aspect}`);
+    for (const node of graph.nodes.values()) {
+        assert.ok(node.x > 0 && node.x < graph.bounds.width && node.y > 0 && node.y < graph.bounds.height);
+    }
 });
 
 test("topology does not nest a child while another parent claim is unresolved", () => {

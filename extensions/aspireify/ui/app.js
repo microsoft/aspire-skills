@@ -14,7 +14,7 @@ import {
     operationFailureChannel,
     selectionFocusTarget,
 } from "./interaction-model.js";
-import { projectTopology } from "./connections-tree.js";
+import { projectTopology, TOPOLOGY_NODE } from "./connections-tree.js";
 
 const apiToken = new URLSearchParams(window.location.search).get("token") || "";
 let expandedExternalDetails = new Set();
@@ -160,13 +160,13 @@ let eventsConnected = false;
 let activeViewTransition;
 let selectedResourceId = "";
 let topology;
-let topologyDrawState;
 let topologyResizeObserver;
 let resourcePaneOpen = false;
 let reviewWarningExpanded = false;
 // Narrow screens start at 100% so names stay readable; wide screens fit the whole map.
 let topologyFit = !(window.matchMedia?.("(max-width: 719px)").matches ?? false);
 let topologyZoom = 1;
+let topologyNeedsCentering = true;
 let connectionRequiresExplicitEndpoints = false;
 const fieldDrafts = new Map();
 const fieldOperations = createFieldOperationCoordinator();
@@ -254,20 +254,12 @@ document.addEventListener("DOMContentLoaded", () => {
     elements.topologyScroll.addEventListener("scroll", updateTopologyPanState, { passive: true });
     elements.fitMap.addEventListener("click", () => {
         topologyFit = true;
-        drawTopologyConnections();
+        fitTopologyView();
     });
     for (const [button, delta] of [[elements.zoomMapOut, -0.1], [elements.zoomMapIn, 0.1]]) {
-        button.addEventListener("click", () => {
-            topologyFit = false;
-            topologyZoom = Math.max(0.1, Math.min(2, topologyZoom + delta));
-            drawTopologyConnections();
-        });
+        button.addEventListener("click", () => zoomTopologyView(topologyZoom + delta));
     }
-    elements.resetMapZoom.addEventListener("click", () => {
-        topologyFit = false;
-        topologyZoom = 1;
-        drawTopologyConnections();
-    });
+    elements.resetMapZoom.addEventListener("click", () => zoomTopologyView(1));
     elements.reviewWarningToggle.addEventListener("click", () => {
         reviewWarningExpanded = !reviewWarningExpanded;
         syncReviewWarningExpanded();
@@ -317,7 +309,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     window.addEventListener("resize", () => {
         resizeVisibleDetailTextareas();
-        requestAnimationFrame(drawTopologyConnections);
+        requestAnimationFrame(fitTopologyView);
     });
     window.addEventListener("keydown", handleHistoryShortcut);
     void loadSnapshot();
@@ -646,6 +638,7 @@ function render(nextSnapshot) {
             reviewWarningExpanded = false;
             topologyFit = true;
             topologyZoom = 1;
+            topologyNeedsCentering = true;
             pendingRemoval = undefined;
             connectionRowSequence = 0;
             for (const dialog of [
@@ -752,8 +745,8 @@ function renderTopology(resources, edges, resourceIssues) {
     topology = projectTopology(resources, edges);
     elements.topologyNodes.replaceChildren();
     elements.topologySurface.hidden = resources.length === 0;
-    elements.topologyNodes.style.gridTemplateColumns =
-        topology.columnWidths.map((width) => `${width}px`).join(" ");
+    elements.topologySurface.style.width = `${topology.bounds.width}px`;
+    elements.topologySurface.style.height = `${topology.bounds.height}px`;
     elements.topologyState.hidden = resources.length > 0 && edges.length > 0;
     elements.topologyState.textContent = resources.length === 0
         ? "No resources are included. Add a resource to make this proposal confirmable."
@@ -767,7 +760,6 @@ function renderTopology(resources, edges, resourceIssues) {
         if (connection.fromId === activeId) peers.add(connection.toId);
         if (connection.toId === activeId) peers.add(connection.fromId);
     }
-    const buttons = new Map();
     const groups = new Map();
     const stack = [...topology.roots].reverse();
     while (stack.length) {
@@ -779,17 +771,13 @@ function renderTopology(resources, edges, resourceIssues) {
         const drafts = [...fieldDrafts.values()].filter((draft) => draft.resourceId === resource.id);
         const invalidDraft = drafts.some((draft) => draft.status === "invalid" || draft.status === "error");
         const issues = resourceIssues[resource.id] ?? [];
-        const item = createElement("li", {
-            className: `topology-branch${node.children.length ? " has-children" : ""}`,
-        });
-        if (node.parentId === null) {
-            item.style.gridColumn = String(node.column + 1);
-            item.style.gridRow = `${node.row + 1} / span ${node.rowSpan}`;
-        }
+        const attention = issues.length || invalidDraft;
+        const kind = resourceKind(resource);
+        const item = createElement("li", { className: "topology-branch" });
         const button = createElement("button", {
-            className: `topology-node resource-${resourceKind(resource)}${selected ? " is-selected" : ""}${
+            className: `topology-node resource-${kind}${selected ? " is-selected" : ""}${
                 !selected && peers.has(resource.id) ? " is-connected" : ""
-            }${issues.length || invalidDraft ? " has-issues" : ""}`,
+            }${attention ? " has-issues" : ""}${node.disconnected ? " is-isolated" : ""}`,
             attrs: {
                 id: overviewNodeId(resource.id),
                 type: "button",
@@ -802,29 +790,33 @@ function renderTopology(resources, edges, resourceIssues) {
                     ? { "aria-keyshortcuts": "F2" } : {}),
             },
         });
-        const marker = createElement("span", {
-            className: "overview-kind-marker",
+        button.style.left = `${node.x - TOPOLOGY_NODE.width / 2}px`;
+        button.style.top = `${node.y - TOPOLOGY_NODE.radius}px`;
+        // The disc carries kind and state visually; the copy spells it out for assistive tech.
+        const connectivity = node.uncertain
+            ? "Unplaced connection"
+            : node.disconnected ? "No connections" : `${count.outgoing} outgoing, ${count.incoming} incoming`;
+        const change = attention ? "Needs attention" : drafts.length ? "Unsaved" : resource.edited ? "Edited" : "";
+        const status = attention
+            ? "danger"
+            : node.uncertain ? "warning" : change ? "accent" : "";
+        const disc = createElement("span", {
+            className: "topology-node-disc",
             attrs: { "aria-hidden": "true" },
         });
+        disc.append(createKindGlyph(kind));
+        if (status) {
+            disc.append(createElement("span", { className: `topology-node-badge is-${status}` }));
+        }
         const copy = createElement("span", { className: "topology-node-copy" });
-        copy.append(createResourceTitleLine(resource));
-        if (node.uncertain) {
-            copy.append(createElement("span", { className: "muted", text: "Unplaced connection" }));
-        } else if (node.disconnected) {
-            copy.append(createElement("span", { className: "muted", text: "No connections" }));
-        } else {
-            copy.append(createElement("span", {
-                className: "sr-only",
-                text: `${count.outgoing} outgoing, ${count.incoming} incoming`,
-            }));
-        }
-        if (drafts.length || issues.length || resource.edited) {
-            copy.append(createElement("span", {
-                className: invalidDraft || issues.length ? "overview-invalid" : "overview-edited",
-                text: invalidDraft || issues.length ? "Needs attention" : drafts.length ? "Unsaved" : "Edited",
-            }));
-        }
-        button.append(marker, copy);
+        copy.append(
+            createResourceTitleLine(resource),
+            createElement("span", { className: "sr-only", text: connectivity }),
+        );
+        if (change) copy.append(createElement("span", { className: "sr-only", text: change }));
+        button.title = [`${resource.name} (${resource.type || "resource"})`, connectivity, change]
+            .filter(Boolean).join("\n");
+        button.append(disc, copy);
         button.addEventListener("click", () => {
             if (resourcePaneOpen && selectedResourceId === resource.id) {
                 closeResourcePane();
@@ -832,7 +824,6 @@ function renderTopology(resources, edges, resourceIssues) {
                 selectResource(resource.id, "activate");
             }
         });
-        buttons.set(resource.id, button);
         item.append(button);
         (node.parentId === null ? elements.topologyNodes : groups.get(node.parentId)).append(item);
         if (node.children.length) {
@@ -847,7 +838,30 @@ function renderTopology(resources, edges, resourceIssues) {
             }
         }
     }
-    renderTopologyConnections(buttons);
+    renderTopologyConnections();
+}
+
+// Kind glyphs drawn on a 16px grid; the canvas sprite has no data store or cache shapes.
+const KIND_GLYPHS = {
+    project: "M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5",
+    frontend: "M2 3.5h12v9H2zM2 6.5h12M4 5h.01M6 5h.01",
+    database: "M3 4c0-1.1 2.2-2 5-2s5 .9 5 2-2.2 2-5 2-5-.9-5-2zM3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2",
+    cache: "M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z",
+    broker: "M2 5.5h10.5M10 3l2.5 2.5L10 8M14 10.5H3.5M6 8l-2.5 2.5L6 13",
+    container: "M8 1.8 13.5 5v6L8 14.2 2.5 11V5zM2.5 5 8 8.2 13.5 5M8 8.2v6",
+    external: "M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c1.7 1.7 2.5 3.7 2.5 6S9.7 12.3 8 14M8 2C6.3 3.7 5.5 5.7 5.5 8S6.3 12.3 8 14",
+};
+
+function createKindGlyph(kind) {
+    const namespace = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(namespace, "svg");
+    svg.setAttribute("class", "topology-node-glyph");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("focusable", "false");
+    const path = document.createElementNS(namespace, "path");
+    path.setAttribute("d", KIND_GLYPHS[kind] ?? KIND_GLYPHS.external);
+    svg.append(path);
+    return svg;
 }
 
 function activeResourceId() {
@@ -857,7 +871,7 @@ function activeResourceId() {
 function syncResourcePane() {
     elements.planInspector.hidden = !resourcePaneOpen;
     elements.relationshipWorkspace.classList.toggle("pane-open", resourcePaneOpen);
-    requestAnimationFrame(drawTopologyConnections);
+    requestAnimationFrame(fitTopologyView);
 }
 
 function closeResourcePane() {
@@ -873,85 +887,51 @@ function closeResourcePane() {
     });
 }
 
-function topologyRootColumn(resourceId) {
-    let current = topology?.nodes.get(resourceId);
-    while (current?.parentId != null) {
-        current = topology.nodes.get(current.parentId);
-    }
-    return current?.column ?? 0;
-}
-
-function renderTopologyConnections(buttons) {
+function renderTopologyConnections() {
     topologyResizeObserver?.disconnect();
     for (const path of elements.topologyLines.querySelectorAll(".topology-edge")) {
         path.remove();
     }
-    const ports = new Map();
-    const entries = [];
-    const lastColumn = Math.max(0, topology.columnWidths.length - 1);
-    let hasTrailingGutter = false;
+    elements.topologyLines.setAttribute("viewBox", `0 0 ${topology.bounds.width} ${topology.bounds.height}`);
+    // Links between the same two resources fan out so each one stays visible.
+    const pairs = new Map();
     for (const connection of topology.connections) {
-        if (connection.edge.kind === "parent") continue;
-        const fromColumn = topologyRootColumn(connection.fromId);
-        const toColumn = topologyRootColumn(connection.toId);
-        if (fromColumn === toColumn && fromColumn === lastColumn) {
-            hasTrailingGutter = true;
-        }
-        const entry = { connection, fromColumn, toColumn, fromOffset: 0, toOffset: 0 };
-        entries.push(entry);
-        for (const [id, side] of [[connection.fromId, "fromOffset"], [connection.toId, "toOffset"]]) {
-            if (!ports.has(id)) ports.set(id, []);
-            ports.get(id).push({ entry, side });
-        }
+        const key = [connection.fromId, connection.toId].sort().join("\u0000");
+        if (!pairs.has(key)) pairs.set(key, []);
+        pairs.get(key).push(connection);
     }
-    elements.topologyNodes.classList.toggle("has-trailing-gutter", hasTrailingGutter);
-    for (const attachments of ports.values()) {
-        attachments.forEach(({ entry, side }, index) => {
-            entry[side] = (index - (attachments.length - 1) / 2) * 8;
-        });
-    }
-    const paths = [];
-    // Paint the selected resource's connections last so they sit above the rest.
+    const entries = [...pairs.values()].flatMap((group) =>
+        group.map((connection, index) => ({ connection, bend: (index - (group.length - 1) / 2) * 22 })));
     const activeId = activeResourceId();
     const isHighlighted = ({ connection }) =>
         Boolean(activeId) && (connection.fromId === activeId || connection.toId === activeId);
+    // Paint the selected resource's connections last so they sit above the rest.
     entries.sort((left, right) => Number(isHighlighted(left)) - Number(isHighlighted(right)));
     for (const entry of entries) {
-        const { connection, fromColumn, toColumn, fromOffset, toOffset } = entry;
-        const highlighted = isHighlighted(entry);
+        const { connection } = entry;
+        const parent = connection.edge.kind === "parent";
         const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
         path.setAttribute("class", `topology-edge topology-edge-${
-            connection.edge.kind === "waitFor" ? "wait" : "reference"
-        } ${highlighted ? "is-highlighted" : "is-muted"}`);
-        path.setAttribute("marker-end", "url(#topology-arrow)");
+            parent ? "parent" : connection.edge.kind === "waitFor" ? "wait" : "reference"
+        } ${isHighlighted(entry) ? "is-highlighted" : "is-muted"}`);
+        if (!parent) path.setAttribute("marker-end", "url(#topology-arrow)");
         path.setAttribute("data-edge-id", connection.edge.id);
         path.setAttribute("data-from-id", connection.fromId);
         path.setAttribute("data-to-id", connection.toId);
+        // Bends are measured against one direction per pair, so A to B and B to A curve apart.
+        const direction = connection.fromId <= connection.toId ? 1 : -1;
+        path.setAttribute("d", topologyConnectionPath(
+            topology.nodes.get(connection.fromId),
+            topology.nodes.get(connection.toId),
+            entry.bend * direction,
+        ));
         elements.topologyLines.append(path);
-        paths.push({
-            path,
-            from: buttons.get(connection.fromId),
-            to: buttons.get(connection.toId),
-            fromColumn,
-            toColumn,
-            index: connection.index,
-            fromOffset,
-            toOffset,
-        });
     }
-    topologyDrawState = {
-        paths,
-        buttons,
-        surface: elements.topologySurface,
-        lines: elements.topologyLines,
-    };
     if (typeof ResizeObserver === "function") {
-        topologyResizeObserver ??= new ResizeObserver(() => requestAnimationFrame(drawTopologyConnections));
+        topologyResizeObserver ??= new ResizeObserver(() => requestAnimationFrame(fitTopologyView));
         topologyResizeObserver.observe(elements.topologyScroll);
-        topologyResizeObserver.observe(elements.topologySurface);
-        for (const button of buttons.values()) topologyResizeObserver.observe(button);
     }
-    requestAnimationFrame(drawTopologyConnections);
+    requestAnimationFrame(fitTopologyView);
 }
 
 function updateTopologyPanState() {
@@ -964,17 +944,13 @@ function updateTopologyPanState() {
     elements.panMapRight.disabled = !overflows || scrollLeft >= maxScroll - 1;
 }
 
-/*
- * Fit or zoom the map. The layout keeps its natural row spacing so edges stay
- * short; the viewport centers the result on its canvas.
- */
-function applyTopologyZoom(surface) {
+// Fit or zoom the map. Auto margins center the surface in the viewport.
+function fitTopologyView() {
+    const surface = elements.topologySurface;
+    if (!topology || !surface.isConnected) return;
+    const { width, height } = topology.bounds;
+    if (!width || !height) return;
     const viewport = elements.topologyScroll;
-    const scale = Number(surface.style.zoom) || 1;
-    const rect = surface.getBoundingClientRect();
-    const width = rect.width / scale;
-    const height = rect.height / scale;
-    if (!width || !height) return false;
     if (topologyFit) {
         const availableWidth = viewport.clientWidth || width + 2;
         const availableHeight = viewport.clientHeight || height + 2;
@@ -985,175 +961,82 @@ function applyTopologyZoom(surface) {
         );
     }
     surface.style.zoom = String(topologyZoom);
-    return true;
-}
-
-function drawTopologyConnections() {
-    if (!topologyDrawState?.surface.isConnected) return;
-    const { surface, lines, paths, buttons } = topologyDrawState;
-    if (!applyTopologyZoom(surface)) return;
-    const scale = topologyZoom;
-    const measure = (element) => {
-        const rect = element.getBoundingClientRect();
-        return Object.fromEntries(
-            ["left", "right", "top", "bottom", "width", "height"].map((key) => [key, rect[key] / scale]),
-        );
-    };
-    const bounds = measure(surface);
-    if (!bounds.width || !bounds.height) return;
-    lines.setAttribute("viewBox", `0 0 ${bounds.width} ${bounds.height}`);
-
-    const columnRights = new Map();
-    for (const [resourceId, button] of buttons) {
-        const rect = measure(button);
-        if (!rect.width || !rect.height) continue;
-        const column = topologyRootColumn(resourceId);
-        columnRights.set(column, Math.max(columnRights.get(column) ?? -Infinity, rect.right));
-    }
-
-    const measured = [];
-    const sameColumnGroups = new Map();
-    const clampShift = (size, value) => Math.max(5 - size / 2, Math.min(size / 2 - 5, value));
-    for (const entry of paths) {
-        const start = measure(entry.from);
-        const end = measure(entry.to);
-        if (!start.width || !start.height || !end.width || !end.height) continue;
-        const item = { entry, start, end, routing: null };
-        measured.push(item);
-        const sameResource = entry.from === entry.to;
-        const gutterRight = entry.fromColumn === entry.toColumn
-            ? columnRights.get(entry.fromColumn) ?? null
-            : null;
-        if (sameResource) {
-            item.routing = gutterRight != null ? { gutterRight } : null;
-        } else if (!(start.right <= end.left || end.right <= start.left)) {
-            const startY = (start.top + start.bottom) / 2 + clampShift(start.height, entry.fromOffset);
-            const endY = (end.top + end.bottom) / 2 + clampShift(end.height, entry.toOffset);
-            const key = entry.fromColumn === entry.toColumn
-                ? `col:${entry.fromColumn}`
-                : `x:${Math.round(Math.max(start.right, end.right))}`;
-            if (!sameColumnGroups.has(key)) sameColumnGroups.set(key, []);
-            sameColumnGroups.get(key).push({
-                item,
-                gutterRight,
-                yMin: Math.min(startY, endY),
-                yMax: Math.max(startY, endY),
-                span: Math.abs(endY - startY),
-                upward: endY < startY ? 1 : 0,
-            });
-        }
-    }
-
-    for (const group of sameColumnGroups.values()) {
-        group.sort((left, right) =>
-            left.span - right.span ||
-            left.upward - right.upward ||
-            left.yMin - right.yMin ||
-            left.item.entry.index - right.item.entry.index,
-        );
-        const lanes = [];
-        for (const candidate of group) {
-            let lane = lanes.findIndex((intervals) =>
-                intervals.every(([a, b]) => candidate.yMax + 4 < a || candidate.yMin - 4 > b),
-            );
-            if (lane === -1) {
-                lane = lanes.length;
-                lanes.push([]);
-            }
-            lanes[lane].push([candidate.yMin, candidate.yMax]);
-            candidate.lane = lane;
-        }
-        const laneCount = lanes.length;
-        for (const candidate of group) {
-            candidate.item.routing = {
-                gutterRight: candidate.gutterRight,
-                lane: candidate.lane,
-                laneCount,
-            };
-        }
-    }
-
-    for (const { entry, start, end, routing } of measured) {
-        entry.path.setAttribute(
-            "d",
-            topologyConnectionPath(
-                start,
-                end,
-                bounds,
-                entry.fromOffset,
-                entry.from === entry.to,
-                entry.toOffset,
-                routing,
-            ),
-        );
-    }
     elements.mapZoom.textContent = `${Math.round(topologyZoom * 100)}%`;
     elements.fitMap.setAttribute("aria-pressed", String(topologyFit));
     elements.zoomMapOut.disabled = topologyZoom <= 0.1;
     elements.zoomMapIn.disabled = topologyZoom >= 2;
     if (topologyFit) {
-        elements.topologyScroll.scrollLeft = 0;
-        elements.topologyScroll.scrollTop = 0;
+        viewport.scrollLeft = 0;
+        viewport.scrollTop = 0;
+    } else if (topologyNeedsCentering && centerTopologyScroll(0.5, 0.5)) {
+        // A map wider than a narrow screen opens on its middle, not its top-left corner.
+        topologyNeedsCentering = false;
     }
     updateTopologyPanState();
 }
 
-function topologyConnectionPath(
-    from,
-    to,
-    bounds,
-    offset,
-    sameResource = false,
-    endOffset = offset,
-    routing = null,
-) {
-    const x = (value) => value - bounds.left;
-    const y = (value) => value - bounds.top;
-    const shift = (size, value) => Math.max(5 - size / 2, Math.min(size / 2 - 5, value));
-    if (sameResource) {
-        const right = x(from.right);
-        const loopRight = (routing?.gutterRight != null
-            ? Math.max(right, x(routing.gutterRight))
-            : right) + 52;
-        const middle = y((from.top + from.bottom) / 2);
-        return `M ${right} ${middle - 5} C ${loopRight} ${y(from.top) - 18}, ${
-            loopRight
-        } ${y(from.bottom) + 18}, ${right} ${middle + 5}`;
+// Manual zoom keeps the middle of the viewport in place, like the dashboard graph.
+function zoomTopologyView(zoom) {
+    const viewport = elements.topologyScroll;
+    const middle = (offset, size, extent) => (extent ? (offset + size / 2) / extent : 0.5);
+    const ratioX = middle(viewport.scrollLeft ?? 0, viewport.clientWidth ?? 0, viewport.scrollWidth);
+    const ratioY = middle(viewport.scrollTop ?? 0, viewport.clientHeight ?? 0, viewport.scrollHeight);
+    topologyFit = false;
+    topologyNeedsCentering = false;
+    topologyZoom = Math.max(0.1, Math.min(2, zoom));
+    fitTopologyView();
+    centerTopologyScroll(ratioX, ratioY);
+    updateTopologyPanState();
+}
+
+function centerTopologyScroll(ratioX, ratioY) {
+    const viewport = elements.topologyScroll;
+    if (!viewport.scrollWidth || !viewport.clientWidth) return false;
+    viewport.scrollLeft = Math.max(0, ratioX * viewport.scrollWidth - viewport.clientWidth / 2);
+    viewport.scrollTop = Math.max(0, ratioY * (viewport.scrollHeight ?? 0) - (viewport.clientHeight ?? 0) / 2);
+    return true;
+}
+
+/*
+ * A path between two disc centers, trimmed to the disc edges. A nonzero bend
+ * curves it to the left of travel; a resource connected to itself loops over
+ * its upper right.
+ */
+function topologyConnectionPath(from, to, bend = 0) {
+    const radius = TOPOLOGY_NODE.radius;
+    const point = (x, y) => `${Math.round(x * 10) / 10} ${Math.round(y * 10) / 10}`;
+    const toward = (origin, target, distance) => {
+        const length = Math.hypot(target.x - origin.x, target.y - origin.y) || 1;
+        return point(
+            origin.x + ((target.x - origin.x) / length) * distance,
+            origin.y + ((target.y - origin.y) / length) * distance,
+        );
+    };
+    if (from === to) {
+        const at = (angle, distance) => ({
+            x: from.x + Math.cos(angle) * distance,
+            y: from.y + Math.sin(angle) * distance,
+        });
+        const reach = radius * 2.4 + Math.abs(bend);
+        const start = at(-1.75, radius + 2);
+        const end = at(-0.15, radius + 3);
+        const first = at(-1.9, reach);
+        const second = at(0.1, reach);
+        return `M ${point(start.x, start.y)} C ${point(first.x, first.y)}, ${
+            point(second.x, second.y)
+        }, ${point(end.x, end.y)}`;
     }
-    if (from.right <= to.left || to.right <= from.left) {
-        const rightward = from.right <= to.left;
-        const startX = x(rightward ? from.right : from.left);
-        const endX = x(rightward ? to.left : to.right);
-        const startY = y((from.top + from.bottom) / 2 + shift(from.height, offset));
-        const endY = y((to.top + to.bottom) / 2 + shift(to.height, endOffset));
-        const bend = Math.max(8, Math.abs(endX - startX) / 2) * (rightward ? 1 : -1);
-        return `M ${startX} ${startY} C ${startX + bend} ${startY}, ${
-            endX - bend
-        } ${endY}, ${endX} ${endY}`;
+    if (!bend) {
+        return `M ${toward(from, to, radius + 2)} L ${toward(to, from, radius + 3)}`;
     }
-    // Route same-column edges (cycles or same-branch links) through the right gutter
-    // so intermediate cards do not hide them.
-    const startX = x(from.right);
-    const endX = x(to.right);
-    const startY = y((from.top + from.bottom) / 2 + shift(from.height, offset));
-    const endY = y((to.top + to.bottom) / 2 + shift(to.height, endOffset));
-    const baseRight = routing?.gutterRight != null
-        ? Math.max(startX, endX, x(routing.gutterRight))
-        : Math.max(startX, endX);
-    let clearance;
-    if (routing?.lane != null) {
-        const laneCount = Math.max(1, routing.laneCount ?? routing.lane + 1);
-        const step = laneCount > 1 ? Math.min(14, 52 / (laneCount - 1)) : 0;
-        clearance = 28 + routing.lane * step;
-    } else {
-        const span = Math.abs(endY - startY);
-        const spanLift = Math.min(20, span * 0.1);
-        const directionLift = endY < startY ? 14 : 0;
-        const offsetLift = Math.max(-6, Math.min(18, offset * 1.25));
-        clearance = Math.max(24, Math.min(80, 28 + spanLift + directionLift + offsetLift));
-    }
-    const gutter = baseRight + clearance;
-    return `M ${startX} ${startY} C ${gutter} ${startY}, ${gutter} ${endY}, ${endX} ${endY}`;
+    const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+    const control = {
+        x: (from.x + to.x) / 2 + ((to.y - from.y) / length) * bend * 2,
+        y: (from.y + to.y) / 2 - ((to.x - from.x) / length) * bend * 2,
+    };
+    return `M ${toward(from, control, radius + 2)} Q ${point(control.x, control.y)}, ${
+        toward(to, control, radius + 3)
+    }`;
 }
 
 function unplacedEndpointLabel(edge, side, nodes) {
@@ -1163,6 +1046,21 @@ function unplacedEndpointLabel(edge, side, nodes) {
     }
     const found = [...nodes.values()].some(({ resource }) => resource.name === edge[side]);
     return found ? edge[side] : `${edge[side] || "(unnamed)"} (not found)`;
+}
+
+// Arrow keys move to the closest resource that lies in that direction on the map.
+function nearestTopologyNode(origin, key) {
+    const [stepX, stepY] = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[key];
+    let best = null;
+    for (const [id, candidate] of topology.nodes) {
+        const dx = candidate.x - origin.x;
+        const dy = candidate.y - origin.y;
+        const along = dx * stepX + dy * stepY;
+        if (along <= 0) continue;
+        const score = along + 2 * Math.abs(dx * stepY - dy * stepX);
+        if (!best || score < best.score) best = { id, score };
+    }
+    return best?.id;
 }
 
 function handleTopologyKeydown(event) {
@@ -1179,18 +1077,15 @@ function handleTopologyKeydown(event) {
         return;
     }
     switch (event.key) {
-        case "ArrowDown": targetId = buttons[Math.min(index + 1, buttons.length - 1)].dataset.resourceId; break;
-        case "ArrowUp": targetId = buttons[Math.max(index - 1, 0)].dataset.resourceId; break;
-        case "Home": targetId = buttons[0].dataset.resourceId; break;
-        case "End": targetId = buttons[buttons.length - 1].dataset.resourceId; break;
+        case "ArrowDown":
+        case "ArrowUp":
         case "ArrowRight":
-            event.preventDefault();
-            targetId = node.children[0];
-            break;
         case "ArrowLeft":
             event.preventDefault();
-            targetId = node.parentId;
+            targetId = nearestTopologyNode(node, event.key);
             break;
+        case "Home": targetId = buttons[0].dataset.resourceId; break;
+        case "End": targetId = buttons[buttons.length - 1].dataset.resourceId; break;
         case "F2": {
             if (snapshot.confirmed) return;
             if (!resourcePaneOpen || selectedResourceId !== resourceId) {
