@@ -2,7 +2,7 @@
 name: aspire-project-v2-migration
 description: >-
   **WORKFLOW SKILL** - Safely migrates eligible Aspire 13.6+ AppHosts from legacy
-  ProjectResource APIs to experimental DotnetProjectResource APIs after a
+  ProjectResource APIs to DotnetProjectResource APIs after a
   per-resource assessment and explicit approval of exact edits.
   USE FOR: assess or migrate existing AddProject, addProject, AddCSharpApp,
   addCSharpApp, or AddBlazorGateway resources to Project v2; migrate
@@ -22,9 +22,13 @@ metadata:
 
 # Aspire Project v2 migration
 
-Migrate supported legacy .NET project resources to the experimental
+Migrate supported legacy .NET project resources to the path-based
 `DotnetProjectResource` model without silently changing application behavior.
-This skill first applies to AppHosts targeting **Aspire 13.6 or newer**.
+In Aspire 17, `AddDotnetProject` is the documented stable replacement for
+`AddProject` and `AddCSharpApp`. Earlier 13.6 development builds still require
+verification of their exact resolved package and API; see
+[compatibility-and-validation.md](references/compatibility-and-validation.md).
+This skill applies to AppHosts targeting **Aspire 13.6 or newer**.
 
 > **Approval boundary:** A request such as "migrate to Project v2" authorizes an
 > assessment, not unseen edits. Present the exact per-resource and per-file plan,
@@ -41,7 +45,8 @@ This skill first applies to AppHosts targeting **Aspire 13.6 or newer**.
    `TargetFramework`, and do not upgrade Aspire implicitly.
 4. Verify the installed/resolved packages expose every needed API, including
    `AddDotnetProject`, publishing, EF, and Blazor capabilities used by the app.
-   Development packages are development-build evidence, not released-package evidence.
+   `Aspire.Hosting.Dotnet` 17.0.0 is documented as stable. Earlier development
+   packages are development-build evidence, not released-package evidence.
 5. Never manually edit generated `.aspire/modules/` files.
 6. Use `aspire docs search` and `aspire docs api search ... --language
    csharp|typescript` before relying on unfamiliar or preview API shapes.
@@ -51,7 +56,7 @@ This skill first applies to AppHosts targeting **Aspire 13.6 or newer**.
    Legacy source `ProjectResourceOptions` values remain RPC handles.
 
 The publishing and TypeScript options changes are merged upstream, but a 13.6
-version label alone does not prove that a consumer's packages contain them.
+development version label alone does not prove that a consumer's packages contain them.
 See [compatibility-and-validation.md](references/compatibility-and-validation.md)
 for the merged API baseline and publishing boundaries.
 
@@ -107,7 +112,11 @@ Present a table before editing:
 
 Explain:
 
-- `ASPIREDOTNETPROJECT001` is an experimental API diagnostic.
+- Check the selected package's actual diagnostics. Aspire 17 uses the stable
+  `Aspire.Hosting.Dotnet` API without requiring `ASPIREDOTNETPROJECT001`
+  suppression. Older pre-release builds may report the diagnostic; if the
+  selected compiler does, use a paired, narrowly scoped suppression around the
+  affected declarations.
 - Project v2 resources have executable-based identity and coordinated initial builds.
 - Known publishing or validation differences, especially Blazor gateway publishing,
   EF custom build inputs, and cross-OS file-app Native AOT.
@@ -163,13 +172,11 @@ language-specific mappings.
   runtime role.
 - Update only straightforward local `IResourceBuilder<ProjectResource>` annotations
   tied to approved resources. Do not broadly rewrite public/custom contracts.
-- C# migrations **must** handle `ASPIREDOTNETPROJECT001` narrowly so the edited
-  AppHost compiles. Prefer paired `#pragma warning disable
-  ASPIREDOTNETPROJECT001` / `#pragma warning restore
-  ASPIREDOTNETPROJECT001` immediately around the approved Project v2 declarations.
-  Use a project-level `NoWarn` only when repository convention and the approved
-  migration scope make that equally narrow. Never suppress unrelated diagnostics
-  or leave an unbounded disable.
+- For C#, handle `ASPIREDOTNETPROJECT001` only when the selected package actually
+  reports it. Aspire 17 requires no suppression; an older pre-release package
+  may require a paired `#pragma warning disable` / `#pragma warning restore`
+  immediately around the affected declaration. Never suppress unrelated
+  diagnostics or leave an unbounded disable.
   The `AddEFMigrations` overload selected for `IDotnetProgramResource` also requires
   a paired `ASPIREPROJECTS001` suppression around that EF declaration; the legacy
   overload did not. Include this compilation-required edit in the approval scope.

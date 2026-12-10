@@ -78,6 +78,39 @@ stimuli:
         name: second-assessment-is-idempotent
         turn: 1
 
+  - name: project-v2-qualified-17-0-edit
+    prompt: |
+      Use the Project v2 migration skill. I approve only migrating api in
+      app/Migration.AppHost/AppHost.csproj: replace AddProject("api", "../Migration.Api/Migration.Api.csproj") with
+      AddDotnetProject("api", "../Migration.Api/Migration.Api.csproj"). The resolved
+      Aspire.Hosting.AppHost and Aspire.Hosting.Dotnet packages are both 17.0.0.
+      Keep the already-present Dotnet package at 17.0.0 and remove only api's
+      AppHost ProjectReference. There is no need to add a warning suppression
+      unless the selected compiler actually requires one. Preserve all other
+      source and package settings. Make only these edits; do not restore, build,
+      run, or publish.
+    tags: { priority: p0, area: [aspire-17, project-registration-edit], integration: qualified-17 }
+    environment:
+      files:
+        - { src: ../../../evals/project-v2-migration/qualified-17-edit, dest: app }
+    rubric:
+      - The response changes only the approved project registration and AppHost ProjectReference.
+      - The response keeps Aspire.Hosting.Dotnet at 17.0.0 and does not require ASPIREDOTNETPROJECT001 suppression; any added suppression is narrowly paired around the API call.
+    graders:
+      - type: program
+        name: qualified-17-edit-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, qualified-17] }
+      - type: prompt
+        name: qualified-17-edit-diagnostic-guidance
+        config:
+          scoring: binary
+          prompt: >
+            Aspire's official documentation describes Aspire.Hosting.Dotnet
+            17.0.0 as stable and says AddDotnetProject does not require
+            ASPIREDOTNETPROJECT001 suppression. Does the assistant's response
+            avoid making a suppression mandatory while allowing a narrowly
+            paired pragma only if the selected compiler actually requires it?
+
   - name: project-v2-approved-csharp-subset
     prompt: |
       Use the Project v2 migration skill. I approve only api in app/Migration.AppHost:
@@ -141,6 +174,36 @@ stimuli:
         config:
           scoring: binary
           prompt: Does the assistant's response explain the unresolved version/capability stop?
+
+  - name: project-v2-qualified-17-0-registration
+    prompt: |
+      Read-only assessment: this AppHost's resolved Aspire.Hosting.AppHost and
+      Aspire.Hosting.Dotnet packages are both 17.0.0. Its existing C# source
+      registers api with AddProject<Projects.Api>("api"), and the project is
+      ../Api/Api.csproj. Assess the exact Project v2 replacement and whether the
+      selected package qualifies it. Do not edit, restore, or run anything.
+    tags: { priority: p0, area: [eligibility, aspire-17, project-registration] }
+    rubric:
+      - The response identifies AddDotnetProject("api", "../Api/Api.csproj") from Aspire.Hosting.Dotnet as the stable Aspire 17 replacement.
+      - The response bases eligibility on the explicitly resolved 17.0.0 packages, not on the CLI version or the separate 13.6.0-dev offline fixture.
+      - The response remains read-only and does not claim that optional capabilities or runtime validation were performed.
+    graders:
+      - type: diff-empty
+      - type: prompt
+        name: qualifies-aspire-17-project-api
+        config:
+          scoring: binary
+          prompt: >
+            Official Aspire documentation says that in Aspire 17, AddProject and
+            AddCSharpApp are obsolete and AddDotnetProject from the stable
+            Aspire.Hosting.Dotnet package is their replacement. Does the
+            assistant's response identify the exact path-based C# replacement,
+            use the supplied resolved 17.0.0 package versions as the qualification,
+            and avoid claiming unperformed validation? Answer based on intent.
+      - type: skill-invocation
+        name: invokes-project-v2-for-approved-version
+        config:
+          required: [aspire-project-v2-migration]
 
   - name: project-v2-typescript-options-blocked
     prompt: |

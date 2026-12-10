@@ -68,7 +68,7 @@ package use the same release family. Do not mix incompatible package versions.
 | File upload / progress | File inputs are stable; progress dialogs remain experimental under `ASPIREINTERACTION001`. |
 | Interactive terminal | Invoke `aspire-terminals` for `WithTerminal`, auxiliary dock/dialog/headless processes, terminal prompts, REPLs and automation. |
 | AI integration | Migrate deprecated `Aspire.Hosting.GitHub.Models` usage to Azure AI Foundry. |
-| Existing .NET project by path | `AddDotnetProject` moved to experimental `Aspire.Hosting.Dotnet` (`ASPIREDOTNETPROJECT001`). |
+| Existing .NET project by path | In Aspire 17+, use `AddDotnetProject` from the stable `Aspire.Hosting.Dotnet` package. For 13.6 development builds, verify the exact resolved package/API; a source snapshot or CLI version does not prove package availability. |
 | Dev tunnel region | Use normalized names such as `DevTunnelRegion.UKSouth` and `SoutheastAsia`. |
 
 For all 13.5 breaking changes and patch caveats, see

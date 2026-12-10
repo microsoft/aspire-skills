@@ -1,8 +1,11 @@
 # Project v2 migration evaluations
 
 These fixtures are **legacy inputs**, not hand-written successful agent outputs.
-The migration spec loads all eight sibling skills and contains 15 read-only cases
-and seven actual-edit cases.
+The migration spec loads all eight sibling skills and contains 16 read-only cases
+and eight actual-edit cases. Its 13.6.0-dev source-backed edit fixtures retain
+their narrowly paired `ASPIREDOTNETPROJECT001` suppression contract. This is
+fixture-specific diagnostic evidence, not a rule for every pre-release package
+or Aspire 17.
 
 ## Source and approval gates
 
@@ -42,6 +45,16 @@ and [microsoft/aspire#20157](https://github.com/microsoft/aspire/pull/20157).
 It does not establish which public release or installed package contains those
 APIs. Replace the `13.6.0-dev` fixture placeholder only in disposable validation
 copies, using the same independently qualified toolchain on both sides.
+For the distinct Aspire 17.0 stable surface, see the official
+[.NET hosting guide](https://aspire.dev/integrations/frameworks/dotnet/dotnet-host/),
+which specifies the `Aspire.Hosting.Dotnet` 17.0.0 package and documents
+`AddDotnetProject` as the replacement for `AddProject`/`AddCSharpApp`.
+The qualified edit fixture includes a real sibling `Migration.Api` project and
+uses the Aspire 17 `Microsoft.NET.Sdk` plus explicit AppHost/Dotnet packages.
+Its edit contract accepts the valid unsuppressed migration and an optional
+narrowly paired suppression. It is a source-edit contract, not a lifecycle test;
+the package API smoke and the fixture's full AppHost build are separate
+qualifications. Aspire 17 AppHost builds require the matching Aspire CLI bundle.
 
 `gateway-publishing-evidence.json` is a separate offline assessment input for
 resolved framework/base-image/user differences. It is not an installation check,

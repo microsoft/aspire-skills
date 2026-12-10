@@ -80,10 +80,12 @@ recommend, including headless alternatives:
    `TerminalService`, terminal prompts, headless automation, tape playback and the
    six integration REPLs below are in the inspected **13.6 development source**.
    Verify the installed build contains them; do not promise all previews do.
-4. Direct C# terminal APIs are experimental (`ASPIRETERMINAL001`): narrowly pair
-   `#pragma warning disable ASPIRETERMINAL001` with `#pragma warning restore
-   ASPIRETERMINAL001`. The examined integration `WithRepl` methods themselves
-   do not require this suppression.
+4. Resource-builder `WithTerminal` is stable in Aspire 17.0 and does not require
+   `ASPIRETERMINAL001` suppression. Other direct C# terminal service and prompt
+   APIs remain experimental: narrowly pair `#pragma warning disable
+   ASPIRETERMINAL001` with `#pragma warning restore ASPIRETERMINAL001`. The
+   examined integration `WithRepl` methods themselves do not require this
+   suppression.
 5. General `TerminalService` and terminal-prompt APIs are **not exported to
    TypeScript** in this baseline. Do not invent TS equivalents or edit generated
    `.aspire/modules/`. Supported TS entry points are `withTerminal()` and the

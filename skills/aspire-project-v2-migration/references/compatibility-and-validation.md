@@ -26,6 +26,15 @@ earlier 13.6 development builds can lack either capability. Verify the resolved
 package/generated API or a known matching build; edit approval and package
 declarations alone are not capability evidence.
 
+For Aspire 17, the [official .NET hosting guide](https://aspire.dev/integrations/frameworks/dotnet/dotnet-host/)
+identifies `Aspire.Hosting.Dotnet` 17.0.0 as the stable package and documents
+`AddDotnetProject` as the replacement for obsolete `AddProject` and
+`AddCSharpApp`. This qualifies the published 17.0 API surface; it does not prove
+that a particular workspace has restored those package versions or that every
+optional publishing, EF, Blazor, or generated TypeScript capability is present.
+The 13.6.0-dev source fixture below remains a separate offline input and is not
+evidence of a released package.
+
 ## Unsupported and decision-required patterns
 
 | Pattern | Required response |
@@ -109,8 +118,13 @@ expected hidden coordinated-build resources, but do not broadly scrub the model.
 
 Compilation must cover overload changes, not just creation calls.
 `AddEFMigrations` on `IDotnetProgramResource` requires a narrow, paired
-`ASPIREPROJECTS001` suppression in addition to `ASPIREDOTNETPROJECT001` on Project
-v2 creation calls. Preserve necessary existing Blazor diagnostic scopes.
+`ASPIREPROJECTS001` suppression only when the selected compiler reports that
+diagnostic. `ASPIREDOTNETPROJECT001`
+is not an unconditional Project v2 requirement: Aspire documents that it stopped
+being emitted for `AddDotnetProject` starting in 13.6, and the stable Aspire 17
+API requires no suppression. Older pre-release builds may still report it; use
+a paired, local suppression only when the selected compiler does. Preserve
+necessary existing Blazor diagnostic scopes.
 
 Run the repository's smallest relevant restore/build checks, then validate the
 exact AppHost through Aspire:

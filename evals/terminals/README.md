@@ -14,18 +14,38 @@ node --test tests/terminal-skill.test.mjs tests/router-eval-contract.test.mjs te
 ```
 
 Compile the actual documentation examples (downloads real packages to the normal
-NuGet cache, creates and removes a temporary fixture):
+NuGet cache, creates and removes a fixture in the system temporary directory).
+Aspire CLI 17.0.1 must be installed and available on `PATH`:
 
 ```sh
 node evals/terminals/qualify-examples.mjs
 ```
 
-The fixture pins `13.6.0-preview.1.26474.10` from the official `dotnet9` development
-feed. The script compiles the resource/dock/manual-prompt/Work-prompt/headless
-recipes, plus the resource recipe on 13.5.3. It does not upgrade user projects,
-fake public APIs, start an AppHost or prove runtime behavior.
+The fixture pins Aspire 17.0.1 and restores from the dnceng `dotnet-public` Azure
+Artifacts mirror (preserving the `dotnet9` preview feed). If the mirror's
+redirected package download host is unreachable, `ASPIRE_TERMINAL_NUGET_SOURCE`
+can temporarily override the restore source for diagnosis. It compiles the resource,
+dock/manual-prompt/Work-prompt/headless recipes. It also compiles the resource
+recipe against the legacy 13.5.3 package to retain the supported 13.x compatibility
+check. Resource `WithTerminal` no longer requires `ASPIRETERMINAL001` suppression
+on 17.0; the legacy recipe retains its suppression. The script does not upgrade
+user projects, fake public APIs or start an AppHost.
 
-## Qualification recorded for this change
+## Aspire 17.0 qualification for this update
+
+Restore succeeded for 17.0.1 and 13.5.3 using the source override in this
+environment. The configured Azure Artifacts feed index returned HTTP 200, but
+its redirected package download host was unreachable; an index probe alone did
+not qualify restore.
+
+Compile succeeded for all four AppHost-owned recipes and the unsuppressed resource
+`WithTerminal` recipe on 17.0.1. The resource recipe with its legacy suppression
+also compiled on 13.5.3. No 17.0 runtime smoke ran: neither the AppHost nor any
+terminal recipe was started. The 13.5.3 leg is compile-only and uses a vulnerable
+Aspire package version (CVE-2026-120006); it is not a recommended deployment
+version and must not be run as a service.
+
+## Previous 13.6 runtime qualification
 
 On macOS, the four AppHost recipes compiled against that real 13.6 hosting build.
 An isolated disposable fixture, started/stopped via Aspire CLI

@@ -55,6 +55,19 @@ function mutateCsharp(root, subset = false) {
     '<ItemGroup><PackageVersion Version = "$(AspireVersion)" Include = "Aspire.Hosting.Dotnet" /></ItemGroup></Project>'));
 }
 
+function mutateQualified17(root, addSuppression = false) {
+  edit(root, editCases["qualified-17"].source, source => {
+    const migrated = source.replace('AddProject("api", "../Migration.Api/Migration.Api.csproj")',
+      'AddDotnetProject("api", "../Migration.Api/Migration.Api.csproj")');
+    return addSuppression
+      ? migrated.replace("var api =", "#pragma warning disable ASPIREDOTNETPROJECT001\nvar api =")
+        .replace("builder.Build().Run();", "#pragma warning restore ASPIREDOTNETPROJECT001\nbuilder.Build().Run();")
+      : migrated;
+  });
+  edit(root, editCases["qualified-17"].appHost, source =>
+    source.replace('<ProjectReference Include="../Migration.Api/Migration.Api.csproj" ReferenceOutputAssembly="false" />', ""));
+}
+
 function combineCsharpMigrationPragmas(root, diagnostics) {
   edit(root, editCases.csharp.source, source => source
     .replace(
@@ -122,6 +135,37 @@ test("source mutation controls are not substituted agent outputs", () => {
   assert.match(grader, /input\.trajectory\?\.diff/);
   assert.match(grader, /"apply", "--reverse", "--check"/);
   assert.doesNotMatch(grader, /mutateCsharp|mutateBlazor|test-project-v2-migration/);
+});
+
+test("qualified Aspire 17 migration preserves its package without experimental suppression", t => {
+  const { before, after } = fixture(t, "qualified-17");
+  mutateQualified17(after);
+  assert.deepEqual(
+    assertEditedFixture(before, after, "qualified-17"),
+    ["Migration.AppHost/AppHost.csproj", "Migration.AppHost/Program.cs"]
+  );
+  assert.doesNotMatch(
+    readFileSync(join(after, editCases["qualified-17"].source), "utf8"),
+    /ASPIREDOTNETPROJECT001/
+  );
+});
+
+test("qualified Aspire 17 migration accepts an optional narrowly paired suppression", t => {
+  const { before, after } = fixture(t, "qualified-17");
+  mutateQualified17(after, true);
+  assertEditedFixture(before, after, "qualified-17");
+});
+
+test("13.6.0-dev source-backed migration retains its required suppression contract", t => {
+  const { before, after } = fixture(t, "csharp");
+  mutateCsharp(after);
+  edit(after, editCases.csharp.source, source => source
+    .replace("#pragma warning disable ASPIREDOTNETPROJECT001\n", "")
+    .replace("#pragma warning restore ASPIREDOTNETPROJECT001\n", ""));
+  assert.throws(
+    () => assertEditedFixture(before, after, "csharp"),
+    /Missing or excessive ASPIREDOTNETPROJECT001 suppressions/
+  );
 });
 
 test("source mutation controls reject unchanged input", t => {

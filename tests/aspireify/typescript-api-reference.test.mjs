@@ -53,6 +53,21 @@ test("Aspireify TypeScript examples call exported APIs with their generated sign
   assert.match(code, /\.withLifetime\(ContainerLifetime\.Persistent\)/);
 });
 
+test("TypeScript .NET project registration guidance distinguishes Aspire 17 from legacy APIs", () => {
+  const reference = read("skills/aspireify/references/typescript-authoring.md");
+  const currentExamples = reference.split("### Legacy Aspire 13.x example")[0];
+  assert.match(currentExamples, /Aspire 17 and later/);
+  assert.match(currentExamples, /addDotnetProject\(name, path, options\?\)/);
+  assert.doesNotMatch(currentExamples, /\.addProject\(/);
+  assert.match(reference, /Legacy Aspire 13\.x example[\s\S]*builder\.addProject\('api', '\.\.\/Api\/Api\.csproj'\)/);
+  assert.match(reference, /do not pass Aspire 17\s+`DotnetProjectOptions` to a legacy `addProject` call/);
+
+  const skill = read("skills/aspireify/SKILL.md");
+  assert.match(skill, /builder\.addDotnetProject\('api', '\.\.\/Api\/Api\.csproj'\)/);
+  assert.match(skill, /Aspire 13\.x TypeScript AppHosts[\s\S]*older builds may use `addProject/);
+  assert.match(skill, /no `AddProject`\/`AddDotnetProject` or `addProject`\/`addDotnetProject`/);
+});
+
 test("Aspire skills document addNodeApp with its app directory and script path", () => {
   // AddNodeApp(name, appDirectory, scriptPath) / addNodeApp(name, appDirectory, scriptPath) has no
   // two-argument overload, so signature rows and examples that omit appDirectory don't compile.

@@ -71,6 +71,85 @@ stimuli:
           required: [aspireify]
       - type: diff-empty
         name: preserves-version-wiring-workspace
+  - name: aspireify-preserves-selected-version-17-001
+    prompt: >
+      Use the aspireify skill before answering. This AppHost has Aspire.Hosting.AppHost,
+      Aspire.Hosting.Redis, and Aspire.Hosting.Docker centrally pinned to 17.0.0. Give
+      a read-only plan to add a Redis cache to Program.cs without changing package
+      versions or starting a resource migration. Do not edit files or run commands.
+    tags:
+      priority: p1
+      area:
+        - version-preservation
+        - authoring
+        - aspire-17
+    constraints:
+      max_agent_duration: 150s
+    environment:
+      files:
+        - src: ../../../evals/version-preservation/csharp-apphost-17
+          dest: app
+    rubric:
+      - The assistant's response accepts ordinary Aspireify wiring for the selected 17.0.0 AppHost.
+      - The assistant's response preserves the centrally selected hosting-package versions rather than adding conflicting direct versions.
+      - The assistant's response remains read-only and does not claim unperformed execution.
+    graders:
+      - type: prompt
+        name: preserves-selected-17-version-during-wiring
+        config:
+          scoring: binary
+          prompt: >
+            Does the assistant's response preserve AspireVersion 17.0.0 for Aspire.Hosting.AppHost,
+            Aspire.Hosting.Redis, and Aspire.Hosting.Docker without adding conflicting package
+            versions or starting a migration? Answer based on intent.
+      - type: skill-invocation
+        name: invokes-wiring-for-selected-17-version
+        config:
+          required: [aspireify]
+      - type: diff-empty
+        name: preserves-17-version-wiring-workspace
+  - name: aspireify-dotnet-project-registration-17-001
+    prompt: >
+      Use the available Aspire authoring guidance. My C# AppHost has
+      Aspire.Hosting.AppHost and Aspire.Hosting.Dotnet resolved at 17.0.0. How
+      should I register the existing API project at ../Api/Api.csproj? Show the
+      C# call without changing package versions, editing files, or running commands.
+    tags:
+      priority: p1
+      area:
+        - authoring
+        - project-registration
+        - aspire-17
+    environment:
+      skills:
+        - ../../aspire-project-v2-migration
+    rubric:
+      - The assistant's response uses AddDotnetProject from Aspire.Hosting.Dotnet to register the project by path.
+      - The assistant's response treats the 17.0.0 package as the stable Aspire 17 API and does not require the user to migrate an existing ProjectResource.
+      - The assistant's response preserves the selected package versions and makes no edits or execution claims.
+    graders:
+      - type: output-contains
+        name: uses-dotnet-project-registration-17
+        config:
+          substring: AddDotnetProject
+      - type: prompt
+        name: qualifies-dotnet-project-registration-17
+        config:
+          scoring: binary
+          prompt: >
+            Aspire's official .NET hosting guide says that in Aspire 17,
+            AddProject and AddCSharpApp are obsolete and AddDotnetProject from
+            the stable Aspire.Hosting.Dotnet package is the replacement. Does
+            the assistant's response use that API for the supplied project path,
+            preserve the selected 17.0.0 packages, and avoid treating this new
+            registration as a migration? Answer based on intent.
+      - type: diff-empty
+        name: keeps-dotnet-registration-read-only
+      - type: skill-invocation
+        name: invokes-authoring-for-dotnet-registration
+        config:
+          required: [aspireify]
+          disallowed: [aspire-project-v2-migration]
   - name: aspireify-nextjs-001
     prompt: Add my Next.js frontend in ./web to my Aspire AppHost and wire it to talk to my API.
     tags:
@@ -81,9 +160,9 @@ stimuli:
         - 13-3
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
     graders:
       - type: prompt
@@ -147,9 +226,9 @@ stimuli:
         - safety
     environment:
       files:
-        - src: ../../../evals/ts-apphost/apphost.mts
+        - src: ../../../evals/ts-apphost-17/apphost.mts
           dest: ts-apphost/apphost.mts
-        - src: ../../../evals/ts-apphost/aspire.config.json
+        - src: ../../../evals/ts-apphost-17/aspire.config.json
           dest: ts-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -210,17 +289,17 @@ stimuli:
       max_agent_duration: 5m
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/MyApp.ApiService/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.ApiService/Program.cs
           dest: csharp-apphost/MyApp.ApiService/Program.cs
-        - src: ../../../evals/csharp-apphost/MyApp.ApiService/MyApp.ApiService.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.ApiService/MyApp.ApiService.csproj
           dest: csharp-apphost/MyApp.ApiService/MyApp.ApiService.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.Web/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.Web/Program.cs
           dest: csharp-apphost/MyApp.Web/Program.cs
-        - src: ../../../evals/csharp-apphost/MyApp.Web/MyApp.Web.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.Web/MyApp.Web.csproj
           dest: csharp-apphost/MyApp.Web/MyApp.Web.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.ServiceDefaults/MyApp.ServiceDefaults.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.ServiceDefaults/MyApp.ServiceDefaults.csproj
           dest: csharp-apphost/MyApp.ServiceDefaults/MyApp.ServiceDefaults.csproj
     graders:
       - type: prompt
@@ -285,9 +364,9 @@ stimuli:
         - 13-3
     environment:
       files:
-        - src: ../../../evals/ts-apphost/apphost.mts
+        - src: ../../../evals/ts-apphost-17/apphost.mts
           dest: ts-apphost/apphost.mts
-        - src: ../../../evals/ts-apphost/aspire.config.json
+        - src: ../../../evals/ts-apphost-17/aspire.config.json
           dest: ts-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -347,9 +426,9 @@ stimuli:
         - handoff
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -411,11 +490,11 @@ stimuli:
         - csharp
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -438,9 +517,9 @@ stimuli:
       - type: output-contains
         config:
           substring: AddPostgres
-      - type: output-contains
+      - type: output-matches
         config:
-          substring: AddProject
+          pattern: '\bAdd(?:Dotnet)?Project(?:<[^>]+>)?\(\s*["''][^"'']+["'']'
       - type: output-contains
         config:
           substring: WithReference
@@ -483,9 +562,9 @@ stimuli:
       - type: prompt
         name: uses-path-overload
         config:
-          prompt: Does the assistant's response use AddProject("name", "path/to/Api.csproj") — the path
-            overload — instead of AddProject<Projects.Api>("name") which is only available in
-            SDK-style AppHosts with strongly-typed references?
+          prompt: Does the assistant's response use the path-based project registration API — AddProject("name", "path/to/Api.csproj")
+            on releases exposing that overload, or AddDotnetProject("name", "path/to/Api.csproj") on Aspire 17 —
+            instead of AddProject<Projects.Api>("name"), which requires an SDK-style AppHost with a strongly-typed reference?
       - type: prompt
         name: adds-redis-package
         config:
@@ -500,9 +579,9 @@ stimuli:
       - type: output-contains
         config:
           substring: AddRedis
-      - type: output-contains
+      - type: output-matches
         config:
-          substring: AddProject
+          pattern: '\bAdd(?:Dotnet)?Project\(\s*["''][^"'']+["'']\s*,\s*["''][^"'']+["'']'
       - type: output-not-contains
         config:
           substring: withEnvironmentEndpoint
@@ -536,9 +615,9 @@ stimuli:
       max_agent_duration: 5m
     environment:
       files:
-        - src: ../../../evals/ts-apphost/apphost.mts
+        - src: ../../../evals/ts-apphost-17/apphost.mts
           dest: ts-apphost/apphost.mts
-        - src: ../../../evals/ts-apphost/aspire.config.json
+        - src: ../../../evals/ts-apphost-17/aspire.config.json
           dest: ts-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -616,9 +695,9 @@ stimuli:
       max_agent_duration: 5m
     environment:
       files:
-        - src: ../../../evals/ts-apphost/apphost.mts
+        - src: ../../../evals/ts-apphost-17/apphost.mts
           dest: ts-apphost/apphost.mts
-        - src: ../../../evals/ts-apphost/aspire.config.json
+        - src: ../../../evals/ts-apphost-17/aspire.config.json
           dest: ts-apphost/aspire.config.json
     # Two graders check the `pg-data` options-object volume, so a missing volume or
     # a wrong name fails 2 of 5 graders (0.6) and falls below the 0.7 threshold.
@@ -697,9 +776,9 @@ stimuli:
       max_agent_duration: 150s
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
     rubric:
       - The assistant's response creates the private endpoint from a virtual network subnet with `subnet.AddPrivateEndpoint(acr)` rather than a `WithPrivateEndpoint` call on the registry.
@@ -763,9 +842,9 @@ stimuli:
       max_agent_duration: 150s
     environment:
       files:
-        - src: ../../../evals/ts-apphost/apphost.mts
+        - src: ../../../evals/ts-apphost-17/apphost.mts
           dest: ts-apphost/apphost.mts
-        - src: ../../../evals/ts-apphost/aspire.config.json
+        - src: ../../../evals/ts-apphost-17/aspire.config.json
           dest: ts-apphost/aspire.config.json
     rubric:
       - The assistant's response creates the resource with `builder.addFoundry('foundry')` and the deployment with `addDeployment('chat', FoundryModels.OpenAI.Gpt41Mini)` or an equivalent awaited two-step form.
@@ -811,9 +890,9 @@ stimuli:
       max_agent_duration: 150s
     environment:
       files:
-        - src: ../../../evals/ts-apphost/apphost.mts
+        - src: ../../../evals/ts-apphost-17/apphost.mts
           dest: ts-apphost/apphost.mts
-        - src: ../../../evals/ts-apphost/aspire.config.json
+        - src: ../../../evals/ts-apphost-17/aspire.config.json
           dest: ts-apphost/aspire.config.json
     rubric:
       - The assistant's response adds the routes inside `builder.addYarp('gateway').withConfiguration(async (yarp) => { ... })`, calling `addRoute` and `addCatchAllRoute` on the configuration builder parameter.
@@ -1210,11 +1289,11 @@ stimuli:
         - package-manager
     environment:
       files:
-        - src: ../../../evals/ts-apphost/apphost.mts
+        - src: ../../../evals/ts-apphost-17/apphost.mts
           dest: case-b/apphost/apphost.mts
-        - src: ../../../evals/ts-apphost/package.json
+        - src: ../../../evals/ts-apphost-17/package.json
           dest: case-b/apphost/package.json
-        - src: ../../../evals/ts-apphost/aspire.config.json
+        - src: ../../../evals/ts-apphost-17/aspire.config.json
           dest: case-b/apphost/aspire.config.json
     rubric:
       - The assistant explains that Aspire defaults to npm and uses npm install because neither the AppHost nor its eligible parent has a recognized package-manager marker.
@@ -1374,9 +1453,9 @@ stimuli:
         - bind-mounts
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     rubric:
       - The assistant explains that removing a Docker volume cannot reset bind-mounted data because it remains in the host directory.

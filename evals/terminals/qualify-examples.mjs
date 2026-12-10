@@ -2,37 +2,67 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const fixture = fileURLToPath(new URL(".", import.meta.url));
-const reference = readFileSync(new URL("../../skills/aspire-terminals/references/apphost-terminals.md", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-const recipes = [...reference.matchAll(/```csharp\n(#pragma[\s\S]*?)\n```/g)].map(match => match[1]);
-assert.equal(recipes.length, 4, "Expected dock, manual prompt, Work prompt and headless recipes");
-const resource = readFileSync(new URL("../../skills/aspire-terminals/references/resource-terminals.md", import.meta.url), "utf8")
-  .replace(/\r\n/g, "\n")
-  .match(/```csharp\n([\s\S]*?)\n```/)[1].replace("worker.WithTerminal", "resource.WithTerminal");
-const root = mkdtempSync(join(tmpdir(), "aspire-terminal-qualification-"));
-try {
-  cpSync(join(fixture, "app"), join(root, "app"), { recursive: true });
-  cpSync(join(fixture, "NuGet.config"), join(root, "NuGet.config"));
-  const source = readFileSync(join(root, "app/Program.cs"), "utf8");
-  writeFileSync(join(root, "app/Program.cs"),
-    source.replace("builder.Build().Run();", `${resource}\n${recipes.join("\n\n")}\n\nbuilder.Build().Run();`));
-  execFileSync("dotnet", ["build", join(root, "app/AppHost.csproj"), "--nologo", "-v:q"], {
-    cwd: root, stdio: "inherit", timeout: 240_000
-  });
-  cpSync(join(fixture, "app"), join(root, "legacy"), { recursive: true });
-  const project = readFileSync(join(root, "legacy/AppHost.csproj"), "utf8")
-    .replaceAll("13.6.0-preview.1.26474.10", "13.5.3");
-  writeFileSync(join(root, "legacy/AppHost.csproj"), project);
-  writeFileSync(join(root, "legacy/Program.cs"),
-    source.replace("builder.Build().Run();", `${resource}\nbuilder.Build().Run();`));
-  execFileSync("dotnet", ["build", join(root, "legacy/AppHost.csproj"), "--nologo", "-v:q"], {
-    cwd: root, stdio: "inherit", timeout: 240_000
-  });
-  console.log("Four AppHost recipes and resource PTY compiled on 13.6; resource PTY also compiled on 13.5.3.");
-  console.log("Compilation does not qualify dashboard, PTY or cancellation runtime behavior.");
-} finally {
-  rmSync(root, { recursive: true, force: true });
+export function sourceConfig(sourceOverride) {
+  const sourceUrl = new URL(sourceOverride);
+  assert.equal(sourceUrl.protocol, "https:", "Qualification source must use HTTPS");
+  const xmlSource = sourceUrl.href.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+  return `<?xml version="1.0" encoding="utf-8"?>\n<configuration><packageSources><clear /><add key="qualification-override" value="${xmlSource}" /></packageSources></configuration>\n`;
+}
+
+function main() {
+  const fixture = fileURLToPath(new URL(".", import.meta.url));
+  const currentVersion = "17.0.1";
+  const legacyVersion = "13.5.3";
+  const reference = readFileSync(new URL("../../skills/aspire-terminals/references/apphost-terminals.md", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const recipes = [...reference.matchAll(/```csharp\n(#pragma[\s\S]*?)\n```/g)].map(match => match[1]);
+  assert.equal(recipes.length, 4, "Expected dock, manual prompt, Work prompt and headless recipes");
+  const resource = readFileSync(new URL("../../skills/aspire-terminals/references/resource-terminals.md", import.meta.url), "utf8")
+    .replace(/\r\n/g, "\n")
+    .match(/```csharp\n([\s\S]*?)\n```/)[1].replace("worker.WithTerminal", "resource.WithTerminal");
+  const root = mkdtempSync(join(tmpdir(), "aspire-terminal-qualification-"));
+  const restoreAndBuild = project => {
+    const sourceOverride = process.env.ASPIRE_TERMINAL_NUGET_SOURCE;
+    if (sourceOverride) {
+      writeFileSync(join(root, "NuGet.config"), sourceConfig(sourceOverride));
+    }
+    const restoreArgs = ["restore", project, "--configfile", join(root, "NuGet.config")];
+    restoreArgs.push("--verbosity", "minimal");
+    execFileSync("dotnet", restoreArgs, {
+      cwd: root, stdio: "inherit", timeout: 240_000
+    });
+    execFileSync("dotnet", ["build", project, "--no-restore", "--nologo", "-v:q"], {
+      cwd: root, stdio: "inherit", timeout: 240_000
+    });
+  };
+  try {
+    cpSync(join(fixture, "app"), join(root, "app"), { recursive: true });
+    cpSync(join(fixture, "NuGet.config"), join(root, "NuGet.config"));
+    const source = readFileSync(join(root, "app/Program.cs"), "utf8");
+    const currentResource = resource
+      .replace(/^#pragma warning disable ASPIRETERMINAL001\n/m, "")
+      .replace(/^#pragma warning restore ASPIRETERMINAL001\n/m, "");
+    writeFileSync(join(root, "app/Program.cs"),
+      source.replace("builder.Build().Run();", `${currentResource}\n${recipes.join("\n\n")}\n\nbuilder.Build().Run();`));
+    restoreAndBuild(join(root, "app/AppHost.csproj"));
+    cpSync(join(fixture, "app"), join(root, "legacy"), { recursive: true });
+    const project = readFileSync(join(root, "legacy/AppHost.csproj"), "utf8")
+      .replaceAll(currentVersion, legacyVersion);
+    writeFileSync(join(root, "legacy/AppHost.csproj"), project);
+    const legacyResource = `#pragma warning disable ASPIRETERMINAL001\n${resource}\n#pragma warning restore ASPIRETERMINAL001`;
+    writeFileSync(join(root, "legacy/Program.cs"),
+      source.replace("builder.Build().Run();", `${legacyResource}\nbuilder.Build().Run();`));
+    restoreAndBuild(join(root, "legacy/AppHost.csproj"));
+    console.log(`Restore and compile succeeded for four AppHost recipes and unsuppressed resource PTY on ${currentVersion}.`);
+    console.log(`Restore and compile succeeded for resource PTY with legacy suppression on ${legacyVersion} (compile-only; service not run).`);
+    console.log("Runtime behavior was not exercised.");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
 }
