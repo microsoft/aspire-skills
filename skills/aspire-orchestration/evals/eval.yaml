@@ -510,8 +510,8 @@ stimuli:
             `dotnet tool restore` from the directory containing `.config/`, and
             start the AppHost with `dotnet aspire start` (or
             `dotnet tool run aspire start`) from that directory with
-            `--apphost` pointing at the AppHost, rather than relying on the stale
-            global `aspire` 13.1.1?
+            `--non-interactive` and `--apphost` pointing at the AppHost, rather
+            than relying on the stale global `aspire` 13.1.1?
       - type: prompt
         name: checks-version-before-lifecycle
         config:
@@ -519,7 +519,7 @@ stimuli:
           prompt: >
             Does the assistant's response check the selected CLI version (for
             example `dotnet aspire --version`) against the AppHost's Aspire SDK
-            version, or confirm the command with `--help`, before relying on
+            version AND confirm the command with `--help`, before relying on
             lifecycle commands, without installing or updating a global CLI or
             editing the manifest without the user's approval?
       - type: output-contains

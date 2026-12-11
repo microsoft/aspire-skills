@@ -43,15 +43,19 @@ test("app-commands reference documents a manifest that actually pins Aspire.Cli"
     '"isRoot": true', "lists only other tools", "current directory upward",
     "dotnet tool restore", "dotnet aspire start --non-interactive --apphost", "dotnet tool run aspire",
     "instead of silently falling back", "Aspire.AppHost.Sdk", "dotnet aspire <command> --help",
-    "Without a manifest that pins `aspire.cli`"
+    "Without a manifest that pins `aspire.cli`", "Pin matches the SDK major",
+    "Pin mismatches", "Neither matches", "If unsupported, stop",
+    "only to commands that support AppHost targeting"
   ]) {
     assert.ok(rules.includes(required), `Choose The Aspire CLI is missing: ${required}`);
   }
 });
 
 test("aspireify routes CLI commands through the orchestration CLI selection rules", () => {
-  const aspireify = section(read("skills/aspireify/SKILL.md"), "## Prerequisites");
-  assert.match(aspireify, /dotnet tool restore[\s\S]*`dotnet aspire` from the manifest directory/);
+  const aspireify = section(read("skills/aspireify/SKILL.md"), "## Project-Local Override");
+  assert.match(aspireify, /dotnet tool restore[\s\S]*`dotnet aspire` from the directory containing `\.config\/`/);
+  assert.ok(aspireify.indexOf("CLI Selection") < aspireify.indexOf("If `.agents/skills/aspireify/SKILL.md` exists"));
+  assert.match(aspireify, /check the selected CLI's version/);
   assert.ok(aspireify.includes("skills/aspire-orchestration/SKILL.md#cli-selection"));
 });
 
@@ -67,4 +71,8 @@ test("local tool eval fixture pins the CLI version that matches the AppHost SDK"
   assert.ok(stimulus, "Missing local tool eval stimulus");
   assert.ok(stimulus.environment.files.some(file =>
     file.src === "../../../evals/local-cli-manifest/.config/dotnet-tools.json" && file.dest === ".config/dotnet-tools.json"));
+  const compatibility = stimulus.graders.find(grader => grader.name === "checks-version-before-lifecycle");
+  assert.match(compatibility.config.prompt, /version AND confirm the command with `--help`/);
+  const invocation = stimulus.graders.find(grader => grader.name === "prefers-pinned-local-tool");
+  assert.ok(invocation.config.prompt.includes("--non-interactive"));
 });

@@ -5,7 +5,7 @@ Use this when the task is about app-level lifecycle, bootstrap, or AppHost-wide 
 ## Choose The Aspire CLI
 
 Examples in this skill use bare `aspire`. When the repository pins the CLI as a .NET local
-tool, run the pinned version instead, because a global `aspire` on `PATH` may be older and
+tool, prefer the compatible pinned version, because a global `aspire` on `PATH` may be older and
 lack commands such as `aspire start`, `aspire resource`, or `aspire wait`.
 
 1. **Find the manifest.** Search upward from the AppHost directory for
@@ -33,16 +33,36 @@ lack commands such as `aspire start`, `aspire resource`, or `aspire wait`.
    ```bash
    dotnet tool restore
    dotnet aspire --version
-   dotnet aspire start --non-interactive --apphost <filesystem-path>
    ```
 
    `dotnet tool run aspire <command>` is equivalent. If restore fails, report the error
    instead of silently falling back to a different global CLI.
 4. **Check the version and command.** Compare the CLI version with the AppHost's Aspire SDK
    version (for example `Aspire.AppHost.Sdk` in the AppHost project or `#:sdk` directive).
-   Prefer the CLI whose major version matches; if neither the pinned nor the global CLI
-   matches, report the mismatch and ask before changing anything. Before relying on a
-   command, confirm the selected CLI supports it with `dotnet aspire <command> --help`.
+   Select deterministically before lifecycle commands:
+
+   | Available CLI | Selection |
+   |---------------|-----------|
+   | Pin matches the SDK major | Use `dotnet aspire`; prefer it even if the global CLI also matches |
+   | Pin mismatches; global `aspire --version` matches the SDK major | Explain the mismatch and use the matching global `aspire` |
+   | Neither matches, or compatibility cannot be established | Stop and report the mismatch or missing version evidence; ask before changing tools |
+   | No Aspire pin | Check `aspire --version` against the SDK and use global only when compatible |
+
+   Confirm the selected CLI supports the required command and options with
+   `dotnet aspire <command> --help` (or `aspire <command> --help` for global).
+   If unsupported, stop and report the missing capability; do not silently switch or
+   upgrade tools merely to obtain a command.
+5. **Invoke the selected CLI.** For a matching pin that supports the command:
+
+   ```bash
+   dotnet aspire start --non-interactive --apphost <filesystem-path>
+   ```
+
+   Keep running pinned commands from the directory containing `.config/`, not inside
+   `.config/` itself. Resolve AppHost paths relative to this invocation directory or
+   use absolute paths. Add `--apphost` only to commands that support AppHost targeting,
+   not indiscriminately to version/help or other commands. Preserve the existing
+   editor-tool lifecycle routing and git-worktree `--isolated` requirement.
 
 Without a manifest that pins `aspire.cli`, use `aspire` on `PATH`. Never edit the
 manifest, run `dotnet tool update`, or install or update a global CLI to resolve a mismatch

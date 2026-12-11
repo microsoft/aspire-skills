@@ -44,17 +44,24 @@ A repository can pin the Aspire CLI as a .NET local tool. A stale global `aspire
 can then shadow the version the AppHost expects. Before CLI commands:
 
 1. Search upward from the AppHost directory for `.config/dotnet-tools.json` or
-   `dotnet-tools.json`. It pins the CLI only if `tools` has an `aspire.cli` entry with a
-   `version` and an `aspire` command.
-2. From that manifest's directory, run `dotnet tool restore`, then run every command there
-   as `dotnet aspire <command>`, passing `--apphost <filesystem-path>`.
-3. Compare `dotnet aspire --version` with the AppHost's Aspire SDK version and prefer the CLI
-   whose major version matches. Confirm an unfamiliar command with
-   `dotnet aspire <command> --help` before relying on it.
+   `dotnet-tools.json`, stopping at `isRoot: true`. It pins the CLI only if `tools`
+   has an `aspire.cli` entry (case-insensitive) with a `version` and an `aspire` command.
+2. From that manifest's directory (the directory containing `.config/` for the usual
+   layout), run `dotnet tool restore`, then check `dotnet aspire --version`.
+   Report restore failures; do not silently fall back.
+3. Compare the CLI major version with the AppHost's Aspire SDK version. Prefer the
+   matching pin. If the pin mismatches, check `aspire --version`; use the global CLI
+   only if it matches, explaining the selection. If neither matches, stop and report
+   the mismatch. Without a pin, check the global version before lifecycle commands.
+4. Confirm the selected CLI supports the required command and options with
+   `dotnet aspire <command> --help` (or `aspire <command> --help` for global).
+   If unsupported, stop and report it. Run pinned commands from the manifest directory;
+   pass `--apphost <filesystem-path>` only for commands that support AppHost targeting.
 
 Without such a manifest, use `aspire` on `PATH`. Never edit the manifest or install or update
 a global CLI to resolve a mismatch without approval. Examples here use bare `aspire`;
-substitute `dotnet aspire` when the manifest pins the CLI. See
+substitute `dotnet aspire` when the pinned CLI is selected. Editor-tool lifecycle
+routing and worktree isolation still apply. See
 [app-commands.md](references/app-commands.md#choose-the-aspire-cli).
 
 ## Detection
