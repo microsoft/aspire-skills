@@ -71,7 +71,9 @@ either or claiming they happened: report failure and stop, or on success inspect
 resolved capabilities read-only within the user's permitted scope, with separately
 approved disposable probing if Dotnet is absent. If the user permits restore only,
 leave capability inspection pending. Neither outcome authorizes an in-place
-integration addition or execution of a disposable probe.
+integration addition or execution of a disposable probe. Unless the restore is
+already approved, end the offline plan by asking directly whether the user
+approves that restore; describing the gate alone is not a request.
 
 ### Bounded polyglot capability probe
 
@@ -134,8 +136,8 @@ not only cache and generated SDK writes.
   other APIs required by the selected resources. A successful restore alone is
   not capability proof. Record the resolved versions and declaration evidence.
 - Do not copy probe changes back. Clean up only the task-owned copy as approved,
-  then present the exact application resource/file/package plan for migration-edit
-  approval. Approval for preparation-time integration-host execution never
+  then return to **Classify and propose** for the exact migration plan and edit
+  approval check. Approval for preparation-time integration-host execution never
   authorizes starting application resources or publishing.
 
 At either restore failure, report the command, exit code and actual diagnostic,

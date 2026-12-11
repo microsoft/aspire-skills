@@ -27,6 +27,8 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   Disposable probes must isolate effective configuration and local integration builds.
   Assessments identify metadata overrides and their source paths; approved edits
   retain existing resource bindings and fluent statements.
+- Project v2 migration shows the plan and honors explicit advance approval for
+  edits within its scope.
 - The AppHosts canvas recognizes running workspace AppHosts on Windows when the
   session folder uses the `\\?\` long-path prefix.
 - Reduced repeated `aspire ls` calls from the AppHosts canvas. On Linux, AppHosts

@@ -1,8 +1,8 @@
 # Project v2 migration evaluations
 
 These fixtures are **legacy inputs**, not hand-written successful agent outputs.
-The migration spec loads all eight sibling skills and contains 21 read-only cases
-and seven actual-edit cases.
+The migration spec loads all sibling skills and covers both read-only
+assessments and actual edits.
 
 ## Source and approval gates
 
@@ -24,8 +24,11 @@ No-edit cases require an empty captured diff. Actual-edit cases use a hidden
 program grader that reconstructs the baseline by reverse-applying Vally's captured
 diff to the actual final workspace. It checks the complete file boundary, each
 selected resource/path/profile, package ownership, retained references, other
-fluent behavior, and bounded experimental diagnostics. The full C# case also
-requires an empty second-turn reassessment diff.
+fluent behavior, and bounded experimental diagnostics. The full C# case uses
+scoped advance approval and requires an empty second-turn reassessment diff.
+A read-only control covers missing approval. The uncovered project-reference
+cleanup case requires an empty first-turn diff and a direct approval request,
+then applies the full C# edit contract after the second-turn approval.
 
 `scripts/project-v2-edit-contract.mjs` is intentionally fixture-specific, not a
 general C#/TypeScript parser. Its offline mutation tests are negative controls for
@@ -63,9 +66,9 @@ The separate `clientpublish` Dockerfile annotation remains unchanged.
 | File app | Preserve `PublishAot=true`, runtime environment, and publishing options |
 | EF/Blazor | Retain EF metadata/operation ownership and client configuration; handle the new EF overload's `ASPIREPROJECTS001`; require explicit approval of resolved gateway framework/base/user changes; remove only the obsolete gateway Dockerfile-image mutation while preserving SDK container options |
 | Assessment/routing | No implicit edits, upgrades, or missing-capability workarounds; ordinary wiring routes to `aspireify` |
-| Fresh polyglot bootstrap | Normal generated-state absence; bounded unchanged-AppHost restore approval; separately approved pinned disposable add/restore probe; return to exact migration-edit approval; honest upstream restore-failure reporting |
+| Fresh polyglot bootstrap | Normal generated-state absence; separate approval for bounded unchanged-AppHost restore and pinned disposable add/restore probe; return to the exact migration plan; honest upstream restore-failure reporting |
 
-The six bootstrap cases are offline decision/command-planning stimuli with
+The bootstrap cases are offline decision/command-planning stimuli with
 empty-diff and no-command trace guards. Reported restore/probe results are inputs,
 not executed installation evidence. These cases do not qualify a real Aspire
 restore or reproduce the upstream SourceLink SHA-256 failure.
