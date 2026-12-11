@@ -247,8 +247,11 @@ If a step is blocked, open only the reference for that step; do not preload them
 Use the [scan checklist](references/scan-and-propose.md#scan-checklist) to find
 runnable projects, compose infrastructure, configuration consumers and endpoints.
 Include significant HTTPS APIs, WebSocket streams and SDK-selected dependencies.
-Record purpose, configuration key/source (no secret values), lifecycle ownership
-and explicit versus dynamic endpoint selection using the reference's inventory fields.
+Record purpose, configuration key/source, lifecycle ownership and explicit versus
+dynamic endpoint selection using the reference's inventory fields. Key names are
+not secrets: name every key exactly, including credential fallback keys in config
+files, with the file or variable it comes from, and withhold only the values. Note
+the retry and reconnect behavior the client already owns so the proposal preserves it.
 
 ### 2. Propose
 
