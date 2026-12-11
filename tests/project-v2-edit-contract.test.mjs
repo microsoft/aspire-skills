@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,8 +121,9 @@ function mutateBlazor(root, removeLegacyMutation = true) {
 test("every edit case has a program contract and every assessment is no-edit", () => {
   const spec = parse(readFileSync(new URL("../skills/aspire-project-v2-migration/evals/eval.yaml", import.meta.url), "utf8"));
   assert.equal(spec.scoring.threshold, 1);
-  assert.equal(spec.environment.skills.length, 8);
-  assert.ok(spec.environment.skills.includes("../../aspire-terminals"));
+  const shipped = readdirSync(new URL("../skills/", import.meta.url), { withFileTypes: true })
+    .filter(entry => entry.isDirectory()).map(entry => `../../${entry.name}`).sort();
+  assert.deepEqual([...spec.environment.skills].sort(), shipped);
   for (const caseName of Object.keys(editCases)) {
     const stimuli = spec.stimuli.filter(stimulus => stimulus.tags?.integration === caseName);
     assert.equal(stimuli.length, 1, `Missing or duplicated edit case: ${caseName}`);

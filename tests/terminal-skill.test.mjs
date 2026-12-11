@@ -65,7 +65,9 @@ test("edit grading rejects prose, unrelated edits and dangerous lifetime mutatio
 });
 
 test("terminal evals use real activation and actual-edit graders, with all routing candidates", () => {
-  assert.equal(spec.environment.skills.length, 8);
+  const shipped = readdirSync(new URL("../skills/", import.meta.url), { withFileTypes: true })
+    .filter(entry => entry.isDirectory()).map(entry => `../../${entry.name}`).sort();
+  assert.deepEqual([...spec.environment.skills].sort(), shipped);
   for (const stimulus of spec.stimuli) {
     assert.ok(stimulus.graders.some(grader => grader.type === "skill-invocation"), stimulus.name);
     if (stimulus.tags.area === "actual-edit") {
