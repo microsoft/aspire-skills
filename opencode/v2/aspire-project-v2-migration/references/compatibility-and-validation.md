@@ -71,7 +71,9 @@ either or claiming they happened: report failure and stop, or on success inspect
 resolved capabilities read-only within the user's permitted scope, with separately
 approved disposable probing if Dotnet is absent. If the user permits restore only,
 leave capability inspection pending. Neither outcome authorizes an in-place
-integration addition or execution of a disposable probe.
+integration addition or execution of a disposable probe. Unless the restore is
+already approved, end the offline plan by asking directly whether the user
+approves that restore; describing the gate alone is not a request.
 
 ### Bounded polyglot capability probe
 
