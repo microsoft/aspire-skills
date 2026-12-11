@@ -6,11 +6,12 @@ description: >-
   docked terminals, terminal prompts, PromptTerminalAsync, TerminalPlacement,
   AspireTerminalKey, WithRepl, withRepl, aspire terminal ps/attach/tape play,
   VHS tapes for Aspire, terminal screen/input automation, or navigating between
-  the dashboard Terminal and Console logs views for an interactive resource.
+  the dashboard Terminal and Console logs views.
   DO NOT USE FOR: generic shell commands, ordinary AppHost resource wiring
-  (aspireify), start/stop/wait (aspire-orchestration), retrieving or investigating
-  console logs, traces, or browser telemetry (aspire-monitoring), deployment
-  (aspire-deployment), or nonterminal Interaction Service prompts (aspireify).
+  (aspireify), start/stop/wait (aspire-orchestration), showing, retrieving or investigating
+  console logs, traces, or browser telemetry (aspire-monitoring), even for an
+  interactive or terminal-enabled resource, deployment (aspire-deployment), or
+  nonterminal Interaction Service prompts (aspireify).
   INVOKES: Aspire docs/API lookup, AppHost edits, Aspire terminal CLI;
   aspire-orchestration for lifecycle validation.
   FOR SINGLE OPERATIONS: Choose the terminal owner and lifetime first, then read
