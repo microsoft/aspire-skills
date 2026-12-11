@@ -30,7 +30,9 @@ This skill first applies to AppHosts targeting **Aspire 13.6 or newer**.
 > assessment, not edits. Present the exact per-resource and per-file plan before
 > editing. Explicit advance approval counts for edits within its stated scope.
 > Approval for AppHost source and package references does not cover application
-> code, project-reference cleanup, preparation, or validation.
+> code, project-reference cleanup, preparation, or validation. Asking for a change
+> is not approving it: work the request names outside the stated approval stays
+> unapproved.
 
 ## Hard gates
 
@@ -112,7 +114,8 @@ before requesting restore approval.
 1. Request bounded preparation approval for restoring the **unchanged exact AppHost once**.
    Include npm integration-host program execution and its runtime effects, or
    require verified isolation, before restore or probe.
-   Keep the assessment read-only while waiting.
+   Ask directly whether the user approves that restore; stating that approval
+   is needed is not a request. Keep the assessment read-only while waiting.
 2. After approval, run that exact restore once. If it fails, stop and include
    the exact command, working directory, exit code, and actual diagnostic in
    your response.
@@ -180,10 +183,12 @@ retention plus owned publishing-policy review. Never end with only API-edit
 approval while the gateway is still decision-required.
 
 If explicit approval covers every planned edit, proceed without asking again.
-If any planned edit is outside the approved scope, stop before making any edits.
-Explicitly ask for approval of the uncovered changes, using the host's
-user-question tool when available, and wait for the answer. An unavailable
-user is not approval.
+If any planned edit is outside the approved scope, or nothing was approved, stop
+before making any edits, including the covered ones. End the assessment with an
+actual approval request for the uncovered changes, not just a description of
+what approval would mean. Use the host's user-question tool when available;
+otherwise ask directly whether the user approves those listed changes. Wait for
+the answer. An unavailable user is not approval.
 
 After approval, capture the legacy behavior in a disposable copy when validation
 is authorized and feasible. Use the same qualified toolchain before and after;
@@ -226,7 +231,8 @@ language-specific mappings.
 
 Remove an AppHost `ProjectReference` or `#:project` only when the user approved
 that cleanup, the edge exists exclusively for migrated resources, and no
-generated metadata consumer remains. Retain:
+generated metadata consumer remains. A request to remove the references is not
+approval of the cleanup. Retain:
 
 - code/library references and service-to-library references;
 - edges used by unmigrated resources, EF migration metadata, Blazor WASM metadata,

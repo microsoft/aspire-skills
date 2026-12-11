@@ -58,7 +58,7 @@
     },
     {
       "name": "aspire-project-v2-migration",
-      "version": "sha512-52e32bbb7f8b547ac90baff835421cd4991f702f4856aa7974ae0a5888b2bde23e2769e5401498c5e145d403921bfcc791ff880bda41477f2860f3dc8aecc33f",
+      "version": "sha512-1b8f3c7b636ed87fda3c6d88b044782e6b38b24f96498de26633d147edc970dff40799969dc4b11a156e6452f7ac73ca6faf66e3b5a8d76b779b32e9c0824da2",
       "files": [
         "SKILL.md",
         "references/compatibility-and-validation.md",

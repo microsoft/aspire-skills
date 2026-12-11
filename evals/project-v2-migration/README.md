@@ -26,7 +26,9 @@ diff to the actual final workspace. It checks the complete file boundary, each
 selected resource/path/profile, package ownership, retained references, other
 fluent behavior, and bounded experimental diagnostics. The full C# case uses
 scoped advance approval and requires an empty second-turn reassessment diff.
-Read-only controls cover missing approval and uncovered project-reference cleanup.
+A read-only control covers missing approval. The uncovered project-reference
+cleanup case requires an empty first-turn diff and a direct approval request,
+then applies the full C# edit contract after the second-turn approval.
 
 `scripts/project-v2-edit-contract.mjs` is intentionally fixture-specific, not a
 general C#/TypeScript parser. Its offline mutation tests are negative controls for
