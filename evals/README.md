@@ -66,7 +66,7 @@ Eval-level `environment.skills` is **union-merged** into every stimulus, so you 
 **Hybrid loading convention used here:**
 
 - **Capability specs** load the skill under test **plus its transitive in-repo dependencies** (whatever its `SKILL.md` `INVOKES:`). E.g. `aspireify` loads `aspireify` + `aspire-orchestration` because it validates wiring by running `aspire start`.
-- **Router, migration and terminal routing stimuli** load all **eight skills** so specialists compete with real siblings. Legacy capability specs retain narrower sets, including the terminal specialist where a handoff is supported.
+- **Migration and terminal routing stimuli** load all **seven skills** so specialists compete with real siblings. Legacy capability specs retain narrower sets, including the terminal specialist where a handoff is supported.
 
 Terminal evaluations combine read-only decisions with actual C# dock/prompt/headless
 and resource edits. Their program grader inspects the captured diff and edited
@@ -77,28 +77,19 @@ behavior; record the exact qualified build and any unperformed runtime checks.
 
 **Activation assertions:** use a `skill-invocation` grader with `config.required` / `config.disallowed` to assert which skills the agent actually invoked. Vally 0.16.0 no longer accepts `constraints.expect_skills` / `constraints.reject_skills`.
 
-### Router entry and read-only assessments
+### Direct skill selection and read-only assessments
 
-The router suite requires `aspire` for explicit router requests, broad CLI
-overviews and project-local agent guidance. Clear single-domain requests instead
-require the actual owning specialist; entering through `aspire` first is optional.
-Naming the right skill without loading it is not sufficient. Deployed diagnostics
-may enter through either the router's Azure handoff or the monitoring bridge;
-`grade-routing-entry.mjs` checks Vally's normalized `skill_activation` events for
-that alternative, not words in the response.
+Require the owning skill for clear single-domain requests. Naming the skill
+without loading it is not sufficient. Use `disallowed` when a neighboring
+skill's activation would blur an ownership boundary.
 
 The Copilot SDK eval harness exposes the available skills but does not inject the
 host runtime's mandatory "invoke a matching skill before acting" policy. Positive
-routing stimuli therefore start with the same neutral instruction to invoke the
-matching available Aspire skill or skills. The instruction never names the expected
-owner, so the evaluation still measures owner selection and router handoff rather
-than parroting a requested skill name. Negative cases omit it.
+routing stimuli can mirror that policy with a neutral instruction to invoke the
+matching available Aspire skill or skills without naming the expected owner.
+Negative cases omit it.
 
-The router spec deliberately uses `gpt-5.6-sol` instead of the legacy capability
-specs' `gpt-5-mini` executor so single-trial PR gates can enforce owner activation
-without naming the owner in prompts. This increases router-suite cost, but avoids
-weakening policy checks to accommodate small-model routing variance.
-The terminal suite uses the same executor for exact experimental APIs and real
+The terminal suite uses `gpt-5.6-sol` for exact experimental APIs and real
 activation: initial `gpt-5-mini` trials invented dock APIs or skipped invocation.
 The orchestration and Aspireify suites also use `gpt-5.6-sol`: their Actions
 executor rejected `gpt-5-mini` as unavailable before any trials could execute.
@@ -174,7 +165,7 @@ The `with-skills` − `no-skills` pass-rate delta is the measured lift. The expe
 | Run p0 + p1 across all skills | `vally eval --suite ci-gate` |
 | Run full nightly suite | `vally eval --suite nightly` |
 | Run one skill | `vally eval --eval-spec skills/aspire-deployment/evals/eval.yaml` |
-| Run one stimulus by tag | `vally eval --eval-spec skills/aspire/evals/eval.yaml --tag area=routing` |
+| Run one skill's routing cases | `vally eval --eval-spec skills/aspire-init/evals/eval.yaml --tag area=routing` |
 | Run the skill-lift baseline experiment | `vally experiment run skill-lift.experiment.yaml --output-dir ./results` |
 | Plan the experiment (no model calls) | `vally experiment run skill-lift.experiment.yaml --dry-run` |
 | Save PR-gate results for one spec | `vally eval --eval-spec skills/<skill>/evals/eval.yaml --tag priority=p0,p1 --output-dir ./results` |
@@ -232,15 +223,13 @@ Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher co
 
 | Skill | Task stimuli | Routing stimuli | Focus |
 |-------|--------------|-----------------|-------|
-| `aspire` (router) | 6 | 24 | Routing precision to sub-skills; preserve selected release family |
-| `aspire-init` | 11 | 16 | Skeleton drop, `aspire new` / `aspire init` decision, aspireify handoff |
+| `aspire-init` | 13 | 17 | Skeleton drop, `aspire new` / `aspire init` decision, agent setup and MCP opt-in |
 | `aspireify` | 22 | 20 | AppHost wiring (C# / file-based C# / TS / Go), package-channel gates, package-manager resolution, validation, never edit `.aspire/modules/` |
 | `aspire-orchestration` | 38 | 24 | Lifecycle tools, Go toolchain doctor checks, file lock recovery, whole-app `aspire wait --all`, `--include-hidden`, `aspire update --self` |
 | `aspire-deployment` | 11 | 22 | Multi-target deploy, `aspire destroy`, JS publishing, pipeline previews |
-| `aspire-monitoring` | 8 | 23 | Diagnostics bridge, standalone dashboard, browser logs, `--include-hidden` |
+| `aspire-monitoring` | 7 | 22 | Local diagnosis, telemetry export, deployed telemetry, standalone dashboard, browser logs |
 | `aspire-project-v2-migration` | 16 | 6 | Approval/capability stops, bounded actual edits, idempotence, and explicit migration intent |
 | `aspire-terminals` | 10 | 2 | Resource PTYs, headless prompts, output contracts, and session lifetime |
-| **Total** | **120** | **137** | **257 stimuli** |
 
 Routing counts include `routing` in either a scalar or array `area` tag.
 
@@ -322,8 +311,8 @@ vally lint skills
 shopt -s globstar
 for spec in skills/*/evals/**/eval.yaml; do vally lint --eval-spec "$spec"; done
 
-# Run just the p0 routing stimuli for the router skill (~2 minutes, ~150k tokens)
-vally eval --eval-spec skills/aspire/evals/eval.yaml --tag priority=p0 --tag area=routing
+# Run just the routing stimuli for the initialization skill
+vally eval --eval-spec skills/aspire-init/evals/eval.yaml --tag area=routing
 ```
 
 ## CI integration
@@ -410,11 +399,7 @@ After a run that wrote `--output-dir ./results`, look at:
 
 Common failure modes to grep for:
 
-- **`skill-invocation` grader failed but the agent did invoke a skill** — the grader's `required: [...]` list is an exact match. If the agent picked a sibling skill (e.g. `aspire-orchestration` instead of `aspire`), that counts as a miss. Tune `required` to the set of acceptable skills, or switch to a `prompt` grader if "any of these N skills is fine" is the real intent.
+- **`skill-invocation` grader failed but the agent did invoke a skill** — every skill in `required` must be invoked. Selecting a sibling instead counts as a miss.
 - **`output-contains` failed despite the substring being in the output** — vally's substring grader is case-sensitive by default. Either lowercase the expected substring or set `case_sensitive: false` in the grader config.
 - **`Timeout after Nms waiting for session.idle` while the agent is still doing useful work** — raise `defaults.timeout` or the per-stimulus timeout. Long-form authoring stimuli routinely need 90–120 s.
 - **`Timeout after Nms waiting for session.idle` after the last tool already completed** — treat it as a transient executor stall, not evidence that the stimulus needs a longer timeout. Reproduce the PR policy with `--runs 1 --max-retries 2`; repeated-run nightly plans intentionally remain non-retryable.
-
-The read-only router suite uses a 180-second hard timeout and 150-second agent budget:
-225 successful historical router trials completed in under 90 seconds, so this leaves
-headroom while making a stalled session retry much sooner than the previous 600-second wait.

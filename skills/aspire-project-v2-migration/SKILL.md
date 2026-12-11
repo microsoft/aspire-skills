@@ -8,10 +8,10 @@ description: >-
   addCSharpApp, or AddBlazorGateway resources to Project v2; migrate
   ProjectResource to DotnetProjectResource; clean up the resulting obsolete
   AppHost ProjectReference edges.
-  DO NOT USE FOR: upgrading Aspire versions, creating/wiring a new AppHost,
-  Azure Functions migration, generic source modernization, ordinary C# resource
-  wiring or adding a new AddProject resource (use aspireify), publishing,
-  or build/lifecycle diagnostics.
+  DO NOT USE FOR: upgrading Aspire or migrating legacy `apphost.ts` (aspire-orchestration),
+  creating a new AppHost, Azure Functions migration, generic source modernization,
+  ordinary C# resource wiring or adding a new AddProject resource (use aspireify),
+  publishing, or build/lifecycle diagnostics.
   INVOKES: Aspire docs/API lookup, aspire add/restore/start/wait, AppHost and package edits.
   FOR SINGLE OPERATIONS: Assess first; never edit from a generic migration request alone.
 license: MIT

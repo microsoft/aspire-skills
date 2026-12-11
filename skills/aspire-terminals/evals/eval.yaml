@@ -12,7 +12,6 @@ defaults:
 scoring: { threshold: 1.0 }
 environment:
   skills:
-    - ../../aspire
     - ../../aspire-init
     - ../../aspireify
     - ../../aspire-project-v2-migration

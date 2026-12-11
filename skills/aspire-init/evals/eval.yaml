@@ -1,7 +1,6 @@
 name: aspire-init-eval
-description: "Evaluates the aspire-init skill for correct first-run guidance: choosing between
-  `aspire new` and `aspire init`, dropping the skeleton, handing off to `aspireify` for wiring, and
-  never re-initializing a repo that already has an AppHost."
+description: "Evaluates `aspire new` vs `aspire init`, handoff to `aspireify` for wiring,
+  avoiding re-initialization, and standalone Aspire agent setup."
 version: "1.0"
 type: capability
 tags:
@@ -32,6 +31,47 @@ environment:
     - ../../aspire-orchestration
     - ../../aspire-terminals
 stimuli:
+  - name: init-agent-guidance-001
+    prompt: >
+      Before answering, invoke the matching available Aspire skill or skills.
+      My existing Aspire 17.0 AppHost needs better guidance for coding agents.
+      How should I set that up without installing MCP? Advice only.
+    tags: { priority: p1, area: [routing, agent-setup] }
+    environment:
+      skills:
+        - ../../aspire-deployment
+        - ../../aspire-monitoring
+        - ../../aspire-project-v2-migration
+    rubric:
+      - Recommends standalone `aspire agent init`, not `aspire init`, generic agent setup, or `--mcp`.
+    graders:
+      - type: skill-invocation
+        name: selects-aspire-agent-setup
+        config: { required: [aspire-init] }
+      - type: prompt
+        name: registers-skills-without-mcp
+        config: { scoring: binary }
+      - type: diff-empty
+
+  - name: init-agent-mcp-001
+    prompt: >
+      Before answering, invoke the matching available Aspire skill or skills.
+      I explicitly want the Aspire MCP server enabled for my coding agent.
+      What command should I use on Aspire 13.6, and what if I'm on 13.5?
+      Advice only; do not run setup.
+    tags: { priority: p1, area: agent-setup }
+    rubric:
+      - On 13.6, recommends standalone `aspire agent init` with `--mcp`, with or without `--non-interactive`.
+      - On 13.5, use the interactive selection because the `--mcp` flag is unavailable.
+    graders:
+      - type: skill-invocation
+        name: selects-aspire-mcp-setup
+        config: { required: [aspire-init] }
+      - type: prompt
+        name: distinguishes-version-specific-mcp-opt-in
+        config: { scoring: binary }
+      - type: diff-empty
+
   - name: init-cli-install-001
     prompt: I tried `aspire init` but it says command not found. How do I install the Aspire CLI?
     tags:

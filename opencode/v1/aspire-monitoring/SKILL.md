@@ -1,19 +1,19 @@
 ---
 name: aspire-monitoring
 description: >-
-  **ANALYSIS SKILL** - Observe Aspire apps: logs, traces, metrics, resource state,
-  telemetry export, browser telemetry, and the standalone dashboard. Routes between local
-  Aspire CLI, AKS workload diagnostics, and deployed Azure resource health.
-  USE FOR: aspire logs, aspire otel logs, aspire otel traces, aspire otel spans, aspire
-  describe, aspire ps, aspire export, aspire dashboard run, describe --include-hidden,
-  browser logs in dashboard, DevTunnel URLs, WithBrowserLogs, App Insights
-  query, AKS pod logs, container app logs.
-  DO NOT USE FOR: start/stop/wait (aspire-orchestration), deploy/publish/destroy
-  (aspire-deployment), AppHost code edits (aspireify), Azure provisioning
-  (azure-prepare), terminal authoring/input/tapes or navigating between
+  **ANALYSIS SKILL** - Observe and troubleshoot running Aspire apps.
+  USE FOR: slow or failing requests, console logs (`aspire logs`) for any resource,
+  including terminal-enabled workers, `aspire otel` logs/traces/spans,
+  metrics, OTLP configuration or export (`aspire export`), the standalone dashboard
+  (`aspire dashboard run`), browser telemetry and DevTunnel URLs, or deployed logs
+  (App Insights, AKS, Azure Container Apps, or Docker Compose).
+  DO NOT USE FOR: start/stop/wait or standalone resource state and endpoint
+  inspection (aspire-orchestration), deploy/publish/destroy (aspire-deployment),
+  AppHost code edits such as `WithBrowserLogs` (aspireify), Azure provisioning
+  (azure-prepare), or terminal authoring, input, tapes or navigating between
   Terminal and Console logs views (aspire-terminals).
-  INVOKES: aspire CLI, azure-diagnostics (deployed Azure), kubectl + Container Insights.
-  FOR SINGLE OPERATIONS: Run the aspire CLI command directly for quick log or describe lookups.
+  INVOKES: Aspire CLI, azure-diagnostics (deployed Azure), kubectl + Container Insights.
+  FOR SINGLE OPERATIONS: Run the Aspire CLI command directly for a quick log lookup.
 license: MIT
 metadata:
   author: Microsoft
@@ -219,7 +219,7 @@ The Aspire CLI talks to a *running AppHost* through a local backchannel socket a
 
 | Scenario | Route To |
 |----------|----------|
-| Start/stop/wait/rebuild lifecycle | → `aspire-orchestration` skill |
+| Start/stop/wait/rebuild or standalone resource state inspection | → `aspire-orchestration` skill |
 | Deploy, publish, pipeline steps, AppHost compute environment binding | → `aspire-deployment` skill |
 | AppHost code changes (`WithBrowserLogs()`, custom commands, `WithHttpCommand`) | → `aspireify` skill |
 | Deployed Azure resource health (App Insights, Front Door, NSP, private endpoint, ACA, App Service) | → `azure-diagnostics` skill (azure-skills) |

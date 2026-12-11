@@ -251,10 +251,8 @@ test("redaction and grading infrastructure stay covered by the eval workflow", (
   const gate = readWorkflow("skill-eval.yml");
   assert.match(gate, /- "scripts\/redact-eval-artifacts\.mjs"/);
   assert.match(gate, /scripts\/redact-eval-artifacts\\\.mjs/);
-  for (const path of ["scripts/check-eval-results.mjs", "evals/grade-routing-entry.mjs"]) {
-    assert.ok(gate.includes(`- "${path}"`));
-    assert.ok(gate.includes(path.replace(".mjs", "\\.mjs")));
-  }
+  assert.ok(gate.includes('- "scripts/check-eval-results.mjs"'));
+  assert.ok(gate.includes("scripts/check-eval-results\\.mjs"));
 });
 
 function getStepRun(workflow, name) {
@@ -286,25 +284,18 @@ function runChangedSpecSelection(t, changedPaths, specs) {
   return readFileSync(output, "utf8").replaceAll("\r\n", "\n");
 }
 
-for (const changedPath of [".github/workflows/skill-eval.yml", "scripts/check-eval-results.mjs", "evals/grade-routing-entry.mjs"]) {
-  test(`${changedPath}: an eval-infrastructure-only PR selects the router smoke evaluation`, t => {
-    assert.equal(runChangedSpecSelection(t, [changedPath], ["aspire/evals/eval.yaml"]),
-      "run_full=false\nhas_specs=true\nmatched=aspire\nexpected_runs=aspire\n");
+for (const changedPath of [".github/workflows/skill-eval.yml", "scripts/check-eval-results.mjs", "scripts/redact-eval-artifacts.mjs"]) {
+  test(`${changedPath}: an eval-infrastructure-only PR selects the init smoke evaluation`, t => {
+    assert.equal(runChangedSpecSelection(t, [changedPath], ["aspire-init/evals/eval.yaml"]),
+      "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
   });
 }
 
-test("routing helper changes add the router smoke eval to another changed skill", t => {
+test("the removed skill does not select an evaluation", t => {
   assert.equal(runChangedSpecSelection(t,
-    ["evals/grade-routing-entry.mjs", "skills/aspire-init/SKILL.md"],
-    ["aspire/evals/eval.yaml", "aspire-init/evals/eval.yaml"]),
-  "run_full=false\nhas_specs=true\nmatched=aspire-init aspire\nexpected_runs=aspire-init aspire\n");
-});
-
-test("routing helper changes de-duplicate an explicitly changed router spec", t => {
-  assert.equal(runChangedSpecSelection(t,
-    ["evals/grade-routing-entry.mjs", "skills/aspire/SKILL.md"],
-    ["aspire/evals/eval.yaml"]),
-  "run_full=false\nhas_specs=true\nmatched=aspire\nexpected_runs=aspire\n");
+    ["skills/aspire/SKILL.md", "skills/aspire-monitoring/SKILL.md"],
+    ["aspire-init/evals/eval.yaml", "aspire-monitoring/evals/eval.yaml"]),
+  "run_full=false\nhas_specs=true\nmatched=aspire-monitoring\nexpected_runs=aspire-monitoring\n");
 });
 
 test("an ordinary skill-only change selects only that skill", t => {

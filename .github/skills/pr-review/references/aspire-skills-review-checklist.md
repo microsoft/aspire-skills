@@ -13,13 +13,12 @@ The repo-specific rules a `pr-review` pass must enforce on PRs into
 
 For every changed `skills/<skill>/SKILL.md`:
 
-- `name` matches the directory name (`aspire`, `aspire-init`, `aspireify`,
-  `aspire-orchestration`, `aspire-deployment`, `aspire-monitoring`).
+- `name` matches the skill directory name.
 - `description` is a folded scalar (`>-`) with **all** of:
   - A one-line role statement (e.g., `**WORKFLOW SKILL** — first-run flow...`).
   - A `USE FOR:` list of triggering phrases and Aspire CLI verbs.
   - A `DO NOT USE FOR:` list to prevent cross-skill activation.
-  - An `INVOKES:` list naming sibling skills the router hands off to.
+  - An `INVOKES:` list naming the relevant tools or handoffs.
   - A `FOR SINGLE OPERATIONS:` shortcut for one-shot tasks where applicable.
 - `license: MIT`.
 - `metadata.author: Microsoft` and `metadata.version` present.
@@ -164,8 +163,8 @@ guardrails apply even when project-local skills are active, but everything else 
 
 ## 9. Safety guardrails
 
-The core safety rules from `README.md` and the `aspire` router must remain enforced in
-the relevant skills (mainly `aspire-orchestration`):
+The core safety rules must remain enforced in the relevant skills (mainly
+`aspire-orchestration`):
 
 | Instead of | Use | Why |
 |------------|-----|-----|
@@ -174,7 +173,7 @@ the relevant skills (mainly `aspire-orchestration`):
 | `dotnet build` (while running) | `aspire resource <name> restart` | Avoids file-lock errors |
 | Leaving processes running | `aspire stop` | Prevents orphaned DCP/dashboard processes |
 
-Plus the rules from `skills/aspire/SKILL.md`:
+Also preserve the edit and execution guardrails:
 
 - `--non-interactive` on every agent-facing CLI snippet.
 - Never install the obsolete Aspire workload.

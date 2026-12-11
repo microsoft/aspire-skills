@@ -2,18 +2,16 @@
 name: aspireify
 description: >-
   **WORKFLOW SKILL** - Wire Aspire AppHosts or repair TypeScript AppHost toolchains.
-  Scans the repo, proposes a resource graph, edits C#, file-based C#, TypeScript, or Go
-  AppHosts, wires ServiceDefaults + OTel, validates with `aspire start`, then stops.
-  USE FOR: wire/scaffold AppHost, add Postgres/Redis/Rabbit/Mongo, connect frontend
-  to API, after `aspire init`, AddNextJsApp, AddViteApp, WithBrowserLogs,
-  Interaction Service, command arguments, apphost.cs, apphost.mts, apphost.go,
-  unified withEnvironment, .aspire/modules refusal, config/secrets,
-  TS dependency restore, pnpm/yarn/bun, or Yarn Classic.
+  USE FOR: wire an AppHost skeleton, add a project or Postgres/Redis/Rabbit/Mongo,
+  connect frontend to API, AddNextJsApp, AddViteApp, WithBrowserLogs, ServiceDefaults,
+  nonterminal Interaction Service, resource command arguments, unified withEnvironment,
+  .aspire/modules refusal, config/secrets, TS dependency restore, pnpm/yarn/bun, or Yarn Classic.
   DO NOT USE FOR: skeleton drop (aspire-init), lifecycle-only start/stop/wait/restart
-  or `aspire update --migrate` (aspire-orchestration), publish/deploy/destroy
-  (aspire-deployment), logs/traces (aspire-monitoring), terminal authoring or
-  automation (aspire-terminals).
-  INVOKES: aspire CLI, AppHost source edits, ServiceDefaults wiring.
+  or `aspire update --migrate` (aspire-orchestration), replacing existing resources
+  with Project v2 APIs (aspire-project-v2-migration), publish/deploy/destroy
+  (aspire-deployment), logs/traces (aspire-monitoring), or terminal authoring/automation
+  (aspire-terminals).
+  INVOKES: Aspire CLI, AppHost source edits, ServiceDefaults wiring.
   FOR SINGLE OPERATIONS: Run `aspire add PACKAGE` directly for a one-off integration.
 license: MIT
 metadata:
@@ -390,4 +388,4 @@ Full flow in [references/validation.md](references/validation.md).
 - [go-authoring.md](references/go-authoring.md) - Go AppHost patterns, deferred errors, `aspire add go`
 - [service-defaults.md](references/service-defaults.md) — Wire OTel, health checks, service discovery
 - [validation.md](references/validation.md) — End-to-end validation + recovery
-- [aspire-13-5-breaking-changes.md](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire/references/aspire-13-5-breaking-changes.md) — Breaking changes introduced in 13.5 and fixes for affected releases
+- [aspire-13-5-breaking-changes.md](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire-orchestration/references/aspire-13-5-breaking-changes.md) — Breaking changes introduced in 13.5 and fixes for affected releases
