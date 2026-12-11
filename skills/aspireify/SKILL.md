@@ -247,11 +247,17 @@ If a step is blocked, open only the reference for that step; do not preload them
 Use the [scan checklist](references/scan-and-propose.md#scan-checklist) to find
 runnable projects, compose infrastructure, configuration consumers and endpoints.
 Include significant HTTPS APIs, WebSocket streams and SDK-selected dependencies.
-Record purpose, configuration key/source, lifecycle ownership and explicit versus
-dynamic endpoint selection using the reference's inventory fields. Key names are
-not secrets: name every key exactly, including credential fallback keys in config
-files, with the file or variable it comes from, and withhold only the values. Note
-the retry and reconnect behavior the client already owns so the proposal preserves it.
+For each significant external dependency, record these inventory fields:
+
+- **Purpose and consumers**: the feature and the functions or services that call it.
+- **Configuration keys and source**: every key name exactly, including credential
+  fallback keys in config files, with the file or variable it comes from. Key names
+  are not secrets; withhold only the values.
+- **Lifecycle**: lifecycle ownership, separately operated or provider-managed.
+- **Endpoint selection**: an explicitly configured address, or a dynamic endpoint
+  the SDK selects (for example from a region).
+- **Client behavior to preserve**: authentication, TLS/CA handling, and retry and
+  reconnect settings, each named.
 
 ### 2. Propose
 
@@ -269,7 +275,8 @@ items at hand-off. Implement only included, non-removed mappings, not every `map
 dependency. Keep external dependencies distinct from runnable services.
 
 If the canvas host is unavailable, present the same proposal, external inventory,
-resource mappings, treatments, reasons, and unresolved questions in chat. End it by
+resource mappings, treatments, reasons, and unresolved questions in chat, with one
+inventory entry per external dependency covering every field above. End it by
 asking for explicit user confirmation and stating that you will not edit until the
 user confirms; never invent a canvas approval.
 Local runnable services stay in the existing services/resource graph and its
