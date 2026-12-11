@@ -1,6 +1,6 @@
 ---
 name: aspire-deployment
-description: "**WORKFLOW SKILL** — Deploy Aspire apps from AppHost models to Docker Compose, Kubernetes, Azure, AWS, or preview Radius. WHEN: \"deploy Aspire app\", \"publish Aspire artifacts\", \"deploy to Azure Container Apps\", \"generate Kubernetes artifacts\", \"deploy to Radius\", \"tear down Aspire deployment\". INVOKES: aspire CLI, Aspire docs, target cloud/container CLIs. FOR SINGLE OPERATIONS: use generic Azure, Kubernetes, Docker, AWS, or Radius tools only when no Aspire AppHost exists."
+description: "**WORKFLOW SKILL** — Deploy Aspire apps from AppHost models to Docker Compose, Kubernetes, Azure, AWS, Floo, or preview Radius. WHEN: \"deploy Aspire app\", \"publish Aspire artifacts\", \"deploy to Azure Container Apps\", \"generate Kubernetes artifacts\", \"deploy to Floo\", \"deploy to Radius\", \"tear down Aspire deployment\". INVOKES: aspire CLI, Aspire docs, target cloud/container CLIs, Floo MCP server. FOR SINGLE OPERATIONS: use generic Azure, Kubernetes, Docker, AWS, or Radius tools only when no Aspire AppHost exists."
 license: MIT
 metadata:
   author: Microsoft
@@ -19,7 +19,7 @@ Keep this as one skill with target-specific references. Load only the reference 
 
 This skill wins over generic cloud deployment skills when both conditions are true:
 
-1. The user asks to deploy, publish, generate deployment artifacts, create Bicep/Helm/Compose/CDK output, host on Azure or AWS, deploy to Azure, AWS, Kubernetes, Docker Compose, or Radius, tear down deployed resources, or validate a deployment.
+1. The user asks to deploy, publish, generate deployment artifacts, create Bicep/Helm/Compose/CDK output, host on Azure or AWS, deploy to Azure, AWS, Kubernetes, Docker Compose, Floo, or Radius, tear down deployed resources, or validate a deployment.
 2. The workspace has Aspire markers:
    - Aspire workspace configuration
    - C#, TypeScript, or Go AppHost files
@@ -103,7 +103,9 @@ Show these choices:
 | AWS | `aspire add aws` | The user wants Aspire to publish/deploy through the AWS Aspire integrations and AWS CDK. |
 
 Do not offer preview Radius as a default choice. Use it when the user explicitly requests
-Radius or the AppHost already contains a Radius environment.
+Radius or the AppHost already contains a Radius environment. Likewise, do not offer Floo
+as a default choice: there is no Aspire hosting integration for Floo, so use
+[references/floo.md](references/floo.md) only when the user explicitly requests Floo.
 
 If the user says only "Azure", ask again with just the Azure choices: Azure Container Apps, Azure App Service, or Azure Kubernetes Service (AKS). If the AppHost already contains exactly one deployment environment and the user did not ask to change targets, use that target and tell the user what was detected.
 
@@ -139,7 +141,7 @@ Migrate obsolete 13.5 surfaces while editing deployment code:
    - Identify the AppHost language: C#, TypeScript, or Go (`apphost.go`).
    - Prefer Aspire CLI commands for discovery and state inspection.
 2. **Clarify or infer the deployment target.**
-   - If the user named Docker Compose, Kubernetes, Azure Container Apps, Azure App Service, Azure Kubernetes Service (AKS), or AWS, load that target reference without asking again.
+   - If the user named Docker Compose, Kubernetes, Azure Container Apps, Azure App Service, Azure Kubernetes Service (AKS), AWS, or Floo, load that target reference without asking again.
    - If they only said "deploy", inspect existing AppHost target environment resources.
    - If exactly one target environment already exists, use it and state what was detected.
    - If multiple targets exist, none exists, or the user says only "Azure", ask where to deploy using the choices above.
@@ -148,6 +150,7 @@ Migrate obsolete 13.5 surfaces while editing deployment code:
     - Kubernetes and Azure Kubernetes Service (AKS): [references/kubernetes.md](references/kubernetes.md)
     - Azure Container Apps/App Service/Azure Kubernetes Service (AKS): [references/azure.md](references/azure.md)
     - AWS: [references/aws.md](references/aws.md)
+    - Floo (explicit request only; no Aspire hosting integration): [references/floo.md](references/floo.md)
     - Radius preview: use current Aspire docs and API search for `Aspire.Hosting.Radius`;
       do not guess experimental API shapes.
     - JavaScript app resources: [references/javascript.md](references/javascript.md)
@@ -220,6 +223,7 @@ Use `aspire secret list` for AppHost user secrets when appropriate, but do not p
 - [references/kubernetes.md](references/kubernetes.md) - Kubernetes and Azure Kubernetes Service (AKS) target selection, Helm output, registry requirements, kubectl/Helm checks.
 - [references/azure.md](references/azure.md) - Azure target selection, Azure settings, Container Apps, App Service, and Azure Kubernetes Service (AKS).
 - [references/aws.md](references/aws.md) - AWS target selection, AWS CDK prerequisites, publish/deploy workflow, and AWS integration docs.
+- [references/floo.md](references/floo.md) - Floo target for explicit requests: resource mapping, Floo MCP setup, deploy and teardown without an Aspire hosting integration.
 - [references/javascript.md](references/javascript.md) - JavaScript app deployment models, including Vite/static assets, Node/SSR servers, Next.js, and gateway/backend serving patterns.
 - [references/cicd.md](references/cicd.md) - CI/CD and GitHub Actions workflow guidance for Aspire publish/deploy, parameters, secrets, registry auth, and cloud auth.
 - [references/preflight.md](references/preflight.md) - Common preflight, preview, parameter, destroy, and validation checklist.

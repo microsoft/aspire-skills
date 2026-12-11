@@ -58,6 +58,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ## [0.0.6](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.6)
 
 ### Added
+- Added a Floo deployment reference to the `aspire-deployment` skill for
+  explicit Floo requests, covering AppHost-to-Floo resource mapping and
+  deployment through the Floo MCP server. Floo has no Aspire hosting
+  integration, so it is not offered as a default target choice.
 - Added Go AppHost guidance (Aspire 17.0+) to the `aspire`,
   `aspire-orchestration`, `aspire-init`, `aspire-deployment` and `aspireify`
   skills, covering detection, authoring, `aspire init --language go`, `AddGoApp`
