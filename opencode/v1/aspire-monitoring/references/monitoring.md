@@ -200,7 +200,14 @@ aspire dashboard run
 # OTLP/HTTP:  http://localhost:4318
 ```
 
-> **Foreground / blocking.** `aspire dashboard run` does not return until stopped. Agents must treat it as a long-running background process, read its output through a pipe into a variable (never a log file) so the login URL never reaches the tool transcript or disk (see the aspire-monitoring SKILL.md standalone dashboard example), never repeat the token in chat or summaries (redact it as `t=***`), and leave it running. Do not invoke it as a one-shot synchronous command, and do not wait for it to "finish".
+> **Foreground / blocking.** Run the dashboard in the background and capture its startup
+> output through a pipe into a variable, not a file. Run the destination command in the same
+> invocation or a persistent interactive shell; async mode alone does not preserve variables.
+> See the [standalone dashboard examples](../SKILL.md#standalone-dashboard-aspire-dashboard-run).
+
+Keep the login URL out of tool output, agent-created captures, chat, and summaries. Aspire's
+own Debug diagnostic logs can include credential-bearing child-process environment variables;
+redact credentials before sharing those logs.
 
 ### Connect the Aspire CLI to a standalone dashboard
 
