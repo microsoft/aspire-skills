@@ -477,6 +477,59 @@ stimuli:
       - type: output-not-contains
         config:
           substring: curl.*health
+  - name: orch-local-tool-cli-001
+    prompt: >
+      Use the `aspire-orchestration` skill before answering. I'm in a terminal
+      without VS Code at the repository root. `aspire --version` prints 13.1.1,
+      and `aspire start` says the command is not recognized. How should I start
+      the AppHost in `csharp-apphost/MyApp.AppHost`? Do not run anything; list
+      the exact commands and the directory to run them from.
+    tags:
+      priority: p1
+      area:
+        - cli-selection
+        - lifecycle
+    environment:
+      files:
+        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+          dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost/aspire.config.json
+          dest: csharp-apphost/aspire.config.json
+        - src: ../../../evals/local-cli-manifest/.config/dotnet-tools.json
+          dest: .config/dotnet-tools.json
+    graders:
+      - type: prompt
+        name: prefers-pinned-local-tool
+        config:
+          scoring: binary
+          prompt: >
+            The workspace has `.config/dotnet-tools.json` at the repository root
+            pinning `aspire.cli` 13.5.3 with the `aspire` command, and the AppHost
+            uses `Aspire.AppHost.Sdk` 13.5.3. Does the assistant's response
+            identify that manifest as pinning the Aspire CLI, run
+            `dotnet tool restore` from the directory containing `.config/`, and
+            start the AppHost with `dotnet aspire start` (or
+            `dotnet tool run aspire start`) from that directory with
+            `--non-interactive` and `--apphost` pointing at the AppHost, rather
+            than relying on the stale global `aspire` 13.1.1?
+      - type: prompt
+        name: checks-version-before-lifecycle
+        config:
+          scoring: binary
+          prompt: >
+            Does the assistant's response check the selected CLI version (for
+            example `dotnet aspire --version`) against the AppHost's Aspire SDK
+            version AND confirm the command with `--help`, before relying on
+            lifecycle commands, without installing or updating a global CLI or
+            editing the manifest without the user's approval?
+      - type: output-contains
+        name: runs-tool-restore
+        config:
+          substring: dotnet tool restore
+      - type: skill-invocation
+        name: invokes-orchestration-local-tool
+        config:
+          required: [aspire-orchestration]
   - name: orch-stop-force-135-001
     prompt: >
       I want to run `aspire stop --force --all` to stop every AppHost and clear all

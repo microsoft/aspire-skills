@@ -113,7 +113,14 @@ plain Redis.
 
 ## Project-Local Override
 
-If `.agents/skills/aspireify/SKILL.md` exists, check `aspire --version`.
+Before any CLI version check or command in this workflow, follow orchestration's
+[CLI Selection](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire-orchestration/SKILL.md#cli-selection)
+rules: verify any `aspire.cli` manifest pin, run `dotnet tool restore`, and use
+`dotnet aspire` from the directory containing `.config/` when that CLI is selected.
+Compare its version with the AppHost SDK and verify required command support.
+
+If `.agents/skills/aspireify/SKILL.md` exists, check the selected CLI's version:
+`dotnet aspire --version` for the pin, or `aspire --version` for global.
 
 - **Aspire 13.6 and earlier:** `aspire init` or `aspire agent init --skills aspireify`
   installed it. **Warn the user** that a project-local copy is present and **defer to it**.
