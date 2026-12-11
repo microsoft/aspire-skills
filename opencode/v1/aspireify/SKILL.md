@@ -144,6 +144,10 @@ Skip the full scan and proposal workflow below; keep existing approval and safet
    If the CLI accepts multiple names, pass them together. Stop any instance
    started only for validation.
 
+When asked for a plan instead of changes, write out the literal `aspire add` and
+`aspire wait` commands with the real package ID, AppHost path and resource names.
+Wait for the new dependency and the consumers you rewired, not unchanged resources.
+
 If a step is blocked, open only the reference for that step.
 
 ## Prerequisites
@@ -262,8 +266,9 @@ items at hand-off. Implement only included, non-removed mappings, not every `map
 dependency. Keep external dependencies distinct from runnable services.
 
 If the canvas host is unavailable, present the same proposal, external inventory,
-resource mappings, treatments, reasons, and unresolved questions in chat. Obtain
-explicit user confirmation there before editing; never invent a canvas approval.
+resource mappings, treatments, reasons, and unresolved questions in chat. End it by
+asking for explicit user confirmation and stating that you will not edit until the
+user confirms; never invent a canvas approval.
 Local runnable services stay in the existing services/resource graph and its
 service treatments, not the external dependency inventory.
 

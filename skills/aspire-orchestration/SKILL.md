@@ -45,7 +45,7 @@ Activate when ANY signal is present:
 | Signal | How to Detect | Confidence |
 |--------|---------------|------------|
 | C# AppHost | `.csproj` containing `Aspire.AppHost.Sdk` | ✅ Definitive |
-| File-based C# AppHost | `apphost.cs` or `.cs` file with `#:sdk Aspire.AppHost.Sdk` | ✅ Definitive |
+| File-based C# AppHost | `apphost.cs` or `.cs` file with `#:package Aspire.Hosting.AppHost` (possibly versionless under CPM) or legacy `#:sdk Aspire.AppHost.Sdk` | ✅ Definitive |
 | TypeScript AppHost | Current `apphost.mts` or legacy `apphost.ts` file in project | ✅ Definitive |
 | Go AppHost | `apphost.go` next to an `aspire.config.json` whose `appHost.language` is `go` | ✅ Definitive |
 | Aspire config | `aspire.config.json` in project root | High |
