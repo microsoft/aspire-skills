@@ -125,8 +125,8 @@ and need an AppHost added alongside them:
      [init-workflow.md](references/init-workflow.md#aspireify-skill). In 13.6+, the chained
      agent setup preselects the recommended skills, including `aspireify`, and does **not**
      offer Aspire MCP server configuration. If MCP config is missing after a successful
-     init, that is expected and isn't a defect. MCP is a separate opt-in; see the `aspire`
-     router's *Skills vs. MCP* guidance.
+     init, that is expected and isn't a defect. MCP is a separate opt-in; see
+     [Agent setup](#agent-setup).
 4. **Hand off to `aspireify`** — `aspire init` does **not** wire resources, projects, or
    integrations on its own.
 5. After `aspireify` finishes wiring, validate via `aspire start`

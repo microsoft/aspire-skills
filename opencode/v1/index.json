@@ -18,7 +18,7 @@
     },
     {
       "name": "aspire-init",
-      "version": "sha512-71a27e48bae1da5b8eca9154303e16ab225a0c3ac870ad674add5d31e42d48ba71c4ab5e8f1a0f1f5a6fa0eabe00a647e581f8f90af4638fe10cda65109abb28",
+      "version": "sha512-80b8b4f317bbea2b7d478f253d7f6b06f75592f05b14b20a02109ad45fe19a9705b2173dece0b862b12e32b8bd1113adece75d71b78b8b43bd0b147a36f7fd50",
       "files": [
         "SKILL.md",
         "references/init-workflow.md",
