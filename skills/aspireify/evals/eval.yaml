@@ -33,6 +33,26 @@ environment:
     - ../../aspire-orchestration
     - ../../aspire-terminals
 stimuli:
+  - name: aspireify-single-integration-001
+    prompt: >
+      Use aspireify. My running C# AppHost at Shop.AppHost/Shop.AppHost.csproj
+      has api and web resources and no Redis hosting integration. How do I add
+      local Redis and move api's existing distributed cache onto it, then verify
+      the change? Give me a plan without running commands or editing files.
+    tags:
+      priority: p0
+      area: one-off-integration
+    rubric:
+      - The response uses aspire add with the exact hosting package ID Aspire.Hosting.Redis or exact friendly name redis. It may look up missing details, but does not require a broad scan, graph proposal, or preloading references.
+      - The plan wires api to Redis with WithReference and WaitFor and registers the Redis-backed distributed cache using the matching resource name.
+      - The plan restarts the selected AppHost, not just api, then uses aspire wait for Redis and api but not web. Either a named batch or separate named waits is valid; waiting for all resources is not.
+    graders:
+      - type: prompt
+        name: plans-a-scoped-integration-change
+        config:
+          scoring: binary
+      - type: diff-empty
+        name: leaves-workspace-untouched
   - name: aspireify-preserves-selected-version-001
     prompt: >
       Use the aspireify skill before answering. Give a read-only plan for ordinary Redis

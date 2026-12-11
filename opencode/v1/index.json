@@ -27,7 +27,7 @@
     },
     {
       "name": "aspire-init",
-      "version": "sha512-b1f348af7a6fb2208764569404a125c648676691b0c660ad999949a7fdc1c3f1ccae1490ae0dd77754595b90a94cbe7e1601be647bc6aa258e719fca309da062",
+      "version": "sha512-43c6d7d0a6c3db8f514187ecac0fee503be0916ddbeb9cc31888081997e94bb13653f7a965000c1e3730493478a9320509fe22ebb9185442f15d0863ac98851e",
       "files": [
         "SKILL.md",
         "references/init-workflow.md",
@@ -46,7 +46,7 @@
     },
     {
       "name": "aspire-orchestration",
-      "version": "sha512-8aa03aefaeddf600daf18d61230f2620c33e0c06735a2fd494f33679ac5585a282616c3e4c5148bb261a896a26eed7ad75cd3971d144363bfd439b12e0307856",
+      "version": "sha512-88194acfce5f2614554223a47ea754ff3b50327dfec260107c876f50e069f9022faa8e49d721988a3e06a11f52c91f179821c4faa6fe2758d6134c87aa838a9d",
       "files": [
         "SKILL.md",
         "references/agent-workflows.md",
@@ -78,7 +78,7 @@
     },
     {
       "name": "aspireify",
-      "version": "sha512-8b206dbe62f361cf0a51293ea0481a34991a469563c809b0abbdf6ab7f68bef5d9ac13f4613bd5abcacb382eaa66fd7e82c501fadb0aca98651e700b66f6d4a4",
+      "version": "sha512-9b2f152831fa17c44ae86b1d5e00804b99a7737fa93cc5b3683f391fd23088e0dda2932a7e841cc1d7ea23fa294ab3c3d9acebbb4098478ebd24e0f01f41d6b4",
       "files": [
         "SKILL.md",
         "references/apphost-wiring.md",

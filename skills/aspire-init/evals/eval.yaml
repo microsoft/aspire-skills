@@ -32,6 +32,25 @@ environment:
     - ../../aspire-orchestration
     - ../../aspire-terminals
 stimuli:
+  - name: init-csharp-cpm-001
+    prompt: >
+      Use aspire-init. My existing .NET solution has no AppHost and its
+      Directory.Packages.props enables ManagePackageVersionsCentrally.
+      What should I know before initializing a file-based C# AppHost or adding
+      an AppHost project to the solution? Do not edit or execute commands.
+    tags:
+      priority: p0
+      area: central-package-management
+    rubric:
+      - The response accounts for central package management before init and warns that inline package versions can cause NU1008.
+      - The file-based plan uses --file-based and versionless package directives; the project-based plan uses versionless PackageReference items. Both obtain versions from the applicable Directory.Packages.props without disabling central package management.
+    graders:
+      - type: prompt
+        name: accounts-for-cpm-before-init
+        config:
+          scoring: binary
+      - type: diff-empty
+        name: leaves-workspace-untouched
   - name: init-cli-install-001
     prompt: I tried `aspire init` but it says command not found. How do I install the Aspire CLI?
     tags:
