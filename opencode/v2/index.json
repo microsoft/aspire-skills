@@ -60,7 +60,7 @@
     },
     {
       "name": "aspire-terminals",
-      "version": "sha512-4e755a818390bf4c74df7541a6c06b870ac709007ec1887c89859b064b4ae09bff21cd1c023d70d380eafa5439ddd31811cd358ce844db4f1cb700c403ae96ee",
+      "version": "sha512-da07bf28e177897799e51dc7d5d99ee2a3548e1ff455f245065d0025fe532e605e6e4e970248e9563cfcd5babf08d9a863318804f3ae8e59c31b8183b7561d38",
       "files": [
         "aspire-terminals.md",
         "references/apphost-terminals.md",
