@@ -8,6 +8,13 @@ commands, parameters, resource dependencies, and Dashboard-backed diagnostics.
 Open the canvas with `open_aspire_apphosts`, or use canvas ID `aspire-apphosts`
 with `open_canvas`.
 
+The tool description and session and subagent startup guidance use the same
+rule across clients: open the canvas when explicitly requested or when an
+interactive view adds value beyond chat or an existing view, such as for ongoing
+monitoring or repeated resource commands. Keep one-shot requests, such as
+listing resources, in chat when chat can answer them. The extension does not
+look up the workspace client or run `aspire doctor` to make this decision.
+
 ## Data contract
 
 The extension uses the Aspire CLI's public surfaces:

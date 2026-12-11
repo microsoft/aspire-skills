@@ -9,6 +9,8 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   run. Command output stays in the canvas Output panel.
 
 ### Changed
+- Across clients, Copilot keeps one-shot AppHosts answers in chat and opens
+  the canvas when requested or when an interactive view adds value.
 - AppHosts **Add to chat** records recent context for Copilot to retrieve when
   the host does not deliver its attachment. Context cannot be retrieved from a
   different workspace, and feedback distinguishes attachment requests from

@@ -515,6 +515,7 @@ async function harness(t, {
     workingDirectory = process.cwd(),
     browserCanvases = [{ canvasId: "browser", extensionId: "host:builtins" }],
     browserListAvailable = true, browserListError, browserOpenError, systemBrowserError, noAttachApi = false,
+    getWorkspace,
     userConfirmationAvailable = true, userConfirmation = async () => true,
 } = {}) {
     const servers = [];
@@ -667,6 +668,7 @@ async function harness(t, {
                 log: (message) => logs.push(message),
                 on: (event, handler) => { listeners.set(event, handler); },
                 rpc: {
+                    ...(getWorkspace ? { workspaces: { getWorkspace } } : {}),
                     extensions: controls.noAttachApi ? {} : { sendAttachmentsToMessage: async (payload) => {
                         controls.attachStarted?.resolve();
                         await controls.attachGate?.promise;
@@ -774,8 +776,12 @@ async function harness(t, {
             return declaration.open({ instanceId, input, session: { workingDirectory: directory } });
         },
         close: (instanceId = "test") => declaration.onClose({ instanceId }),
+        startSubagent: () => hooks.onSubagentStart({
+            sessionId: "parent", transcriptPath: "", agentName: "explore", workingDirectory,
+        }),
         changeSessionDirectory: (directory) => listeners.get("session.context_changed")?.({ data: { cwd: directory } }),
         openTool: (args) => openTool.handler(args),
+        openToolDescription: openTool.description,
         action: (name, input = {}, instanceId = "test", directory) =>
             declaration.actions.find((action) => action.name === name).handler({
                 instanceId, input, ...(directory ? { session: { workingDirectory: directory } } : {}),
@@ -3042,6 +3048,37 @@ test("a reopen rejects when the workspace changes during its refresh", async (t)
     const state = (await h.request(open, "/api/state")).state;
     assert.deepEqual(state.roots, []);
     assert.match(state.error, /workspace changed.*Reopen/);
+});
+
+function assertValueBasedCanvasGuidance(text) {
+    assert.match(text, /explicitly asks for it/);
+    assert.match(text, /interactive view adds value beyond chat or an existing view/);
+    assert.match(text, /ongoing monitoring or repeated resource commands/);
+    assert.match(text, /Keep one-shot requests that chat can answer in chat; do not open the canvas after answering/);
+}
+
+test("the open tool advertises when AppHosts is worth opening", async (t) => {
+    const h = await harness(t);
+    assertValueBasedCanvasGuidance(h.openToolDescription);
+});
+
+test("session and subagent startup share client-independent AppHosts guidance without probing the environment", async (t) => {
+    let workspaceLookups = 0;
+    const getVscodeWorkspace = async () => {
+        workspaceLookups++;
+        return { workspace: { client_name: "vscode-agent-host" } };
+    };
+    for (const getWorkspace of [undefined, getVscodeWorkspace]) {
+        const h = await harness(t, { getWorkspace });
+        const { additionalContext } = await h.startSession(process.cwd());
+        assertValueBasedCanvasGuidance(additionalContext);
+        assert.equal(h.startSubagent().additionalContext, additionalContext);
+        assert.match(additionalContext, /get_added_context/);
+        await nextTurn();
+        assert.equal(workspaceLookups, 0);
+        assert.deepEqual(h.calls, []);
+        assert.deepEqual(h.canvasOpens, []);
+    }
 });
 
 test("a workspace switch clears an inherited explicit AppHost target", async (t) => {
