@@ -115,7 +115,9 @@ before requesting restore approval.
    Include npm integration-host program execution and its runtime effects, or
    require verified isolation, before restore or probe.
    Ask directly whether the user approves that restore; stating that approval
-   is needed is not a request. Keep the assessment read-only while waiting.
+   is needed is not a request. End the response with the question, for example
+   "Do you approve running `<restore command>` once from `<AppHost directory>`?"
+   Keep the assessment read-only while waiting.
 2. After approval, run that exact restore once. If it fails, stop and include
    the exact command, working directory, exit code, and actual diagnostic in
    your response.
