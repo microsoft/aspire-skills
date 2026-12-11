@@ -39,10 +39,13 @@ test("AppHost identity hints are recognizable, bounded, sanitized, and stable ac
     assert.equal(buildAppHostTreeNode(one).identityHint, publicAppHost(one).identityHint);
     const sameBasename = createStoppedAppHost(resolve("tests", "fixtures", "another", "checkout-one", "Demo.AppHost", "Demo.AppHost.csproj"));
     assert.notEqual(appHostIdentityHint(one), appHostIdentityHint(sameBasename), "stable IDs distinguish identical directory hints");
-    const unsafe = createStoppedAppHost(resolve("tests", "fixtures", `token=dummy\u0001-private-${"x".repeat(200)}`, "Demo.AppHost", "Demo.AppHost.csproj"));
+    const unsafe = createStoppedAppHost(resolve("tests", "fixtures", `token=dummy\u0001\u202e\u2028\u200b\u034f-private-${"x".repeat(200)}`, "Demo.AppHost", "Demo.AppHost.csproj"));
     const hint = appHostIdentityHint(unsafe);
     assert.ok(hint.length <= 100);
     assert.doesNotMatch(hint, /dummy|private|[\u0000-\u001f\\\/]/);
+    assert.doesNotMatch(hint, /[\u2028\u2029\p{Cf}\p{Default_Ignorable_Code_Point}]/u);
+    const bidi = createStoppedAppHost(resolve("tests", "fixtures", "safe\u202eevil\u2028name", "Demo.AppHost", "Demo.AppHost.csproj"));
+    assert.match(appHostIdentityHint(bidi), /^safeevilname · /);
 });
 
 test("metadata authority is bound to dependencies, successful loads, and the current schema", () => {

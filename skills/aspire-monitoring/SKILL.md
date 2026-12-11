@@ -8,9 +8,10 @@ description: >-
   describe, aspire ps, aspire export, aspire dashboard run, describe --include-hidden,
   browser logs in dashboard, DevTunnel URLs, WithBrowserLogs, App Insights
   query, AKS pod logs, container app logs.
-  DO NOT USE FOR: start/stop/wait (use aspire-orchestration), deploy/publish/destroy (use
-  aspire-deployment), AppHost code edits like WithBrowserLogs() (use aspireify), Azure
-  provisioning (use azure-prepare), terminal authoring/input/tapes (use aspire-terminals).
+  DO NOT USE FOR: start/stop/wait (aspire-orchestration), deploy/publish/destroy
+  (aspire-deployment), AppHost code edits (aspireify), Azure provisioning
+  (azure-prepare), terminal authoring/input/tapes or navigating between
+  Terminal and Console logs views (aspire-terminals).
   INVOKES: aspire CLI, azure-diagnostics (deployed Azure), kubectl + Container Insights.
   FOR SINGLE OPERATIONS: Run the aspire CLI command directly for quick log or describe lookups.
 license: MIT
@@ -195,9 +196,11 @@ Agents inspecting a running dashboard should know:
 - **Structured command results** — custom resource commands return `ExecuteCommandResult` with a `Message` payload that the dashboard renders inline; HTTP commands set `HttpCommandResultMode.Auto | Json | Text | None` to control how the response body is shown.
 - **13.5 filtering** — filter telemetry by timestamp, use `==` / `!=` for exact numeric
   values, and search console-log text while streams continue updating.
-- **Terminal view** — resources configured with experimental `WithTerminal()` open as
-  interactive sessions in the dashboard. Invoke `aspire-terminals` for terminal
-  authoring, input, dock/dialog lifetimes and tapes; logs/traces remain here.
+- **Terminal view:** resources configured with `WithTerminal()` open as interactive
+  sessions in the dashboard. Invoke `aspire-terminals` for terminal authoring,
+  input, dock/dialog lifetimes, tapes, and navigation between Terminal and Console
+  logs views. Retrieving or investigating logs and traces, including for
+  terminal-enabled resources, remains here.
 - **No dashboard AI Assistant** — it was removed in 13.5. Use `aspire agent init` and the
   AppHost/CLI agent integration instead.
 - **VS Code launch is opt-in** — the Aspire extension no longer opens the dashboard

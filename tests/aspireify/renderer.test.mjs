@@ -1168,3 +1168,16 @@ test("Escape from an inspector connection action returns focus to the selected m
         assert.equal(renderer.document.activeElement.dataset.resourceId, "alone", selector);
     }
 });
+
+test("editing a connection that an update removed reports it instead of opening Add connection", async () => {
+    const renderer = await createRenderer(graphReview(["api", "db"], [
+        { id: "api-db", from: "api", to: "db", kind: "reference" },
+    ]));
+    const updated = graphReview(["api", "db"], []);
+    renderer.pushSnapshot({ ...updated, revision: 5 });
+    renderer.evaluate('openConnectionDialog("api-db")');
+    assert.equal(renderer.node("connection-dialog").open, false);
+    assert.equal(renderer.node("connection-dialog-title").textContent, "");
+    assert.match(renderer.node("footer-note").textContent, /connection no longer exists/);
+    assert.equal(renderer.requests.length, 0);
+});

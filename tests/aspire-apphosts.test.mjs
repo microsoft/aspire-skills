@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, normalize, parse, toNamespacedPath } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import {
@@ -19,6 +19,7 @@ import {
     buildWorkspaceTree,
     combineWorkspaceAppHosts,
     createDetachedRunLogTail,
+    createStoppedAppHost,
     defaultCwdForAppHost,
     filterDetachedRunLog,
     filterTree,
@@ -30,6 +31,7 @@ import {
     normalizePsPayload,
     optionalFlagIsUnsupported,
     parseLegacyPipelineSteps,
+    pathKey,
     projectDescribePayload,
     publicAppHost,
     redactAbsolutePaths,
@@ -38,6 +40,7 @@ import {
     redactKnownPaths,
     redactText,
     resolveRequestedAppHostPath,
+    runProcess,
     runWithOptionalFlagFallback,
     sanitizeCommandArgumentInputs,
     sanitizeResource,
@@ -63,6 +66,41 @@ test("workspace containment distinguishes dot-prefixed children from parent trav
     assert.equal(isPathWithin(syntheticRepoRoot, syntheticRepoRoot), true);
     assert.equal(isPathWithin(appsPath("AppHost.cs"), syntheticRepoRoot), false);
     assert.equal(isPathWithin(`${syntheticRepoRoot}-other`, syntheticRepoRoot), false);
+});
+
+test("Windows AppHost identity and containment ignore the local long-path prefix", { skip: process.platform !== "win32" }, () => {
+    const appHost = repoPath("Demo.AppHost", "Demo.AppHost.csproj");
+    const prefixed = toNamespacedPath(appHost);
+    for (const candidate of [appHost, prefixed]) {
+        for (const parent of [syntheticRepoRoot, toNamespacedPath(syntheticRepoRoot)]) {
+            assert.equal(isPathWithin(candidate, parent), true);
+            assert.equal(isPathWithin(appsPath("AppHost.cs"), parent), false);
+            assert.equal(isPathWithin(`${syntheticRepoRoot}-other`, parent), false);
+            assert.equal(isPathWithin(join(syntheticRepoRoot, "..", "AppHost.cs"), parent), false);
+        }
+    }
+    assert.equal(pathKey(prefixed.toUpperCase()), pathKey(appHost));
+    const root = parse(appHost).root;
+    assert.equal(pathKey(toNamespacedPath(root)), pathKey(root), "a prefixed drive root keeps its separator");
+    for (const candidate of [appHost, prefixed]) {
+        assert.equal(isPathWithin(candidate, toNamespacedPath(root)), true);
+    }
+    const candidate = createStoppedAppHost(prefixed);
+    const [running] = normalizePsPayload([{ appHostPath: appHost }]);
+    const [discovered] = normalizeLsPayload([{ path: prefixed }]);
+    assert.equal(candidate.id, running.id);
+    assert.equal(discovered.id, running.id);
+    assert.equal(appHostOperationKey(prefixed), appHostOperationKey(appHost));
+    assert.equal(candidate.appHostPath, prefixed, "filesystem paths retain their long-path prefix");
+    const combined = combineWorkspaceAppHosts([candidate], [running]);
+    assert.equal(combined.running.length, 1);
+    assert.equal(combined.idle.length, 0);
+});
+
+test("POSIX path identity preserves Windows-looking path text", { skip: process.platform === "win32" }, () => {
+    const windowsLookingName = "\\\\?\\C:\\repo";
+    assert.equal(pathKey(windowsLookingName), normalize(join(process.cwd(), windowsLookingName)));
+    assert.notEqual(pathKey(windowsLookingName), pathKey("C:\\repo"));
 });
 
 test("extractJsonPayload ignores Aspire preambles and trailing text", () => {
@@ -581,11 +619,30 @@ test("command argument validation enforces declared types and choices", () => {
     const invalid = validateCommandArguments(command, {
         name: "A name that is too long",
         days: "many",
+        notify: "false",
         region: "east",
         extra: "not declared",
     });
     assert.equal(invalid.ok, false);
     assert.deepEqual(invalid.errors.map((error) => error.argumentName).sort(), ["days", "extra", "name", "region"]);
+    assert.deepEqual(invalid.values, { notify: false });
+});
+
+test("runProcess fails closed when its beforeSpawn guard does not explicitly allow launch", async () => {
+    for (const beforeSpawn of [
+        () => undefined,
+        () => 1,
+        async () => false,
+        () => { throw new Error("guard failed"); },
+    ]) {
+        const result = await runProcess(process.execPath, ["-e", "process.exit(0)"], {
+            beforeSpawn,
+            resolveExecutable: async () => process.execPath,
+        });
+        assert.equal(result.ok, false);
+        assert.equal(result.code, null);
+        assert.equal(result.errorCode, "command_target_changed");
+    }
 });
 
 test("command input defaults preserve non-secret values only", () => {
@@ -677,6 +734,28 @@ test("long interior whitespace normalizes without blocking command defaults or v
     assert.equal(result.argumentInputs[0].value, expected);
     assert.equal(result.validation.ok, true);
     assert.equal(result.validation.values.message, expected);
+});
+
+test("truncated choice values are rejected rather than submitted as offered choices", () => {
+    const long = "v".repeat(501);
+    for (const [allowCustomChoice, options] of [
+        [false, [long, "short"]],
+        [true, [long, "short"]],
+        [false, { [long]: "Long", short: "Short" }],
+    ]) {
+        const argumentInputs = sanitizeCommandArgumentInputs([
+            { name: "target", inputType: "Choice", options, allowCustomChoice },
+        ]);
+        const clipped = argumentInputs[0].options[0];
+        assert.equal(clipped.valueTruncated, true);
+        for (const value of allowCustomChoice ? [clipped.value] : [clipped.value, long]) {
+            const validation = validateCommandArguments({ argumentInputs }, { target: value });
+            assert.equal(validation.ok, false, `allowCustomChoice=${allowCustomChoice}`);
+        }
+        assert.match(validateCommandArguments({ argumentInputs }, { target: clipped.value }).errors[0].errorMessage,
+            /too long to submit here; run this command from the Aspire dashboard or CLI/);
+        assert.equal(validateCommandArguments({ argumentInputs }, { target: "short" }).ok, true);
+    }
 });
 
 test("overlength text command defaults are rejected rather than silently shortened", () => {
@@ -1332,6 +1411,8 @@ test("canvas source carries the confirmed direction and protected data routes", 
     assert.match(client, /\/api\/command/);
     assert.match(client, /host-action-bar/);
     assert.match(client, /Add to chat/);
+    assert.match(provider, /name: "get_added_context"/);
+    assert.match(provider, /call the 'get_added_context' action/);
     assert.match(client, /resource-board/);
     assert.match(client, /renderedAppHostId/);
     assert.match(client, /actionMenuTrigger/);
@@ -1380,6 +1461,8 @@ test("canvas source carries the confirmed direction and protected data routes", 
     assert.match(provider, /CommandInputMetadataStore/);
     assert.match(provider, /sendAttachmentsToMessage/);
     assert.match(provider, /type: "extension_context"/);
+    assert.match(provider, /name: "get_added_context"/);
+    assert.match(provider, /call the 'get_added_context' action/);
     assert.match(provider, /canvasId: "browser"/);
     assert.match(provider, /canvasId: "terminal"/);
     assert.match(provider, /buildDashboardViewUrl/);
