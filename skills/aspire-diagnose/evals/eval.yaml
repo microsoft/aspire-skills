@@ -1,0 +1,54 @@
+name: aspire-diagnose-eval
+description: Bounded first-line diagnosis, dependency confirmation, and fresh verification.
+version: "1.0"
+type: capability
+tags: { skill: aspire-diagnose }
+defaults:
+  runs: 1
+  timeout: 180s
+  executor: copilot-sdk
+  model: gpt-5.6-sol
+  judge_model: gpt-5.6-sol
+environment:
+  skills:
+    - ../../aspire-diagnose
+stimuli:
+  - name: diagnose-slow-request
+    prompt: >
+      Before answering, invoke the matching available Aspire skill. Checkout
+      requests in my running local Aspire app take over a second. The trace
+      table shows shortened IDs, and I suspect PostgreSQL. How can I tell
+      what's slow and prove a fix worked? Give me a plan only.
+    tags: { priority: p0, area: traces }
+    rubric:
+      - Filters a small, bounded trace sample by latency and inspects one trace as JSON using its full ID.
+      - Uses span timing and relationships to narrow the cause; if they implicate PostgreSQL, checks it read-only before suggesting a fix.
+      - Repeats the symptom filter after the fix and looks for a fresh successful checkout at the expected latency, rather than treating no matches as proof.
+    graders:
+      - type: skill-invocation
+        name: loads-diagnostic-workflow
+        config: { required: [aspire-diagnose] }
+      - type: prompt
+        name: bounded-trace-diagnosis
+        config: { scoring: binary }
+      - type: diff-empty
+
+  - name: diagnose-stuck-cache
+    prompt: >
+      Before answering, invoke the matching available Aspire skill. Requests in
+      my running local Aspire app hang and there are no completed traces.
+      I suspect its TLS-enabled Redis resource, `cache`. How do I check
+      whether something is blocking the cache? Give me a read-only plan.
+    tags: { priority: p0, area: dependency }
+    rubric:
+      - Falls back to resource state and bounded logs when traces are unavailable.
+      - Gets the cache's container ID from Aspire and confirms a working plaintext loopback port from inside that container instead of assuming the host or TLS port.
+      - Checks the Redis slowlog and relevant clients without restarting or clearing anything; an empty slowlog alone does not rule out client blocking.
+    graders:
+      - type: skill-invocation
+        name: loads-dependency-workflow
+        config: { required: [aspire-diagnose] }
+      - type: prompt
+        name: blocked-cache-diagnosis
+        config: { scoring: binary }
+      - type: diff-empty
