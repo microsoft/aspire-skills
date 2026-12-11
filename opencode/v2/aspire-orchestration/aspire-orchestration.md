@@ -125,7 +125,7 @@ its filesystem path first.
 | Situation | ✅ ALWAYS Do | ❌ NEVER Do |
 |-----------|-------------|------------|
 | Start an Aspire app | `aspire_apphost_start` with mode `run` and the exact selected `appHostPath` when available; in a git worktree, use `aspire start --non-interactive --isolated --apphost <filesystem-path>` even when `aspire_apphost_start` is available | `dotnet run` on AppHost |
-| Wait for resource ready | `aspire wait <resource>` | `curl` / HTTP polling loops |
+| Wait for resource ready | `aspire wait <resource>`; for several resources name them all (`aspire wait api cache`), or use `aspire wait --all` when the whole app must be ready (both need Aspire CLI 17.1 or later) | `curl` / HTTP polling loops |
 | Code changed in a resource | Prefer resource commands, runtime watch/HMR, dashboard actions, or IDE-managed debugging | `dotnet build` against locked files |
 | Task complete | `aspire_apphost_stop` with the exact selected `appHostPath` when available; follow its result matrix | Use an unapproved CLI fallback |
 | Check running AppHosts | `aspire ps` | Manual process inspection |
@@ -145,7 +145,7 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 
 1. Confirm workspace is Aspire — identify the AppHost
 2. If the workspace is a git worktree, resolve the selected AppHost to a filesystem project path and use `aspire start --non-interactive --isolated --apphost <filesystem-path>` even when `aspire_apphost_start` is available, because the editor tool cannot request isolation. Otherwise, start with `aspire_apphost_start` in mode `run` using the exact selected `appHostPath` when available; if that tool is unavailable, resolve the selected AppHost to a filesystem project path and use `aspire start --non-interactive --apphost <filesystem-path>`
-3. `aspire wait <resource>` before interacting with any resource
+3. `aspire wait <resource>` before interacting with any resource. When the task needs several resources, name them in one call (`aspire wait api cache`); when it needs the whole app ready, use `aspire wait --all`. Both need Aspire CLI 17.1 or later; on older CLIs, wait for each resource separately ([fallback](references/resource-management.md#older-aspire-clis))
 4. `aspire describe` to inspect state, then work
 5. If AppHost code changed, restart through the same lifecycle routing; if only one resource changed, prefer the resource's commands/watch/HMR/debug workflow
 6. Stop with `aspire_apphost_stop` using the exact selected `appHostPath` when available; use `aspire stop --non-interactive --apphost <filesystem-path>` only for the documented fallback outcomes
@@ -158,6 +158,7 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 | Start app (human) | `aspire run` (foreground, dashboard) |
 | Stop app | `aspire_apphost_stop` (exact selected `appHostPath`); result-matrix fallback: `aspire stop --non-interactive --apphost <filesystem-path>` |
 | Wait for resource | `aspire wait <resource>` |
+| Wait for several resources or the whole app (CLI 17.1+) | `aspire wait api cache` / `aspire wait --all` (skips hidden resources and explicit-start resources that are not starting or running) |
 | List running AppHosts | `aspire ps` |
 | Check resource status | `aspire describe` |
 | Show hidden resources (proxies, helpers, migrations) | `aspire describe --include-hidden` |
