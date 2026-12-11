@@ -46,7 +46,7 @@
     },
     {
       "name": "aspire-orchestration",
-      "version": "sha512-0b8a43a4c5ad246305382d755b8cf84b06f70ed888802eaa825f7994f6c6e716e72366991da49e16efcab68b0febf06977d7afc1b3e48374e1178cdd68485b2d",
+      "version": "sha512-935e996bd4052997ad8cca74ae58e63929ba7cbb0fa07b8bac047743b50ea3b62af1b9d8570594cd71ea8831a24e26460d25bf51685e7a5e44c0cc8580a80c47",
       "files": [
         "aspire-orchestration.md",
         "references/agent-workflows.md",
