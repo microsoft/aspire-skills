@@ -137,6 +137,11 @@ If `.agents/skills/aspireify/SKILL.md` exists, check `aspire --version`.
 | Aspire CLI | `npm install -g @microsoft/aspire-cli`, install script, or `dotnet tool install -g Aspire.Cli` |
 | Skeleton already dropped | `aspire init` produced `aspire.config.json` + AppHost stub |
 
+If a .NET local tool manifest pins `aspire.cli`, run `dotnet tool restore` and use
+`dotnet aspire` from the manifest directory for every `aspire` command in this workflow.
+Follow `aspire-orchestration`'s
+[CLI Selection](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire-orchestration/SKILL.md#cli-selection) rules.
+
 ## Detection — When to Activate
 
 Activate when ANY signal is present **AND** the AppHost is unwired (no resources

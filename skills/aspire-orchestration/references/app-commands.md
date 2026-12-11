@@ -2,6 +2,52 @@
 
 Use this when the task is about app-level lifecycle, bootstrap, or AppHost-wide maintenance.
 
+## Choose The Aspire CLI
+
+Examples in this skill use bare `aspire`. When the repository pins the CLI as a .NET local
+tool, run the pinned version instead, because a global `aspire` on `PATH` may be older and
+lack commands such as `aspire start`, `aspire resource`, or `aspire wait`.
+
+1. **Find the manifest.** Search upward from the AppHost directory for
+   `.config/dotnet-tools.json` or `dotnet-tools.json`. A manifest with `"isRoot": true`
+   stops the search.
+2. **Verify it pins the CLI.** Use the manifest only if its `tools` object has an
+   `aspire.cli` key (case-insensitive) with a `version` and a `commands` array containing
+   `aspire`:
+
+   ```json
+   {
+     "version": 1,
+     "isRoot": true,
+     "tools": {
+       "aspire.cli": { "version": "<version>", "commands": ["aspire"] }
+     }
+   }
+   ```
+
+   A manifest that lists only other tools does not change CLI selection.
+3. **Restore and invoke from the manifest directory.** .NET resolves local tools from the
+   current directory upward, so run these commands from the directory that contains
+   `.config/` (or `dotnet-tools.json`), not from an unrelated directory:
+
+   ```bash
+   dotnet tool restore
+   dotnet aspire --version
+   dotnet aspire start --non-interactive --apphost <filesystem-path>
+   ```
+
+   `dotnet tool run aspire <command>` is equivalent. If restore fails, report the error
+   instead of silently falling back to a different global CLI.
+4. **Check the version and command.** Compare the CLI version with the AppHost's Aspire SDK
+   version (for example `Aspire.AppHost.Sdk` in the AppHost project or `#:sdk` directive).
+   Prefer the CLI whose major version matches; if neither the pinned nor the global CLI
+   matches, report the mismatch and ask before changing anything. Before relying on a
+   command, confirm the selected CLI supports it with `dotnet aspire <command> --help`.
+
+Without a manifest that pins `aspire.cli`, use `aspire` on `PATH`. Never edit the
+manifest, run `dotnet tool update`, or install or update a global CLI to resolve a mismatch
+without approval.
+
 ## Start The App Safely In The Background
 
 ```bash
