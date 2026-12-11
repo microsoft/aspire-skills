@@ -4,6 +4,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
+### Added
+- Copilot can list and run AppHosts resource commands after you approve each
+  run. Command output stays in the canvas Output panel.
+
 ### Changed
 - Across clients, Copilot keeps one-shot AppHosts answers in chat and opens
   the canvas when requested or when an interactive view adds value.
@@ -40,6 +44,8 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   session folder uses the `\\?\` long-path prefix.
 - Reduced repeated `aspire ls` calls from the AppHosts canvas. On Linux, AppHosts
   added in workspace subfolders appear after Refresh or within about 5 minutes.
+- Shared `aspire ps` and `aspire describe` streams across AppHosts canvas panels
+  and Copilot sessions, reducing Aspire CLI processes and log files.
 - Kept skill-supplied external APIs, streams, and SDK-owned dependencies visible
   in the Aspireify canvas without treating them as runnable services. Resource
   mappings, not-modeled or deferred reasons, and unassessed items now survive

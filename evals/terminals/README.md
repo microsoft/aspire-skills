@@ -25,6 +25,11 @@ feed. The script compiles the resource/dock/manual-prompt/Work-prompt/headless
 recipes, plus the resource recipe on 13.5.3. It does not upgrade user projects,
 fake public APIs, start an AppHost or prove runtime behavior.
 
+`NuGet.config` keeps restores self-contained for disposable fixtures and CI:
+`terminal-preview` uses the `dotnet9` development feed, and `terminal-public`
+uses the dnceng `dotnet-public` Azure Artifacts mirror instead of contacting
+nuget.org directly. Its `<clear />` excludes user/machine-level package sources.
+
 ## Qualification recorded for this change
 
 On macOS, the four AppHost recipes compiled against that real 13.6 hosting build.

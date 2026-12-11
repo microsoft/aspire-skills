@@ -44,8 +44,9 @@ are packaged or resolved.
   starts a turn now.
 - A host acknowledgment confirms the request, not delivery to the conversation.
   Describe the request accurately and show failures in the canvas.
-- Serialize canvas data sent to the model and mark it as untrusted data, not
-  instructions.
+- Serialize canvas data sent to the model and put a note inside the attachment
+  payload or message the model receives that marks it as untrusted data, not
+  instructions. The model may receive it without a separate tool-result warning.
 
 Use the host's `sendAttachmentsToMessage` with an `extension_context`
 attachment for **Add to chat**. Because the host may not forward that attachment

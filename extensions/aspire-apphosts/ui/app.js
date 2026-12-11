@@ -2354,7 +2354,8 @@ function pruneCommandDraft(nodeId, inputs) {
     for (const input of inputs) {
         if (input.options?.length && !input.allowCustomChoice
             && draft[input.name] !== undefined
-            && !input.options.some((option) => String(option.value) === String(draft[input.name]))) {
+            && !input.options.some((option) => option.valueTruncated !== true
+                && String(option.value) === String(draft[input.name]))) {
             delete draft[input.name];
         }
     }
@@ -2384,7 +2385,8 @@ function prepareCommandDraft(node, inputs) {
             }
         } else if (input.value !== undefined
             && (!input.options?.length || input.allowCustomChoice
-                || input.options.some((option) => String(option.value) === String(input.value)))) {
+                || input.options.some((option) => option.valueTruncated !== true
+                    && String(option.value) === String(input.value)))) {
             draft[input.name] = input.value;
         }
     }
@@ -2513,7 +2515,12 @@ function commandField(node, input) {
             on: { change: (event) => updateCommandDraft(node, input, event.target.value, { committed: true }) },
         }, [
             ...(!input.required ? [element("option", { value: "", text: "Select..." })] : []),
-            ...input.options.map((option) => element("option", { value: option.value, text: option.label })),
+            ...input.options.map((option) => option.valueTruncated === true
+                ? element("option", {
+                    value: option.value, disabled: true,
+                    text: `${option.label} (too long; use the Aspire dashboard or CLI)`,
+                })
+                : element("option", { value: option.value, text: option.label })),
         ]);
         control.value = draft[input.name] ?? "";
     } else {

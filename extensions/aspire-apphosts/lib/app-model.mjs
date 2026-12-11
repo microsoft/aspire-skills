@@ -1,14 +1,74 @@
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { open, readFile, readdir, stat } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { access, open, readFile, readdir, stat } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep, win32 } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, normalize, posix, relative, resolve, sep, win32 } from "node:path";
 import { performance } from "node:perf_hooks";
 
 const SINGLE_FILE_APPHOST_NAMES = ["apphost.cs", "apphost.ts", "apphost.mts", "apphost.go"];
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
+const managedChildren = new Set();
+const exitKilledChildren = new Set();
+const groupedChildren = new WeakSet();
+let childCleanupRegistered = false;
+
+// POSIX follow processes run in their own process group beside a guard that holds a pipe from
+// the provider. The kernel closes that pipe however the provider dies, including SIGKILL, and
+// the guard then kills the group. The guard execs the CLI, so the child PID is the CLI's.
+const POSIX_STREAM_GUARD = [
+    "exec 3<&0 </dev/null",
+    "(read -r line <&3; kill -s KILL 0) >/dev/null 2>&1 &",
+    "exec \"$@\" 3<&-",
+].join("\n");
+
+function signalChild(child, signal) {
+    if (groupedChildren.has(child) && child.pid) {
+        try {
+            process.kill(-child.pid, signal);
+        } catch (error) {
+            if (error.code !== "ESRCH") throw error;
+        }
+        return;
+    }
+    child.kill(signal);
+}
+
+// Managed provider exits stop direct follow processes. Explicit operations are not intentionally killed.
+function trackChild(child, { killOnExit = false, group = false } = {}) {
+    managedChildren.add(child);
+    if (killOnExit) exitKilledChildren.add(child);
+    if (group) groupedChildren.add(child);
+    child.once("close", () => {
+        managedChildren.delete(child);
+        exitKilledChildren.delete(child);
+        // The guard outlives a CLI that exits on its own; the group stays reserved until it is gone.
+        if (group) {
+            try { signalChild(child, "SIGKILL"); } catch { /* already exited */ }
+        }
+    });
+    if (!killOnExit || childCleanupRegistered || !process.once) return;
+    childCleanupRegistered = true;
+    process.once("exit", () => {
+        for (const active of exitKilledChildren) {
+            try { signalChild(active, "SIGKILL"); } catch { /* already exited */ }
+        }
+    });
+}
+
+function stopChild(child) {
+    if (!child || !managedChildren.has(child)) return;
+    try { signalChild(child, "SIGTERM"); } catch { /* already exited */ }
+    const timer = setTimeout(() => {
+        if (managedChildren.has(child)) {
+            try { signalChild(child, "SIGKILL"); } catch { /* already exited */ }
+        }
+    }, 1_000);
+    timer.unref?.();
+    child.once("close", () => clearTimeout(timer));
+}
 const ALLOWED_STATE_STYLES = new Set(["success", "warning", "error", "info"]);
 const ALLOWED_RELATIONSHIP_TYPES = new Set(["Reference", "WaitFor", "Parent"]);
 const ALLOWED_URL_PROTOCOLS = new Set(["http:", "https:"]);
@@ -189,6 +249,59 @@ export function pathKey(value) {
     return normalizePathKey(resolve(value));
 }
 
+// Classifies one `aspire ps` record as normalizePsPayload does: a record needs an AppHost path,
+// and a missing or unrecognized status means running.
+export function psRecordStatus(record) {
+    if (!record || typeof record !== "object" || typeof record.appHostPath !== "string" || !record.appHostPath.trim()) {
+        return null;
+    }
+    return typeof record.status === "string" && record.status.trim().toLowerCase() === "stopped" ? "stopped" : "running";
+}
+
+export function psRecordPid(record) {
+    const value = record?.appHostPid;
+    if (typeof value !== "string" && typeof value !== "number") return undefined;
+    const pid = Number(value);
+    return Number.isInteger(pid) ? pid : undefined;
+}
+
+function psRecordPathPrefix(record) {
+    return `${pathKey(record.appHostPath)}\0`;
+}
+
+// Aspire can run more than one AppHost process for a path, so `aspire ps` state is keyed by
+// path and PID. A PID-less key stands for the path when Aspire did not report a PID.
+export function psRecordKey(record) {
+    return `${psRecordPathPrefix(record)}${psRecordPid(record) ?? ""}`;
+}
+
+/**
+ * Plans how one `aspire ps` record changes a cache keyed by psRecordKey. Returns null for an
+ * invalid record, otherwise the key to set (or null), the keys to remove, and whether the
+ * record conflicts with other processes for its path so a fresh `aspire ps` should confirm it.
+ */
+export function psRecordUpdate(keys, record) {
+    const status = psRecordStatus(record);
+    if (!status) return null;
+    const key = psRecordKey(record);
+    const prefix = psRecordPathPrefix(record);
+    const pid = psRecordPid(record);
+    const siblings = [...keys].filter((candidate) => candidate.startsWith(prefix));
+    if (status === "stopped") {
+        // Only an exact PID match proves which process stopped. A stop that cannot be matched to
+        // a PID needs a fresh ps; a stop for an unknown PID leaves the other processes alone.
+        return pid != null && siblings.includes(key)
+            ? { set: null, remove: [key], uncertain: false }
+            : { set: null, remove: [], uncertain: siblings.length > 0 && (pid == null || siblings.includes(prefix)) };
+    }
+    const others = siblings.filter((candidate) => candidate !== key);
+    return {
+        set: key,
+        remove: pid == null ? others : others.filter((candidate) => candidate === prefix),
+        uncertain: others.length > 0,
+    };
+}
+
 export function stableId(value) {
     return createHash("sha256").update(String(value ?? "")).digest("hex").slice(0, 16);
 }
@@ -349,30 +462,33 @@ function sanitizeRelationship(raw) {
 }
 
 function sanitizeOptions(raw) {
+    const MAX_OPTION_TEXT = 500;
+    const option = (rawValue, rawLabel) => {
+        const value = optionalText(rawValue, MAX_OPTION_TEXT);
+        if (!value) {
+            return undefined;
+        }
+        return Object.freeze({
+            value,
+            label: optionalText(rawLabel, MAX_OPTION_TEXT) ?? value,
+            // A clamped value is display-only; submitting it would send a value the AppHost never offered.
+            ...(String(rawValue).trim().length > MAX_OPTION_TEXT ? { valueTruncated: true } : {}),
+        });
+    };
     if (Array.isArray(raw)) {
         return raw
-            .map((option) => {
-                if (isRecord(option)) {
-                    const value = optionalText(option.value ?? option.key, 500);
-                    if (!value) {
-                        return undefined;
-                    }
-                    return {
-                        value,
-                        label: optionalText(option.label ?? option.displayName ?? option.value ?? option.key, 500) ?? value,
-                    };
-                }
-                const value = optionalText(option, 500);
-                return value ? { value, label: value } : undefined;
-            })
+            .map((item) => isRecord(item)
+                ? option(item.value ?? item.key, item.label ?? item.displayName ?? item.value ?? item.key)
+                : option(item, item))
             .filter(Boolean);
     }
     if (!isRecord(raw)) {
         return [];
     }
-    return Object.entries(raw).map(([value, label]) => ({
-        value: clampText(value, 500),
-        label: clampText(label, 500) || clampText(value, 500),
+    return Object.entries(raw).map(([value, label]) => Object.freeze({
+        value: clampText(value, MAX_OPTION_TEXT),
+        label: clampText(label, MAX_OPTION_TEXT) || clampText(value, MAX_OPTION_TEXT),
+        ...(value.trim().length > MAX_OPTION_TEXT ? { valueTruncated: true } : {}),
     }));
 }
 
@@ -394,6 +510,7 @@ function sanitizeArgumentInput(raw) {
         return undefined;
     }
 
+    const rawName = raw.name == null ? "" : String(raw.name).trim();
     const name = optionalText(raw.name, 120);
     const inputType = optionalText(raw.inputType, 80);
     if (!name || !inputType) {
@@ -411,7 +528,7 @@ function sanitizeArgumentInput(raw) {
     const safeValue = value && options.length > 0 && !allowCustomChoice
         ? options.some((option) => option.value === value) ? value : undefined
         : value;
-    return {
+    return Object.freeze({
         name,
         label: optionalText(raw.label, 240) ?? name,
         description: optionalText(raw.description, 1000),
@@ -419,18 +536,20 @@ function sanitizeArgumentInput(raw) {
         inputType,
         required: raw.required === true,
         placeholder: optionalText(raw.placeholder, 500),
-        options,
+        options: Object.freeze(options),
         allowCustomChoice,
         value: safeValue,
+        hasDefaultValue: raw.value != null || raw.hasDefaultValue === true,
+        nameTruncated: rawName.length > 120,
         disabled: raw.disabled === true,
         maxLength: Number.isFinite(maxLength) && maxLength > 0 ? Math.min(maxLength, 100_000) : undefined,
         dynamicLoading: dependsOnInputs.length > 0 || raw.dynamicLoading?.alwaysLoadOnStart === true
-            ? {
+            ? Object.freeze({
                 alwaysLoadOnStart: raw.dynamicLoading?.alwaysLoadOnStart === true,
-                dependsOnInputs,
-            }
+                dependsOnInputs: Object.freeze(dependsOnInputs),
+            })
             : undefined,
-    };
+    });
 }
 
 export function sanitizeCommandArgumentInputs(payload) {
@@ -446,17 +565,19 @@ function sanitizeCommand(name, raw, index) {
         return undefined;
     }
     const sortOrder = Number(raw.sortOrder);
-    return {
+    return Object.freeze({
         name: commandName,
+        // Aspire does not bound command names, and a clamped name would target a different command.
+        nameTruncated: String(name).trim().length > 160,
         displayName: optionalText(raw.displayName, 240) ?? commandName,
         description: optionalText(raw.description, 1000),
         visibility: optionalText(raw.visibility, 120),
         state: optionalText(raw.state, 80) ?? "Enabled",
         sortOrder: Number.isFinite(sortOrder) ? sortOrder : index,
-        argumentInputs: Array.isArray(raw.argumentInputs)
+        argumentInputs: Object.freeze(Array.isArray(raw.argumentInputs)
             ? raw.argumentInputs.map(sanitizeArgumentInput).filter(Boolean)
-            : [],
-    };
+            : []),
+    });
 }
 
 function sanitizeHealthReports(raw) {
@@ -598,6 +719,17 @@ export function projectDescribePayload(payload) {
     return { resources, summary: summarizeResources(resources) };
 }
 
+export function isResourceSnapshot(resources) {
+    if (!Array.isArray(resources)) return false;
+    try {
+        return resources.every((resource) =>
+            isRecord(resource) && typeof resource.name === "string" && resource.name.trim().length > 0
+            && Boolean(sanitizeResource(resource)));
+    } catch {
+        return false;
+    }
+}
+
 export function redactText(value, max = 64 * 1024, sensitiveValues = []) {
     let text = String(value ?? "");
     for (const sensitiveValue of [...new Set(sensitiveValues.map((item) => String(item ?? "")).filter(Boolean))]
@@ -630,7 +762,10 @@ export function redactKnownPaths(value, privatePaths = []) {
     const flags = process.platform === "win32" ? "gi" : "g";
     for (const privatePath of [...new Set(privatePaths.filter(Boolean))]
         .sort((left, right) => right.length - left.length)) {
-        const pathWithSuffix = new RegExp(`${escapeRegExp(privatePath)}${PATH_TAIL_PATTERN}`, flags);
+        const escapedPath = process.platform === "win32"
+            ? String(privatePath).split(/[\\/]+/).map(escapeRegExp).join("[\\\\/]")
+            : escapeRegExp(privatePath);
+        const pathWithSuffix = new RegExp(`${escapedPath}${PATH_TAIL_PATTERN}`, flags);
         text = text.replace(pathWithSuffix, "[path withheld]");
     }
     return text;
@@ -861,7 +996,9 @@ export function appHostIdentityHint(record) {
     const hostDirectory = /apphost$/i.test(directoryName)
         || directoryName.toLowerCase() === String(record.displayName ?? "").toLowerCase();
     const hint = basename(hostDirectory ? dirname(directory) : directory);
-    const safeHint = redactAbsolutePaths(redactText(hint.replace(/[\u0000-\u001f\u007f-\u009f]/g, ""), Infinity))
+    // The hint appears in trusted confirmation prompts, so strip characters that can hide, reorder, or break text.
+    const unsafe = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+    const safeHint = redactAbsolutePaths(redactText(hint.replace(unsafe, ""), Infinity))
         .trim().slice(0, 88);
     return `${safeHint || "AppHost"} · ${String(record.id || stableId(record.appHostPath)).slice(0, 8)}`;
 }
@@ -966,14 +1103,14 @@ export function normalizePsPayload(payload) {
             if (!appHostPath) {
                 return undefined;
             }
-            const appHostPid = Number(raw.appHostPid);
+            const appHostPid = psRecordPid(raw);
             return {
                 id: stableId(normalizePathKey(appHostPath)),
                 appHostPath: normalize(appHostPath),
                 displayName: appHostDisplayName(appHostPath),
                 status: optionalText(raw.status, 40)?.toLowerCase() === "stopped" ? "stopped" : "running",
                 sdkVersion: optionalText(raw.sdkVersion, 120),
-                appHostPid: Number.isInteger(appHostPid) ? appHostPid : undefined,
+                appHostPid,
                 dashboardUrl: optionalText(raw.dashboardUrl, 2000),
             };
         })
@@ -1920,9 +2057,40 @@ export async function discoverConfiguredAppHosts(workingDirectory) {
     return [...new Map(scanned.map((value) => [normalizePathKey(value), normalize(value)])).values()];
 }
 
+export function cliDependsOnWorkingDirectory(command, env = process.env, platform = process.platform) {
+    if (platform !== "win32") {
+        return (command.includes("/") && !posix.isAbsolute(command))
+            || String(env.PATH ?? "/usr/bin:/bin").split(":").some((entry) => !posix.isAbsolute(entry));
+    }
+    const fullyQualified = (value) => win32.isAbsolute(value) && win32.parse(value).root.length > 1;
+    const pathName = Object.keys(env).sort().find((key) => key.toUpperCase() === "PATH");
+    const entries = String(pathName === undefined ? "" : env[pathName] ?? "").split(";");
+    return ((/[\\/]/.test(command) || win32.parse(command).root) && !fullyQualified(command))
+        || entries.some((entry) => !fullyQualified(entry.trim().replace(/^"(.*)"$/, "$1")));
+}
+
 // Doctor keeps the same policy in its helpers because extensions install independently.
-export async function resolveCliExecutable(command, env = process.env) {
+export async function resolveCliExecutable(command, env = process.env, { cwd, forSharing = false } = {}) {
     if (process.platform !== "win32") {
+        if (forSharing) {
+            cwd ??= process.cwd();
+            if (command.includes("/")) return posix.resolve(cwd, command);
+            let denied = false;
+            for (const directory of String(env.PATH ?? "/usr/bin:/bin").split(":")) {
+                const candidate = posix.resolve(cwd, directory || ".", command);
+                try {
+                    if (!(await stat(candidate)).isFile()) continue;
+                    await access(candidate, fsConstants.X_OK);
+                    return candidate;
+                } catch (error) {
+                    if (error.code === "EACCES") denied = true;
+                    else if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+                }
+            }
+            throw new Error(denied
+                ? `Permission denied resolving Aspire CLI '${command}' on PATH.`
+                : `Could not find Aspire CLI '${command}' on PATH.`);
+        }
         return command;
     }
 
@@ -2028,7 +2196,15 @@ export async function runProcess(command, args, {
     env,
     sensitiveValues = [],
     onOutput,
+    beforeSpawn,
+    resolveExecutable = resolveCliExecutable,
 } = {}) {
+    if (beforeSpawn !== undefined && typeof beforeSpawn !== "function") {
+        throw new TypeError("runProcess beforeSpawn must be a function.");
+    }
+    if (onOutput !== undefined && typeof onOutput !== "function") {
+        throw new TypeError("runProcess onOutput must be a function.");
+    }
     const secrets = processOutputSecrets(sensitiveValues);
     const pendingOutput = { stdout: "", stderr: "" };
     const emitOutput = (stream, flush) => {
@@ -2079,11 +2255,7 @@ export async function runProcess(command, args, {
             }
             const next = current + chunk.toString();
             if (Buffer.byteLength(next, "utf8") > maxOutputBytes) {
-                try {
-                    child?.kill();
-                } catch {
-                    // The process may already have exited.
-                }
+                stopChild(child);
                 finish({
                     ok: false,
                     code: null,
@@ -2098,11 +2270,7 @@ export async function runProcess(command, args, {
 
         const deadline = performance.now() + timeoutMs;
         const onTimeout = () => {
-            try {
-                child?.kill();
-            } catch {
-                // The process may already have exited.
-            }
+            stopChild(child);
             finish({
                 ok: false,
                 code: null,
@@ -2114,7 +2282,7 @@ export async function runProcess(command, args, {
         timer = setTimeout(onTimeout, timeoutMs);
         timer.unref?.();
 
-        resolveCliExecutable(command, env).then((executable) => {
+        resolveExecutable(command, env).then((executable) => {
             if (settled) {
                 return;
             }
@@ -2122,8 +2290,29 @@ export async function runProcess(command, args, {
                 onTimeout();
                 return;
             }
+            // The launch guard fails closed: only an explicit true lets the process start.
+            let launchAllowed = true;
+            if (beforeSpawn) {
+                try {
+                    launchAllowed = beforeSpawn() === true;
+                } catch {
+                    launchAllowed = false;
+                }
+            }
+            if (!launchAllowed) {
+                finish({
+                    ok: false,
+                    code: null,
+                    stdout,
+                    stderr,
+                    error: "The command target changed before launch.",
+                    errorCode: "command_target_changed",
+                });
+                return;
+            }
             try {
                 child = spawn(executable, args, { cwd, env, shell: false, windowsHide: true });
+                trackChild(child);
             } catch (error) {
                 finish({ ok: false, code: null, stdout, stderr, error: `Failed to launch Aspire CLI: ${error.message}` });
                 return;
@@ -2193,7 +2382,7 @@ export function streamProcess(command, args, {
     const rejectLine = () => {
         pending = "";
         rejectedLine = true;
-        try { child.kill(); } catch { /* already exited */ }
+        stopChild(child);
     };
     const exit = (result) => {
         if (exited) return;
@@ -2219,7 +2408,13 @@ export function streamProcess(command, args, {
             return;
         }
         try {
-            child = spawn(executable, args, { cwd, env, shell: false, windowsHide: true });
+            const group = process.platform !== "win32";
+            child = group
+                ? spawn("/bin/sh", ["-c", POSIX_STREAM_GUARD, "aspire-stream", executable, ...args], {
+                    cwd, env, shell: false, windowsHide: true, detached: true,
+                })
+                : spawn(executable, args, { cwd, env, shell: false, windowsHide: true });
+            trackChild(child, { killOnExit: true, group });
         } catch (error) {
             exit({ code: null, error: redactText(`Failed to launch Aspire CLI: ${error.message}`, 8000) });
             return;
@@ -2265,22 +2460,27 @@ export function streamProcess(command, args, {
         kill() {
             if (killed) return;
             killed = true;
-            try { child?.kill(); } catch { /* already exited */ }
+            stopChild(child);
         },
     };
 }
 
+export function defaultAspireCliCommand() {
+    return process.env.ASPIRE_CLI?.trim() || (process.platform === "win32" ? "aspire.exe" : "aspire");
+}
+
 export function createAspireCliRunner({
-    command = process.env.ASPIRE_CLI?.trim() || (process.platform === "win32" ? "aspire.exe" : "aspire"),
+    command = defaultAspireCliCommand(),
     run = runProcess,
     stream = streamProcess,
 } = {}) {
     return {
+        command,
         async run(args, options = {}) {
             return run(command, args, options);
         },
-        stream(args, options = {}) {
-            return stream(command, args, options);
+        stream(args, { executable = command, ...options } = {}) {
+            return stream(executable, args, options);
         },
         async runJson(args, options = {}) {
             const result = await run(command, args, options);
@@ -2308,13 +2508,14 @@ function normalizeBoolean(value) {
 
 export function validateCommandArguments(command, values) {
     if (!isRecord(values)) {
-        return { ok: false, errors: [{ argumentName: "", errorMessage: "Command arguments must be an object." }] };
+        return commandValidationResult(new Map(),
+            [{ argumentName: "", errorMessage: "Command arguments must be an object." }]);
     }
 
     const inputs = Array.isArray(command?.argumentInputs) ? command.argumentInputs : [];
     const inputByName = new Map(inputs.map((input) => [input.name, input]));
     const errors = [];
-    const normalizedValues = {};
+    const normalizedValues = new Map();
 
     for (const name of Object.keys(values)) {
         if (!inputByName.has(name)) {
@@ -2326,7 +2527,8 @@ export function validateCommandArguments(command, values) {
         if (input.disabled) {
             continue;
         }
-        const value = normalizeCommandValue(input.inputType, values[input.name]);
+        const value = normalizeCommandValue(input.inputType,
+            Object.hasOwn(values, input.name) ? values[input.name] : undefined);
         const missing = value === undefined || value === null || value === "";
         if (missing) {
             if (input.required) {
@@ -2341,7 +2543,7 @@ export function validateCommandArguments(command, values) {
             if (booleanValue === undefined) {
                 errors.push({ argumentName: input.name, errorMessage: `${input.label || input.name} must be true or false.` });
             } else {
-                normalizedValues[input.name] = booleanValue;
+                normalizedValues.set(input.name, booleanValue);
             }
             continue;
         }
@@ -2350,7 +2552,7 @@ export function validateCommandArguments(command, values) {
             if (!Number.isFinite(numberValue)) {
                 errors.push({ argumentName: input.name, errorMessage: `${input.label || input.name} must be a number.` });
             } else {
-                normalizedValues[input.name] = numberValue;
+                normalizedValues.set(input.name, numberValue);
             }
             continue;
         }
@@ -2364,17 +2566,33 @@ export function validateCommandArguments(command, values) {
             continue;
         }
 
+        if (input.options?.some((option) => option.valueTruncated === true && option.value === textValue)) {
+            errors.push({
+                argumentName: input.name,
+                errorMessage: `${input.label || input.name} choice is too long to submit here; run this command from the Aspire dashboard or CLI.`,
+            });
+            continue;
+        }
         if (input.options?.length > 0 && !input.allowCustomChoice) {
-            const allowed = new Set(input.options.map((option) => option.value));
+            const allowed = new Set(input.options.filter((option) => option.valueTruncated !== true).map((option) => option.value));
             if (!allowed.has(textValue)) {
                 errors.push({ argumentName: input.name, errorMessage: `${input.label || input.name} has an invalid choice.` });
                 continue;
             }
         }
-        normalizedValues[input.name] = textValue;
+        normalizedValues.set(input.name, textValue);
     }
 
-    return { ok: errors.length === 0, values: normalizedValues, errors };
+    return commandValidationResult(normalizedValues, errors);
+}
+
+// Failed results still carry the values that did validate; dynamic input loading relies on them.
+function commandValidationResult(normalizedValues, errors) {
+    return Object.freeze({
+        ok: errors.length === 0,
+        values: Object.freeze(Object.fromEntries(normalizedValues)),
+        errors: Object.freeze(errors.map((error) => Object.freeze({ ...error }))),
+    });
 }
 
 export function buildCommandArgumentTokens(values = {}) {

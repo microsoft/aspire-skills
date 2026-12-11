@@ -42,6 +42,36 @@ jobs:
           brew install bash
           echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
 
+      - name: Setup pinned workflow compiler
+        if: runner.os == 'Linux'
+        uses: github/gh-aw-actions/setup-cli@866158eb5c6cbfd3c614104e3d3d6634e246d220
+        with:
+          version: v0.91.8
+
+      - name: Compile agentic workflows
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh aw compile --purge --validate
+          --action-mode action --action-tag 866158eb5c6cbfd3c614104e3d3d6634e246d220
+          --no-check-update --schedule-seed microsoft/aspire-skills
+
+      - name: Reject generated workflow drift
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          changes=$(git status --porcelain --untracked-files=all -- \
+            '.github/aw/actions-lock.json' \
+            '.github/dependabot.yml' \
+            '.github/workflows/*.lock.yml' \
+            '.github/workflows/agentics-maintenance*.yml')
+          if [[ -n "$changes" ]]; then
+            echo "Generated agentic workflow files are not up to date:"
+            printf '%s\n' "$changes"
+            exit 1
+          fi
+
       - name: Test
         env:
           CHROME_BIN: ${{ runner.os == 'Linux' && '/usr/bin/google-chrome' || '' }}
