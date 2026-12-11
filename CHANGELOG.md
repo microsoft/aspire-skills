@@ -5,10 +5,20 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
 ### Added
+- Added a keyboard-accessible map of resources and connections to Aspireify's
+  Step 3 review, with automatic fit-to-view, zoom controls, and a 100% reset.
 - Copilot can list and run AppHosts resource commands after you approve each
   run. Command output stays in the canvas Output panel.
 
 ### Changed
+- Made Aspireify's review graph-first, like the Aspire Dashboard: the map fills
+  a single frame, a dismissible resource panel opens on its right, help shows as
+  hover tooltips, and a warning bar with a generic summary expands into
+  confirmation blockers and items not on the map. The map keeps its natural row
+  spacing, centered on a dot-grid canvas that fills the frame, and narrow
+  screens open the map at a readable 100%. Multiple-parent and parent-cycle
+  rows now offer Remove directly, and editing them keeps both endpoints with
+  guidance to change the relationship.
 - AppHosts **Add to chat** records recent context for Copilot to retrieve when
   the host does not deliver its attachment. Context cannot be retrieved from a
   different workspace, and feedback distinguishes attachment requests from

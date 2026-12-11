@@ -23,17 +23,18 @@ The canvas only:
    remains unresolved); every other unmapped service shows as **Not assessed**.
    External dependencies have equivalent accounting without becoming fake
    runnable services or artificial graph nodes;
-5. uses a compact mapping-first review for one or two resources and a role-grouped
-   overview with one focused inspector for larger plans;
+5. shows a topology of the included resources with one dismissible resource
+   panel, closed until a resource is selected;
 6. lets the user add or remove plan resources, add their initial connections
-   atomically, rename or retype resources within their section, enable Service
+   atomically, rename or retype resources in the inspector, enable Service
    Defaults on any .NET project, and manage connections from each resource
    editor using constrained Aspire-aware resource-type selectors;
 7. tracks up to 50 saved proposal edits per AppHost so users can undo and redo
    resource and connection changes, reset all generated resource fields together,
    or reset an edited generated connection;
-8. identifies every invalid or duplicate resource name on its card, explains the
-   violated naming rule, and prevents invalid edits from being saved;
+8. identifies every invalid or duplicate resource name on the map and in the
+   inspector, explains the violated naming rule, and prevents invalid edits from
+   being saved;
 9. keeps unresolved implementation tradeoffs in chat rather than inventing new
    canvas data; and
 10. returns the confirmed choices, unmapped services (`notProposed`), plan,
@@ -69,8 +70,31 @@ Explicit UNC/network paths are rejected before filesystem access. Mapped drives,
 mounted shares, and local aliases to remote storage are not detected.
 
 Connections are directed: `from` references, waits for, or is a child of `to`.
-Each selected resource shows both outgoing and incoming relationships, while an
-expanded canonical list presents every connection once.
+The topology shows each resource once, nests children inside their parent, and
+draws references as solid arrows and waits as dashed ones. Select a resource to
+open its details and edit its connections. The details open in a panel on the
+right of the map's frame, which narrows the map; on narrow screens the panel sits
+below the map inside the same frame. The panel never grows taller than the map and
+scrolls on its own. Selecting another resource switches the same panel; the close
+button or Escape dismisses it and returns focus to the resource.
+The map initially fits the entire graph
+and stays fitted as the panel opens, closes, or resizes. It keeps its natural
+row spacing so connections stay short, and sits centered on a dot-grid canvas
+that fills the frame. On narrow
+screens the map starts at 100% so names stay readable. Use the zoom controls or
+100% reset for closer inspection, and Fit to view to return to the whole graph.
+The compact map toolbar includes Add resource and zoom controls. Proposal
+guidance, the connection legend, keyboard shortcuts, and snapshot details show
+as tooltips on hover or keyboard focus; Escape hides an open tooltip.
+When something needs review, a warning bar above the map gives a short, generic
+summary. Selecting the bar expands grouped confirmation blockers, connections not
+on the map, and items not in the proposed graph, with Edit or Show actions.
+Rows for multiple or cyclic parents also offer Remove, and their Edit dialog keeps
+both endpoints so you can change the relationship to references or waits for.
+Unresolved issues cannot be dismissed.
+Unless repaired, connections to missing or excluded resources
+are left out of the confirmed plan, and multiple or cyclic parents block
+confirmation.
 
 The AppHost style is read-only in this surface. Loading only indicates that the
 generated proposal snapshot is being received. Scanning, clarification, proposal

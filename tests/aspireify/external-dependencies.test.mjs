@@ -168,15 +168,16 @@ function renderOutsidePlan(snapshot) {
             set textContent(value) { this.text = value; },
         };
     }
-    const resourcePlanPanel = createElement("section");
+    const reviewWarningPanel = createElement("section");
     runInNewContext(`${outsidePlanSource}\nrenderNotProposedItems();`, {
         snapshot,
-        elements: { resourcePlanPanel },
+        domIdToken: (id) => encodeURIComponent(id),
+        elements: { reviewWarningPanel },
         document: { getElementById: () => null },
         createElement,
         renderExternalDependencyDetails: () => null,
     });
-    return resourcePlanPanel.children[0];
+    return reviewWarningPanel.children[0];
 }
 
 test("external discovery reaches review, immutable confirmation, and chat without fake services", async (t) => {
@@ -304,6 +305,7 @@ test("mixed included and excluded or removed external mappings stay visible befo
 
 test("the outside-plan renderer retains unmapped external decisions and runnable services", () => {
     const section = renderOutsidePlan({
+        proposal: { resources: [] },
         externalDependencies: expectedAccounting(),
         notProposed: [{ id: "worker", name: "Worker", treatment: "not-assessed" }],
     });
