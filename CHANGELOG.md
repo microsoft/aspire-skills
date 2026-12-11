@@ -43,7 +43,8 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   command.
 - Aspireify uses a short path for one-off integrations and waits only for
   changed resources. Aspire init checks for central package management before
-  scaffolding a C# AppHost.
+  scaffolding a C# AppHost. AppHost detection recognizes file-based AppHosts
+  that use a versionless `#:package Aspire.Hosting.AppHost` directive.
 
 ## [0.0.6](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.6)
 
