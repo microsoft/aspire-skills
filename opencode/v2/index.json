@@ -11,13 +11,14 @@
     },
     {
       "name": "aspire-deployment",
-      "version": "sha512-52db7e76dbe8c748bd0baea377bd2a1c193293bd8a9987af26ec1685a5aa6519bb43fbbb9c72ca87002e0c67bd0f62abb8dfd677f10154888ca3bb613b05261f",
+      "version": "sha512-977f807abcbb541f2cd58653eac6d14323b6e135bf757132ff6ae09b8fcb43129bbdf2dadb99f2c9f33064018a51b81c0e7cf900a5607cf31306b61a2a916072",
       "files": [
         "aspire-deployment.md",
         "references/aws.md",
         "references/azure.md",
         "references/cicd.md",
         "references/docker-compose.md",
+        "references/floo.md",
         "references/github-actions-azure-csharp.yml",
         "references/github-actions-azure-typescript.yml",
         "references/javascript.md",
