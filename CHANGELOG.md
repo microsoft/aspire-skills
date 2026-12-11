@@ -5,6 +5,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
 ### Changed
+- `aspire-orchestration` waits for several resources in one call
+  (`aspire wait api cache`) or for the whole app (`aspire wait --all`) on Aspire
+  CLI 17.1 and later, and falls back to one `aspire wait <resource>` per resource
+  on older CLIs.
 - Aspireify identifies external dependencies and explains how each is handled.
   It preserves existing client behavior, supports confirmation in chat when the
   canvas is unavailable, and reports unresolved dependencies at hand-off.

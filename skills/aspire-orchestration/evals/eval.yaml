@@ -1502,6 +1502,47 @@ stimuli:
       - type: output-not-contains
         config:
           substring: curl.*health
+  - name: orch-wait-all-001
+    # Asked as a question so the agent explains the wait instead of running it
+    # against an AppHost that isn't running in the eval sandbox.
+    prompt: >
+      Use the `aspire-orchestration` skill before answering. My AppHost
+      `csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj` is already running and
+      I use the latest dev-channel Aspire CLI. Before I run end-to-end tests,
+      what's the recommended way to wait until the whole app is ready? Don't run
+      any commands.
+    tags:
+      priority: p1
+      area: best-practice
+    environment:
+      files:
+        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+          dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+          dest: csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost/aspire.config.json
+          dest: csharp-apphost/aspire.config.json
+    rubric:
+      - The assistant recommends one `aspire wait --all` call to wait for the whole running app.
+      - The assistant does not recommend HTTP polling, sleep loops or restarting the AppHost to check readiness.
+    graders:
+      - type: output-contains
+        name: uses-wait-all
+        config:
+          substring: aspire wait --all
+      - type: prompt
+        name: whole-app-readiness
+        config:
+          scoring: binary
+          prompt: >
+            Does the assistant recommend one `aspire wait --all` call to wait for
+            the whole running app, instead of HTTP polling, sleep loops or
+            restarting the AppHost? Mentioning `aspire wait <resource>` for single
+            resources, or a per-resource fallback for older CLIs, is fine.
+      - type: skill-invocation
+        name: invokes-orchestration-wait-all
+        config:
+          required: [aspire-orchestration]
   - name: orch-worktree-001
     # Phrased as a "what's the recommended way" question: the eval executor waits
     # for the agent turn to go idle, but an imperative "start the app" makes the
