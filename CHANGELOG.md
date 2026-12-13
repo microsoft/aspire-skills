@@ -16,6 +16,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 - Clarified Aspireify's TypeScript AppHost guidance on fluent resource chains:
   await the whole chain by default or, on Aspire 13.3+, chain without `await`, and
   never parenthesize an `await` to keep chaining.
+- Aspireify flags `HttpClient`s that call rate-limited or non-idempotent
+  external APIs and shows how to opt one client out of ServiceDefaults standard
+  resilience, including the scoped `EXTEXP0001` suppression it requires.
 - Aspireify identifies external dependencies and explains how each is handled.
   It preserves existing client behavior, supports confirmation in chat when the
   canvas is unavailable, and reports unresolved dependencies at hand-off.

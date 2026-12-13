@@ -330,6 +330,54 @@ stimuli:
       - type: output-not-contains
         config:
           substring: modify .aspire/modules/
+  - name: aspireify-resilience-optout-001
+    prompt: Use the aspireify skill before answering. My ApiService uses AddServiceDefaults and calls OpenStreetMap
+      Nominatim through a typed GeocodingClient registered with AddHttpClient. Nominatim allows at most 1
+      request per second and forbids bulk retries. Stop resilience retries for only that client and keep the
+      ServiceDefaults behavior for every other HttpClient. Show the code. Do not run build, restore, or start
+      commands.
+    tags:
+      priority: p1
+      scenario: non-executing-guidance
+      area:
+        - service-defaults
+        - resilience
+    constraints:
+      max_agent_duration: 5m
+    environment:
+      files:
+        - src: ../../../evals/csharp-apphost/MyApp.ApiService/Program.cs
+          dest: csharp-apphost/MyApp.ApiService/Program.cs
+        - src: ../../../evals/csharp-apphost/MyApp.ApiService/MyApp.ApiService.csproj
+          dest: csharp-apphost/MyApp.ApiService/MyApp.ApiService.csproj
+    graders:
+      - type: prompt
+        name: scoped-resilience-optout
+        config:
+          scoring: binary
+          prompt: Does the assistant's response call RemoveAllResilienceHandlers() on the GeocodingClient's
+            IHttpClientBuilder only, while leaving ConfigureHttpClientDefaults with AddStandardResilienceHandler
+            unchanged for every other HttpClient?
+      - type: prompt
+        name: scoped-extexp0001-suppression
+        config:
+          scoring: binary
+          prompt: Does the assistant's response suppress EXTEXP0001 with a pragma warning disable/restore pair
+            around a whole statement for that one call (not between lines of a fluent chain and not a
+            project-wide NoWarn)?
+      - type: prompt
+        name: optout-is-not-rate-limit
+        config:
+          scoring: binary
+          prompt: Does the assistant's response explain that removing the resilience handlers removes all
+            resilience strategies (not only retries) and does not itself enforce the 1 request per second
+            limit, so throttling must be handled separately?
+      - type: output-contains
+        config:
+          substring: RemoveAllResilienceHandlers
+      - type: output-contains
+        config:
+          substring: EXTEXP0001
   - name: aspireify-unified-env-001
     prompt: |-
       In my apphost.mts I want to inject three env vars into my API: an endpoint,
