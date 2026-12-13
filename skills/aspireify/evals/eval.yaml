@@ -331,11 +331,11 @@ stimuli:
         config:
           substring: modify .aspire/modules/
   - name: aspireify-resilience-optout-001
-    prompt: Use the aspireify skill before answering. My ApiService uses AddServiceDefaults and calls OpenStreetMap
-      Nominatim through a typed GeocodingClient registered with AddHttpClient. Nominatim allows at most 1
-      request per second and forbids bulk retries. Stop resilience retries for only that client and keep the
-      ServiceDefaults behavior for every other HttpClient. Show the code. Do not run build, restore, or start
-      commands.
+    prompt: Use the aspireify skill before answering. I'm adding a typed GeocodingClient to an ASP.NET Core
+      service that already calls builder.AddServiceDefaults(). It calls OpenStreetMap Nominatim, which allows
+      at most 1 request per second and forbids bulk retries. Show the registration code that stops resilience
+      retries for only that client and keeps the ServiceDefaults behavior for every other HttpClient. Answer
+      in chat; do not edit files or run build, restore, or start commands.
     tags:
       priority: p1
       scenario: non-executing-guidance
@@ -344,12 +344,6 @@ stimuli:
         - resilience
     constraints:
       max_agent_duration: 5m
-    environment:
-      files:
-        - src: ../../../evals/csharp-apphost/MyApp.ApiService/Program.cs
-          dest: csharp-apphost/MyApp.ApiService/Program.cs
-        - src: ../../../evals/csharp-apphost/MyApp.ApiService/MyApp.ApiService.csproj
-          dest: csharp-apphost/MyApp.ApiService/MyApp.ApiService.csproj
     graders:
       - type: prompt
         name: scoped-resilience-optout
@@ -378,6 +372,21 @@ stimuli:
       - type: output-contains
         config:
           substring: EXTEXP0001
+      - type: diff-empty
+        name: resilience-optout-advice-is-read-only
+      - type: tool-calls
+        name: resilience-optout-runs-no-commands
+        config:
+          disallowed:
+            - name: '(^|[._-])(bash|powershell|shell|terminal|exec|execute|run_command)([._-]|$)'
+            - name: '.*'
+              args:
+                command: '[\s\S]*'
+      - type: skill-invocation
+        name: invokes-aspireify-resilience-optout
+        config:
+          required:
+            - aspireify
   - name: aspireify-unified-env-001
     prompt: |-
       In my apphost.mts I want to inject three env vars into my API: an endpoint,

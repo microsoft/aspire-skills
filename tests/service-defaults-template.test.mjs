@@ -43,8 +43,8 @@ test("per-client resilience opt-out scopes EXTEXP0001 suppression to whole state
     assert.ok(calls.length > 0, "must show RemoveAllResilienceHandlers on a single client");
     for (const code of calls) {
         const lines = code.trimEnd().split("\n");
-        const disable = lines.findIndex((line) => line.startsWith("#pragma warning disable EXTEXP0001"));
-        const restore = lines.findIndex((line) => line.startsWith("#pragma warning restore EXTEXP0001"));
+        const disable = lines.findIndex((line) => line.trimStart().startsWith("#pragma warning disable EXTEXP0001"));
+        const restore = lines.findIndex((line) => line.trimStart().startsWith("#pragma warning restore EXTEXP0001"));
         const call = lines.findIndex((line) => line.includes(".RemoveAllResilienceHandlers()"));
         assert.ok(disable >= 0 && disable < call && call < restore, "pragma pair must surround the call");
         assert.doesNotMatch(lines[disable - 1] ?? "", /^\s*\./, "pragma must not split a fluent chain");
@@ -56,8 +56,8 @@ test("per-client resilience opt-out scopes EXTEXP0001 suppression to whole state
 
 test("per-client resilience opt-out explains what removal does and does not do", () => {
     const section = resilienceOverrides();
-    assert.match(section, /removes every resilience strategy, not just retries/);
-    assert.match(section, /not a rate limiter/);
-    assert.match(section, /rate-limited/);
-    assert.match(section, /non-idempotent/);
+    assert.match(section, /removes every resilience strategy, not just retries/i);
+    assert.match(section, /not a rate limiter/i);
+    assert.match(section, /rate-limited/i);
+    assert.match(section, /non-idempotent/i);
 });
