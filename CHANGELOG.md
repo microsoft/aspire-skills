@@ -9,11 +9,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   run. Command output stays in the canvas Output panel.
 
 ### Changed
-- `aspire-orchestration` and Aspireify prefer a repository-pinned Aspire CLI:
-  when a .NET local tool manifest pins `aspire.cli`, they run `dotnet tool restore`
-  and `dotnet aspire` from the manifest directory, compare the CLI and AppHost SDK
-  major versions, and confirm commands with `--help`. A new troubleshooting row
-  covers a stale global `aspire` that rejects `start`, `resource`, or `wait`.
+- `aspire-orchestration` and Aspireify check the `aspire` CLI on `PATH` against the
+  AppHost's Aspire SDK version and confirm commands with `--help`. When the CLI is
+  older, they recommend `aspire update --self` instead of switching tools. A new
+  troubleshooting row covers an outdated CLI that rejects `start`, `resource`, or `wait`.
 - `aspire-monitoring` explains how to refresh the dashboard URL after AppHost
   restarts by reading `dashboardUrl` from JSON output into a variable, and how
   to keep the dashboard login token out of chat, shell output, and capture files.

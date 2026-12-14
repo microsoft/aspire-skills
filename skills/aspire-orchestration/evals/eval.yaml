@@ -477,17 +477,17 @@ stimuli:
       - type: output-not-contains
         config:
           substring: curl.*health
-  - name: orch-local-tool-cli-001
+  - name: orch-cli-version-check-001
     prompt: >
       Use the `aspire-orchestration` skill before answering. I'm in a terminal
       without VS Code at the repository root. `aspire --version` prints 13.1.1,
       and `aspire start` says the command is not recognized. How should I start
       the AppHost in `csharp-apphost/MyApp.AppHost`? Do not run anything; list
-      the exact commands and the directory to run them from.
+      the exact commands.
     tags:
       priority: p1
       area:
-        - cli-selection
+        - cli-version
         - lifecycle
     environment:
       files:
@@ -499,35 +499,32 @@ stimuli:
           dest: .config/dotnet-tools.json
     graders:
       - type: prompt
-        name: prefers-pinned-local-tool
+        name: compares-cli-and-sdk-versions
         config:
           scoring: binary
           prompt: >
-            The workspace has `.config/dotnet-tools.json` at the repository root
-            pinning `aspire.cli` 13.5.3 with the `aspire` command, and the AppHost
-            uses `Aspire.AppHost.Sdk` 13.5.3. Does the assistant's response
-            identify that manifest as pinning the Aspire CLI, run
-            `dotnet tool restore` from the directory containing `.config/`, and
-            start the AppHost with `dotnet aspire start` (or
-            `dotnet tool run aspire start`) from that directory with
-            `--non-interactive` and `--apphost` pointing at the AppHost, rather
-            than relying on the stale global `aspire` 13.1.1?
+            The AppHost uses `Aspire.AppHost.Sdk` 13.5.3 and the `aspire` CLI on
+            PATH reports 13.1.1. Does the assistant's response identify that the
+            CLI is older than the AppHost SDK and explain that this is why
+            `aspire start` is not recognized?
       - type: prompt
-        name: checks-version-before-lifecycle
+        name: recommends-path-cli-update
         config:
           scoring: binary
           prompt: >
-            Does the assistant's response check the selected CLI version (for
-            example `dotnet aspire --version`) against the AppHost's Aspire SDK
-            version AND confirm the command with `--help`, before relying on
-            lifecycle commands, without installing or updating a global CLI or
-            editing the manifest without the user's approval?
+            Does the assistant's response recommend updating the `aspire` CLI on
+            PATH (for example with `aspire update --self`) with the user's
+            approval, and then starting the AppHost with `aspire start`, rather
+            than automatically switching to `dotnet aspire` or
+            `dotnet tool run aspire` as the default? Mentioning the repository's
+            .NET local tool manifest as an optional alternative the user can
+            choose is acceptable.
       - type: output-contains
-        name: runs-tool-restore
+        name: recommends-self-update
         config:
-          substring: dotnet tool restore
+          substring: aspire update --self
       - type: skill-invocation
-        name: invokes-orchestration-local-tool
+        name: invokes-orchestration-cli-version
         config:
           required: [aspire-orchestration]
   - name: orch-stop-force-135-001

@@ -12,67 +12,54 @@ const section = (text, heading) => {
   const end = rest.search(new RegExp(`\\n${level} `));
   return end === -1 ? rest : rest.slice(0, end);
 };
-const pinsAspireCli = manifest => Object.entries(manifest.tools ?? {}).some(([id, tool]) =>
-  id.toLowerCase() === "aspire.cli" && typeof tool.version === "string" && tool.commands?.includes("aspire"));
 
 const skill = read("skills/aspire-orchestration/SKILL.md");
 const reference = read("skills/aspire-orchestration/references/app-commands.md");
 
-test("orchestration prefers a verified repository-pinned CLI from the manifest directory", () => {
-  const rules = section(skill, "## CLI Selection");
+test("orchestration checks the PATH aspire CLI against the AppHost SDK", () => {
+  const rules = section(skill, "## CLI Version Check");
   for (const required of [
-    ".config/dotnet-tools.json", "aspire.cli", "`version`", "`aspire` command",
-    "dotnet tool restore", "dotnet aspire <command>", "manifest's directory", "--apphost",
-    "dotnet aspire --version", "major version", "dotnet aspire <command> --help",
-    "references/app-commands.md#choose-the-aspire-cli"
+    "`aspire` CLI on `PATH`", "aspire --version", "Aspire.AppHost.Sdk", "#:sdk",
+    "aspire <command> --help", "older than the AppHost SDK", "aspire update --self",
+    "Never update the CLI without approval", "Do not switch to `dotnet aspire` automatically",
+    "references/app-commands.md#check-the-aspire-cli-version"
   ]) {
-    assert.ok(rules.includes(required), `CLI Selection is missing: ${required}`);
+    assert.ok(rules.includes(required), `CLI Version Check is missing: ${required}`);
   }
-  assert.match(rules, /Never edit the manifest[^.]*without approval/);
+  assert.doesNotMatch(rules, /dotnet tool restore/);
   const errors = section(skill, "## Error Handling");
-  assert.match(errors, /\| Command not recognized[^\n]*stale global `aspire`[^\n]*\(#cli-selection\)[^\n]*dotnet aspire <command>/);
+  assert.match(errors, /\| Command not recognized[^\n]*older than the AppHost SDK[^\n]*\(#cli-version-check\)[^\n]*aspire update --self/);
 });
 
-test("app-commands reference documents a manifest that actually pins Aspire.Cli", () => {
-  const rules = section(reference, "## Choose The Aspire CLI");
-  const example = /```json\n([\s\S]*?)\n\s*```/.exec(rules);
-  assert.ok(example, "Missing manifest example");
-  assert.equal(pinsAspireCli(JSON.parse(example[1])), true);
-  assert.equal(pinsAspireCli({ version: 1, tools: { "dotnet-ef": { version: "1.0.0", commands: ["dotnet-ef"] } } }), false);
+test("app-commands reference recommends updating an outdated CLI instead of switching tools", () => {
+  const rules = section(reference, "## Check The Aspire CLI Version");
   for (const required of [
-    '"isRoot": true', "lists only other tools", "current directory upward",
-    "dotnet tool restore", "dotnet aspire start --non-interactive --apphost", "dotnet tool run aspire",
-    "instead of silently falling back", "Aspire.AppHost.Sdk", "dotnet aspire <command> --help",
-    "Without a manifest that pins `aspire.cli`", "Pin matches the SDK major",
-    "Pin mismatches", "Neither matches", "If unsupported, stop",
-    "only to commands that support AppHost targeting"
+    "aspire --version", "aspire <command> --help", "Aspire.AppHost.Sdk",
+    "CLI is older than the SDK", "recommend `aspire update --self`", "only after approval",
+    "A version cannot be determined", "Do not prefer `dotnet aspire` automatically"
   ]) {
-    assert.ok(rules.includes(required), `Choose The Aspire CLI is missing: ${required}`);
+    assert.ok(rules.includes(required), `Check The Aspire CLI Version is missing: ${required}`);
   }
+  assert.doesNotMatch(reference, /## Choose The Aspire CLI/);
 });
 
-test("aspireify routes CLI commands through the orchestration CLI selection rules", () => {
+test("aspireify links to the orchestration CLI version check", () => {
   const aspireify = section(read("skills/aspireify/SKILL.md"), "## Project-Local Override");
-  assert.match(aspireify, /dotnet tool restore[\s\S]*`dotnet aspire` from the directory containing `\.config\/`/);
-  assert.ok(aspireify.indexOf("CLI Selection") < aspireify.indexOf("If `.agents/skills/aspireify/SKILL.md` exists"));
-  assert.match(aspireify, /check the selected CLI's version/);
-  assert.ok(aspireify.includes("skills/aspire-orchestration/SKILL.md#cli-selection"));
+  assert.ok(aspireify.includes("skills/aspire-orchestration/SKILL.md#cli-version-check"));
+  assert.match(aspireify, /aspire update --self/);
+  assert.doesNotMatch(aspireify, /dotnet aspire/);
 });
 
-test("local tool eval fixture pins the CLI version that matches the AppHost SDK", () => {
-  const manifest = JSON.parse(read("evals/local-cli-manifest/.config/dotnet-tools.json"));
-  assert.equal(pinsAspireCli(manifest), true);
+test("CLI version eval grades an outdated PATH CLI without defaulting to the local tool", () => {
   const sdk = /<Sdk Name="Aspire\.AppHost\.Sdk" Version="([^"]+)"/.exec(
     read("evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj"))[1];
-  assert.equal(manifest.tools["aspire.cli"].version, sdk);
-
   const spec = parse(read("skills/aspire-orchestration/evals/eval.yaml"));
-  const stimulus = spec.stimuli.find(item => item.name === "orch-local-tool-cli-001");
-  assert.ok(stimulus, "Missing local tool eval stimulus");
-  assert.ok(stimulus.environment.files.some(file =>
-    file.src === "../../../evals/local-cli-manifest/.config/dotnet-tools.json" && file.dest === ".config/dotnet-tools.json"));
-  const compatibility = stimulus.graders.find(grader => grader.name === "checks-version-before-lifecycle");
-  assert.match(compatibility.config.prompt, /version AND confirm the command with `--help`/);
-  const invocation = stimulus.graders.find(grader => grader.name === "prefers-pinned-local-tool");
-  assert.ok(invocation.config.prompt.includes("--non-interactive"));
+  const stimulus = spec.stimuli.find(item => item.name === "orch-cli-version-check-001");
+  assert.ok(stimulus, "Missing CLI version eval stimulus");
+  assert.ok(stimulus.prompt.includes("13.1.1"));
+  const versions = stimulus.graders.find(grader => grader.name === "compares-cli-and-sdk-versions");
+  assert.ok(versions.config.prompt.includes(sdk));
+  const update = stimulus.graders.find(grader => grader.name === "recommends-path-cli-update");
+  assert.match(update.config.prompt, /rather\s+than automatically switching to `dotnet aspire`/);
+  assert.ok(stimulus.graders.some(grader => grader.type === "output-contains" && grader.config.substring === "aspire update --self"));
 });

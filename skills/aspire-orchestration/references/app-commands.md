@@ -2,71 +2,33 @@
 
 Use this when the task is about app-level lifecycle, bootstrap, or AppHost-wide maintenance.
 
-## Choose The Aspire CLI
+## Check The Aspire CLI Version
 
-Examples in this skill use bare `aspire`. When the repository pins the CLI as a .NET local
-tool, prefer the compatible pinned version, because a global `aspire` on `PATH` may be older and
-lack commands such as `aspire start`, `aspire resource`, or `aspire wait`.
+Examples in this skill use the standalone `aspire` CLI on `PATH`. An outdated CLI can lack
+commands such as `aspire start`, `aspire resource`, or `aspire wait`, so check it before
+lifecycle commands:
 
-1. **Find the manifest.** Search upward from the AppHost directory for
-   `.config/dotnet-tools.json` or `dotnet-tools.json`. A manifest with `"isRoot": true`
-   stops the search.
-2. **Verify it pins the CLI.** Use the manifest only if its `tools` object has an
-   `aspire.cli` key (case-insensitive) with a `version` and a `commands` array containing
-   `aspire`:
+1. **Find the AppHost SDK version.** Read `Aspire.AppHost.Sdk` in the AppHost project
+   (`<Sdk Name="Aspire.AppHost.Sdk" Version="..." />`) or the `#:sdk` directive in a
+   file-based AppHost.
+2. **Check the CLI.** Run `aspire --version`, and confirm the required command and options
+   with `aspire <command> --help`.
+3. **Act on the result.**
 
-   ```json
-   {
-     "version": 1,
-     "isRoot": true,
-     "tools": {
-       "aspire.cli": { "version": "<version>", "commands": ["aspire"] }
-     }
-   }
-   ```
+   | Result | Action |
+   |--------|--------|
+   | CLI is at least the SDK version and supports the command | Continue with `aspire` |
+   | CLI is older than the SDK, or lacks the command | Stop, report both versions, and recommend `aspire update --self`; run it only after approval |
+   | A version cannot be determined | Report the missing evidence and ask before running lifecycle commands |
 
-   A manifest that lists only other tools does not change CLI selection.
-3. **Restore and invoke from the manifest directory.** .NET resolves local tools from the
-   current directory upward, so run these commands from the directory that contains
-   `.config/` (or `dotnet-tools.json`), not from an unrelated directory:
+   `aspire update --self` updates binary installs and prints the update command for npm,
+   .NET tool, and Nix installs. Do not install a different CLI or switch tools without
+   approval.
 
-   ```bash
-   dotnet tool restore
-   dotnet aspire --version
-   ```
-
-   `dotnet tool run aspire <command>` is equivalent. If restore fails, report the error
-   instead of silently falling back to a different global CLI.
-4. **Check the version and command.** Compare the CLI version with the AppHost's Aspire SDK
-   version (for example `Aspire.AppHost.Sdk` in the AppHost project or `#:sdk` directive).
-   Select deterministically before lifecycle commands:
-
-   | Available CLI | Selection |
-   |---------------|-----------|
-   | Pin matches the SDK major | Use `dotnet aspire`; prefer it even if the global CLI also matches |
-   | Pin mismatches; global `aspire --version` matches the SDK major | Explain the mismatch and use the matching global `aspire` |
-   | Neither matches, or compatibility cannot be established | Stop and report the mismatch or missing version evidence; ask before changing tools |
-   | No Aspire pin | Check `aspire --version` against the SDK and use global only when compatible |
-
-   Confirm the selected CLI supports the required command and options with
-   `dotnet aspire <command> --help` (or `aspire <command> --help` for global).
-   If unsupported, stop and report the missing capability; do not silently switch or
-   upgrade tools merely to obtain a command.
-5. **Invoke the selected CLI.** For a matching pin that supports the command:
-
-   ```bash
-   dotnet aspire start --non-interactive --apphost <filesystem-path>
-   ```
-
-   Keep running pinned commands from the directory containing `.config/`, not inside
-   `.config/` itself. Resolve AppHost paths relative to this invocation directory or
-   use absolute paths. Add `--apphost` only to commands that support AppHost targeting,
-   not indiscriminately to version/help or other commands. Preserve the existing
-   editor-tool lifecycle routing and git-worktree `--isolated` requirement.
-
-Without a manifest that pins `aspire.cli`, use `aspire` on `PATH`. Never edit the
-manifest, run `dotnet tool update`, or install or update a global CLI to resolve a mismatch
-without approval.
+Do not prefer `dotnet aspire` automatically. If the repository pins `aspire.cli` in a .NET
+local tool manifest (`.config/dotnet-tools.json`), you may mention that the user can choose
+it instead: run `dotnet tool restore`, then `dotnet aspire <command>` from the directory
+that contains `.config/`.
 
 ## Start The App Safely In The Background
 

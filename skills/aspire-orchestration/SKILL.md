@@ -38,31 +38,22 @@ metadata:
 Use the installation method owned by the user's environment. npm, Nix, Homebrew, WinGet,
 mise, and the install scripts are supported alongside the NativeAOT .NET global tool.
 
-## CLI Selection
+## CLI Version Check
 
-A repository can pin the Aspire CLI as a .NET local tool. A stale global `aspire` on `PATH`
-can then shadow the version the AppHost expects. Before CLI commands:
+Use the standalone `aspire` CLI on `PATH`. An outdated CLI can lack commands the AppHost
+needs, such as `start`, `resource`, or `wait`. Before lifecycle commands:
 
-1. Search upward from the AppHost directory for `.config/dotnet-tools.json` or
-   `dotnet-tools.json`, stopping at `isRoot: true`. It pins the CLI only if `tools`
-   has an `aspire.cli` entry (case-insensitive) with a `version` and an `aspire` command.
-2. From that manifest's directory (the directory containing `.config/` for the usual
-   layout), run `dotnet tool restore`, then check `dotnet aspire --version`.
-   Report restore failures; do not silently fall back.
-3. Compare the CLI major version with the AppHost's Aspire SDK version. Prefer the
-   matching pin. If the pin mismatches, check `aspire --version`; use the global CLI
-   only if it matches, explaining the selection. If neither matches, stop and report
-   the mismatch. Without a pin, check the global version before lifecycle commands.
-4. Confirm the selected CLI supports the required command and options with
-   `dotnet aspire <command> --help` (or `aspire <command> --help` for global).
-   If unsupported, stop and report it. Run pinned commands from the manifest directory;
-   pass `--apphost <filesystem-path>` only for commands that support AppHost targeting.
+1. Run `aspire --version` and compare it with the AppHost's Aspire SDK version
+   (`Aspire.AppHost.Sdk` in the AppHost project or the `#:sdk` directive).
+2. Confirm the CLI supports the required command and options with `aspire <command> --help`.
+3. If the CLI is older than the AppHost SDK or lacks the command, stop and report the
+   mismatch. Recommend updating the CLI with `aspire update --self`, which updates binary
+   installs and prints the update command for npm, .NET tool, and Nix installs.
+   Never update the CLI without approval.
 
-Without such a manifest, use `aspire` on `PATH`. Never edit the manifest or install or update
-a global CLI to resolve a mismatch without approval. Examples here use bare `aspire`;
-substitute `dotnet aspire` when the pinned CLI is selected. Editor-tool lifecycle
-routing and worktree isolation still apply. See
-[app-commands.md](references/app-commands.md#choose-the-aspire-cli).
+Do not switch to `dotnet aspire` automatically. If the repository pins `aspire.cli` in a .NET
+local tool manifest, you may mention it as an alternative the user can choose. See
+[app-commands.md](references/app-commands.md#check-the-aspire-cli-version).
 
 ## Detection
 
@@ -214,7 +205,7 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 | Resource not found | App not started or name wrong | Use `aspire ps` to find the AppHost, then `aspire describe` to check resources |
 | Build errors in resource | Code error, not Aspire issue | Fix code, then use resource commands/watch/HMR/debug workflow or restart through the lifecycle routing if AppHost code changed |
 | Environment issues | Missing SDK or tools | `aspire doctor` to diagnose |
-| Command not recognized or unexpected options (`start`, `resource`, `wait`) | A stale global `aspire` shadows the repository-pinned CLI, or its major version differs from the AppHost SDK | Follow [CLI Selection](#cli-selection): `dotnet tool restore`, then rerun as `dotnet aspire <command>` from the manifest directory |
+| Command not recognized or unexpected options (`start`, `resource`, `wait`) | The `aspire` CLI on `PATH` is older than the AppHost SDK | Follow [CLI Version Check](#cli-version-check): compare `aspire --version` with the SDK, then recommend `aspire update --self` after approval |
 | JSON parse failure from `aspire start` | Mixed human/JSON output ([#15843](https://github.com/microsoft/aspire/issues/15843)) | Strip non-JSON lines before parsing |
 | `aspire ps` hangs | AppHost on breakpoint ([#15576](https://github.com/microsoft/aspire/issues/15576)) | Use timeout, check AppHost process |
 | `aspire agent init` fails | Non-interactive terminal ([#16264](https://github.com/microsoft/aspire/issues/16264)) | Run from standard terminal |
@@ -315,8 +306,7 @@ on lifecycle (start/stop/wait/restart) and never edits AppHost code itself.
 
 ## Project-Local Skill Precedence
 
-If project-local Aspire skills exist, check the selected CLI's version (`aspire --version`,
-or `dotnet aspire --version` when a manifest pins it).
+If project-local Aspire skills exist, check `aspire --version`.
 
 **Aspire 13.6 and earlier:** If `.agents/skills/aspire/SKILL.md` exists (from
 `aspire agent init`), defer to it for: C# AppHost editing, TS AppHost editing, Playwright
