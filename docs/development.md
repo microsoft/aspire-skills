@@ -82,22 +82,3 @@ To run it manually, select main and provide a `pr_number`. A merged PR syncs the
 current main snapshot; an unmerged PR requires `dry_run` and previews its head in
 the Actions summary. Use a manual run with a merged PR after a fork PR merges, a
 direct push to main, or a run that fails because main kept moving during the sync.
-
-## Issue triage
-
-Issue triage follows the `microsoft/aspire` model:
-
-- Issue forms in `.github/ISSUE_TEMPLATE/` collect the affected area, and bug
-  reports also ask for the agent host, plugin version, and `aspire doctor` (or
-  `aspire --version`) output. Issue forms activate once merged to `main`.
-- GitHub Policy Service rules in `.github/policies/` add `untriaged` to new
-  issues and remove `needs-author-action` when the issue author replies on an
-  open issue. These rules become active once the repository is onboarded to
-  Microsoft's GitHub Policy Service and the files are on `main`.
-- Maintainers run a local triage pass that posts a collapsed triage summary
-  comment, adds `triage:bot-seen`, an `area-*` label (`area-skills`,
-  `area-canvas`, `area-evals`, or `area-engineering`), and a kind label
-  (`bug`, `enhancement`, `documentation`, or `question`), removes `untriaged`,
-  and adds `triage:needs-human` when a maintainer decision is needed. Backlog
-  issues stay unmilestoned; release milestones are applied only for release
-  blockers or confirmed release work.
