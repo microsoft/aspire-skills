@@ -59,7 +59,6 @@ body:
       label: Prompt and transcript excerpt
       description: |
         The prompt you gave and the relevant part of the agent's response. A short, redacted excerpt is more useful than a full log.
-      render: markdown
     validations:
       required: false
   - type: textarea
@@ -82,7 +81,7 @@ body:
     attributes:
       label: aspire-skills version
       description: The installed plugin version, if you know it.
-      placeholder: 0.0.7
+      placeholder: 0.x.y
     validations:
       required: false
   - type: textarea

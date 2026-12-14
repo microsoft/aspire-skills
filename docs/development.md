@@ -90,14 +90,20 @@ Issue triage follows the `microsoft/aspire` model:
 - Issue forms in `.github/ISSUE_TEMPLATE/` ask for the affected skill or canvas,
   agent host, plugin version, and `aspire doctor` output.
 - GitHub Policy Service rules in `.github/policies/` add `untriaged` to new
-  issues. When `needs-author-action` sees 14 idle days, they add
-  `no-recent-activity` with a warning, then close the issue 7 days later. An
-  author reply removes `needs-author-action`.
-- A triaged issue has one `area-*` label, a kind label, and a milestone
-  (`Backlog` or the next release). `triage:needs-human` marks items that need a
-  maintainer decision.
+  issues. When `needs-author-action` sees 14 idle days on an issue or PR, they
+  add `no-recent-activity` with a warning, then close it 7 days later. An author
+  reply removes `needs-author-action`. These rules become active once the
+  repository is onboarded to Microsoft's GitHub Policy Service and the files are
+  on `main`.
+- The triage pass posts a collapsed triage summary comment, adds
+  `triage:bot-seen`, an `area-*` label, and a kind label, removes `untriaged`,
+  and adds `triage:needs-human` when a maintainer decision is needed. Backlog
+  issues stay unmilestoned; release milestones are applied only for release
+  blockers or confirmed release work.
 - The internal [issue-triage skill](../.github/skills/issue-triage/SKILL.md)
-  gathers evidence, proposes labels, severity, milestone, and an owner, and
-  changes GitHub only for the items a maintainer approves. Its
+  gathers evidence, computes deterministic owner scores with
+  [score-owners.mjs](../.github/skills/issue-triage/scripts/score-owners.mjs),
+  proposes labels, severity, urgency, and an owner, and changes GitHub only for
+  the items a maintainer approves. Its
   [label reference](../.github/skills/issue-triage/references/labels.md) is the
   source of truth for the taxonomy and includes the setup commands.

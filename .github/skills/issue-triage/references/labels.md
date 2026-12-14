@@ -8,8 +8,9 @@ stale loop, `triage:*` markers, and `Backlog` vs release milestones).
 
 | Label | Color | Meaning |
 |-------|-------|---------|
-| `untriaged` | `fbca04` | Added on open by `.github/policies/labelManagement.issueOpened.yml`. Remove when triage is complete. |
-| `triage:needs-human` | `d93f0b` | The triage pass could not decide scope, severity, or ownership with confidence. A maintainer must look. |
+| `untriaged` | `fbca04` | Added on open by `.github/policies/labelManagement.issueOpened.yml`. Removed when the triage pass runs. |
+| `triage:bot-seen` | `ededed` | Added by the triage pass so seen issues are distinguishable from untouched issues. Never paired with `untriaged`. |
+| `triage:needs-human` | `d93f0b` | The triage pass could not decide scope, severity, urgency, or ownership with confidence. A maintainer must look. |
 | `needs-author-action` | `c5def5` | Waiting on the reporter. Policies add `no-recent-activity` after 14 idle days and close 7 days later. An author reply removes it. |
 | `no-recent-activity` | `ededed` | Managed by policy. Do not apply by hand. |
 
@@ -50,11 +51,12 @@ Other existing labels keep their GitHub meaning: `duplicate`, `wontfix`, `invali
 
 | Milestone | Meaning |
 |-----------|---------|
-| `Backlog` | Accepted, not scheduled. |
+| *(none)* | Default for backlog items (`⚪ backlog, no milestone`), matching `microsoft/aspire`. |
+| `Backlog` | Optional bucket if a maintainer explicitly assigns one. The triage pass leaves backlog items unmilestoned. |
 | `<next release version>` (for example `0.0.7`) | Committed for the next plugin release. Use the version in `package.json` on `dev` when it has not been released yet. |
 
-No milestone means "not triaged". Do not put an issue in a release milestone unless a
-maintainer confirms the commitment or the issue is a release-blocking S1 or S2 bug.
+Leave the milestone unset unless the issue is a release-blocking S1/S2 bug or a
+maintainer confirms release commitment.
 
 ## Setup commands
 
@@ -64,6 +66,7 @@ Idempotent. Run from any directory with `gh` authenticated as a maintainer.
 $repo = "microsoft/aspire-skills"
 $labels = @(
   @("untriaged", "fbca04", "New issue that has not been triaged"),
+  @("triage:bot-seen", "ededed", "Triage pass has seen this issue"),
   @("triage:needs-human", "d93f0b", "Triage pass wants a maintainer to take a second look"),
   @("needs-author-action", "c5def5", "Requires more information or action from the author"),
   @("no-recent-activity", "ededed", "Managed by policy: no activity while waiting on the author"),
@@ -77,7 +80,7 @@ $labels = @(
 )
 foreach ($l in $labels) { gh label create $l[0] --repo $repo --color $l[1] --description $l[2] --force }
 
-$existing = gh api "repos/$repo/milestones?state=all" --jq '.[].title'
+$existing = gh api --paginate "repos/$repo/milestones?state=all" --jq '.[].title'
 foreach ($m in @("Backlog", "<next release version>")) {
   if ($existing -notcontains $m) { gh api "repos/$repo/milestones" -f title=$m | Out-Null }
 }
