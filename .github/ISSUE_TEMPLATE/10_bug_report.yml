@@ -7,7 +7,7 @@ body:
       value: |
         This tracker is for bugs in the aspire-skills skills and canvas extensions. Report bugs in Aspire itself (CLI, dashboard, hosting, integrations) in [microsoft/aspire](https://github.com/microsoft/aspire/issues).
 
-        If you believe you have found a security issue, do NOT open an issue. Email secure@microsoft.com instead.
+        If you believe you have found a security issue, do NOT open an issue. Report it via [MSRC](https://msrc.microsoft.com/create-report) or see [SECURITY.md](https://github.com/microsoft/aspire-skills/blob/main/SECURITY.md) (no-login email fallback: `secure@microsoft.com`).
 
         Do not paste secrets, dashboard tokens, connection strings, or private application data. Redact them from transcripts and logs.
   - type: checkboxes
@@ -79,8 +79,8 @@ body:
     id: aspire-doctor-output
     attributes:
       label: Aspire doctor output
-      description: Run `aspire doctor` and paste the output here. It includes the Aspire CLI version.
-      render: plain
+      description: Run `aspire doctor` and paste the output here. If your Aspire CLI version is not included (or `aspire doctor` is unavailable), also include `aspire --version`.
+      render: text
     validations:
       required: false
   - type: textarea

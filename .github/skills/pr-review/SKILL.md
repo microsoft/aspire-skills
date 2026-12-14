@@ -160,7 +160,8 @@ specific** — adjust the focus column to what the file actually demands.
 | MCP | `.mcp.json` | Shell injection, error propagation, `--non-interactive`, no `dotnet run` on AppHost |
 | Project docs | `CHANGELOG.md`, `README.md`, `CONTRIBUTING.md`, `docs/development.md` | Accuracy only; user-visible notes with tag-linked, unprefixed version headings; historical note bodies preserved; installation and release instructions agree with the release flow |
 | Author skills | `.github/skills/**` | Must not leak into shipped `skills/`; must stay invisible to the plugin glob |
-| CI / project automation | `.github/workflows/**`, `.github/policies/**`, `.github/ISSUE_TEMPLATE/**`, `scripts/**`, `.github/CODEOWNERS` | Declarative workflows or attributed upstream copies, directly tested modules, and least-privilege permissions |
+| CI / project automation | `.github/workflows/**`, `scripts/**`, `.github/CODEOWNERS` | Declarative workflows or attributed upstream copies, directly tested modules, and least-privilege permissions |
+| Issue forms & triage policies | `.github/ISSUE_TEMPLATE/**`, `.github/policies/**` | Valid issue form / Policy Service schema, existing repo labels and issue types, `SECURITY.md`-aligned reporting guidance, and upstream attribution on adapted policies |
 
 ## Step 4 — Review the code
 

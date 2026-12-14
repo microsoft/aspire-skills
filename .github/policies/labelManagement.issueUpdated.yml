@@ -1,6 +1,7 @@
+# Adapted from microsoft/aspire/.github/policies/labelManagement.issueUpdated.yml
 id: labelManagement.issueUpdated
 name: Issue Activity Responder
-description: Adds/Removes labels from issues based on activity
+description: Removes the needs-author-action label when an issue author replies
 owner:
 resource: repository
 disabled: false
@@ -11,10 +12,14 @@ configuration:
       - description: Remove needs-author-action label from issues when an author replies
         if:
           - payloadType: Issue_Comment
+          - isAction:
+              action: Created
           - isActivitySender:
               issueAuthor: true
           - hasLabel:
               label: needs-author-action
+          - isIssue
+          - isOpen
         then:
           - removeLabel:
               label: needs-author-action

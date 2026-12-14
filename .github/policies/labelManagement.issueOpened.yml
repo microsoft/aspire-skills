@@ -1,3 +1,4 @@
+# Adapted from microsoft/aspire/.github/policies/labelManagement.issueOpened.yml
 id: labelManagement.issueOpened
 name: New Issues
 description: Adds the untriaged label to new issues
