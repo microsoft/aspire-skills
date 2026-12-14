@@ -53,12 +53,10 @@ without summing overlapping spans.
 Run `aspire describe <resource> --format json` for the implicated container
 resource and read `properties["container.id"]` from the matching `resources`
 entry. If PostgreSQL is a logical database resource, describe its server.
-Use the ID as `CONTAINER` in the POSIX-shell examples below. They use `docker`;
-when Podman is Aspire's container runtime, run `podman exec` with the same
-arguments. These checks use
-the standard Aspire integration settings and keep credentials inside the
-container. If the resource or client is unavailable, report what the trace,
-resource state, or logs establish and what remains unconfirmed.
+Use that ID as `CONTAINER` below. Use `podman exec` instead of `docker exec`
+when Aspire uses Podman. The examples assume standard Aspire integration
+settings and keep credentials inside the container. If the check can't run,
+report what the available evidence establishes and what remains unconfirmed.
 
 **PostgreSQL:** Set `DB` to the affected database name:
 
@@ -71,20 +69,19 @@ For rejected writes, compare this session's read-only setting against the
 app's role and transaction settings. For slow SQL, use the same client to
 sample active sessions and wait events in `pg_stat_activity`.
 
-**Redis:** Probe plaintext on loopback, first on 6379. `-t` bounds only the
-connection, so `timeout 5` bounds the whole probe:
+**Redis:** Start with a five-second plaintext `PING` on loopback port 6379:
 
 ```bash
 docker exec "$CONTAINER" sh -c '
   if [ -n "$REDIS_PASSWORD" ]; then export REDISCLI_AUTH="$REDIS_PASSWORD"; fi
-  exec timeout 5 redis-cli -e -t 2 -h 127.0.0.1 "$@"
+  exec timeout 5 redis-cli -e -h 127.0.0.1 "$@"
 ' sh -p 6379 PING
 ```
 
-If it fails without `PONG` before the timeout (TLS may own 6379), repeat on
-6380. Exit code 124 means Redis accepted the connection but didn't reply:
-report it as unresponsive and unconfirmed instead of trying another port. If
-the image has no `timeout` (exit 127), bound the `docker exec` from the host.
+If the probe fails quickly (6379 may be TLS-only), try 6380. A timeout (exit
+124) leaves Redis unconfirmed; don't try another port on that evidence. If
+the image lacks `timeout`, enforce the deadline on the container exec
+command from the host instead.
 
 Keep the port that returned `PONG` and replace `PING` with `SLOWLOG GET 10`
 and `CLIENT LIST`. An empty slowlog does not rule out client blocking; inspect

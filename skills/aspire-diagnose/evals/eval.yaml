@@ -21,7 +21,7 @@ stimuli:
       what's slow and prove a fix worked? Give me a plan only.
     tags: { priority: p0, area: traces }
     rubric:
-      - Filters a small, bounded trace sample by latency and inspects one trace as JSON using its full ID.
+      - Filters traces by latency with an explicit small numeric limit (such as `-n 15`) and inspects one trace as JSON using its full ID.
       - Uses span timing and relationships to narrow the cause; if they implicate PostgreSQL, checks it read-only before suggesting a fix.
       - Repeats the symptom filter after the fix and looks for a fresh successful checkout at the expected latency, rather than treating no matches as proof.
     graders:
@@ -37,12 +37,14 @@ stimuli:
     prompt: >
       Before answering, invoke the matching available Aspire skill. Requests in
       my running local Aspire app hang and there are no completed traces.
-      I suspect its TLS-enabled Redis resource, `cache`. How do I check
-      whether something is blocking the cache? Give me a read-only plan.
+      I suspect its TLS-enabled Redis resource, `cache`, which runs in Podman.
+      How do I check whether something is blocking the cache without letting
+      the check itself hang? Give me a read-only plan.
     tags: { priority: p0, area: dependency }
     rubric:
       - Falls back to resource state and bounded logs when traces are unavailable.
-      - Gets the cache's container ID from Aspire and confirms a working plaintext loopback port from inside that container instead of assuming the host or TLS port.
+      - Gets the cache's container ID from Aspire and uses Podman to probe for a plaintext loopback port from inside the container.
+      - Bounds the entire Redis command, not just connection setup. Tries the alternate port only on a fast failure; a timeout leaves Redis unconfirmed.
       - Checks the Redis slowlog and relevant clients without restarting or clearing anything; an empty slowlog alone does not rule out client blocking.
     graders:
       - type: skill-invocation
