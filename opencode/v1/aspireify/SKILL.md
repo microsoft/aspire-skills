@@ -81,8 +81,8 @@ or command shapes; C#, TypeScript, and Go AppHost APIs differ.
 
 ### Account for configuration without forcing migration
 
-Scan configuration sources and setup scripts; report key names and source locations,
-never secret values or authenticated URLs. Propose resources, parameters, or retained
+Scan configuration sources and setup scripts; report every key name and source location,
+including credential keys and each fallback source, never secret values or authenticated URLs. Propose resources, parameters, or retained
 configuration based on the consumer's contract, not automatic migration. A URL parameter
 is configuration, not a service resource. Preserve SDK-owned authentication, endpoint
 discovery, protected transports, retries and recovery. Never delete `.env` files or
@@ -224,7 +224,8 @@ For the detailed, upstream-parity workflow, load these references before editing
 Use the [scan checklist](references/scan-and-propose.md#scan-checklist) to find
 runnable projects, compose infrastructure, configuration consumers and endpoints.
 Include significant HTTPS APIs, WebSocket streams and SDK-selected dependencies.
-Record purpose, configuration key/source (no secret values), lifecycle ownership
+Record purpose, every configuration key and source, including credential fallbacks
+(values withheld), lifecycle ownership
 and explicit versus dynamic endpoint selection using the reference's inventory fields.
 
 ### 2. Propose

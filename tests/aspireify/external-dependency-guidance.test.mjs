@@ -324,3 +324,15 @@ test("external modeling evals use generic read-only source evidence and focused 
     }
     assert.doesNotMatch(worker, /endpoint_url\s*=|\/health/);
 });
+
+// Agents redacted credentials by dropping the key, so the inventory must name every key and fallback.
+test("external key inventory is exhaustive and redacts credentials by withholding values", () => {
+    assert.match(scan, /key inventory is exhaustive in both the canvas payload and the chat fallback/);
+    assert.match(scan, /each fallback source/);
+    assert.match(scan, /Omitting a credential key is\s+not redaction/);
+    const example = scan.split("DEPENDENCY DISPOSITIONS")[1]?.split("QUESTIONS BEFORE I EDIT")[0];
+    assert.ok(example, "scan-and-propose.md must keep its chat proposal example");
+    assert.match(example, /falling back to [^\n]+\n?[^\n]*value\s+withheld/);
+    assert.match(example, /CA_BUNDLE/);
+    assert.match(skill, /including credential keys and each fallback source/);
+});

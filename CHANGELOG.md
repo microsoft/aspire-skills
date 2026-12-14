@@ -25,6 +25,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 - Aspireify identifies external dependencies and explains how each is handled.
   It preserves existing client behavior, supports confirmation in chat when the
   canvas is unavailable, and reports unresolved dependencies at hand-off.
+- Aspireify's external dependency inventory lists every configuration key and
+  source location, including credential fallbacks such as an environment variable
+  backed by a settings-file key. It names credential keys but never shows their values.
 - Clarified where to find resource terminal output and console logs in the
   Aspire 13.6.5 and 17.0 dashboards, and how resource terminals differ from
   container shells and integration REPLs.
