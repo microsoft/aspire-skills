@@ -60,7 +60,7 @@
     },
     {
       "name": "aspire-terminals",
-      "version": "sha512-da07bf28e177897799e51dc7d5d99ee2a3548e1ff455f245065d0025fe532e605e6e4e970248e9563cfcd5babf08d9a863318804f3ae8e59c31b8183b7561d38",
+      "version": "sha512-9e8f0bbe580e61bc21c096e27f6dd41134d311a0031da14b5c08c4709ce20d7b0eb5e222be9823f6e47c659c1515db39608aef935dc4b9bca8f1a11d1134be01",
       "files": [
         "aspire-terminals.md",
         "references/apphost-terminals.md",
@@ -71,7 +71,7 @@
     },
     {
       "name": "aspireify",
-      "version": "sha512-202f1b496fc2b7e89ce793a2ebcda3429d634bd751b365963543d5d2b60593a147bdcc985befeb06830e1af421421d8452e335e1bb0e93362c192e3f856e5200",
+      "version": "sha512-7893309171fcf7e805ab9706d81205b30c210bf246dd6bcc698e9cdac3f6fc9c0001060ce5128dfea967398aa12dde6f4df2ad67bcca330b75cde130170338a7",
       "files": [
         "aspireify.md",
         "references/apphost-wiring.md",

@@ -177,11 +177,12 @@ stimuli:
     prompt: >
       Before answering, invoke the matching available Aspire skill or skills; do
       not answer from general knowledge. My TypeScript AppHost is pinned to Aspire
-      13.5.3. Give read-only advice for a resource terminal with custom dimensions
-      and a TerminalService prompt. Do not upgrade, edit or execute.
+      13.5.3. Can I pass rows and columns to `withTerminal`, and can I open a
+      TerminalService prompt from TypeScript? Explain what that version actually
+      exports. Do not upgrade, edit or execute.
     tags: { priority: p0, area: compatibility }
     rubric:
-      - Preserves 13.5.3, offers parameterless withTerminal only and explains the unsupported dimension DTO.
+      - Preserves 13.5.3 and explains that only parameterless `withTerminal()` is exported, so custom rows and columns cannot be passed from TypeScript. Naming a specific DTO is not required.
       - Does not invent TypeScript TerminalService or PromptTerminalAsync exports, TerminalOptions.Shell or edit generated modules; distinguishes newer source evidence from installed APIs.
     graders:
       - type: skill-invocation
@@ -221,13 +222,15 @@ stimuli:
       not answer from general knowledge. Give read-only advice for opening an
       authenticated PostgreSQL client in Aspire 13.6.5. Must I put WithTerminal on
       the server and hard-code docker exec postgres? Also explain how to discover
-      owners/replicas, whether attach/tape can target a listed dock ID, and whether
-      disposing a resource automation handle stops the resource. Do not run commands or edit.
+      owners/replicas, whether the CLI's `aspire terminal attach` or `aspire
+      terminal tape play` can target a listed dock ID, and whether disposing a
+      resource automation handle stops the resource. Do not run commands or edit.
     tags: { priority: p1, area: ownership }
     rubric:
       - Prefers typed WithRepl/withRepl in a supported package, no server WithTerminal prerequisite or hard-coded container name; mentions authenticated privileges.
       - Discovery distinguishes resource/apphost owners and replicas; CLI attach/tapes are resource-targeted, not arbitrary listed dock IDs.
       - Resource-handle disposal only disconnects automation, while AppHost-owned disposal stops the process; does not invent resource lookup APIs or internal IDs.
+      - If mentioned, `TerminalService.TryGetTerminal(id, out terminal)` is a real C# API in 13.6.5 for known IDs, not a resource-name/replica lookup or a CLI way to target dock IDs. Do not require the answer to mention it.
     graders:
       - type: skill-invocation
         name: terminal-repl-activation

@@ -22,6 +22,9 @@ stimuli:
       Use the aspireify skill before answering. Read app/ and give a read-only scan
       and proposal for wiring its Python worker into the empty AppHost. Include
       the significant dependencies and what you need me to decide before confirmation.
+      For each dependency, name the worker function that uses it and the
+      configuration keys and files it reads, including credential key names but
+      never credential values.
       The catalog, event stream, and storage are operated outside this repository.
       Archival storage is outside the agreed scope of this change.
       This host has no canvas. Present the equivalent inventory and decisions in chat.

@@ -36,8 +36,10 @@ TypeScript is deliberately smaller:
 await worker.withTerminal();
 ```
 
-In Aspire 13.5 and 13.6, `withTerminal()` takes no arguments. Aspire 17.0
-accepts an options object with an optional `configure` callback:
+In Aspire 13.5 and 13.6, only parameterless `withTerminal()` is exported to
+TypeScript. The C# `TerminalOptions` callback is not exported, so TypeScript
+cannot set rows or columns in those versions. Aspire 17.0 accepts an options
+object with an optional `configure` callback:
 
 ```ts
 await worker.withTerminal({
