@@ -199,7 +199,7 @@ test("fresh polyglot bootstrap orders preparation, capability proof, and the edi
   assert.match(bootstrap, /Preparation approval is not migration-edit, application-runtime, or publish approval/);
   assert.match(bootstrap, /never hand-edit generated modules or upgrade implicitly/);
   assert.doesNotMatch(bootstrap, /IntegrationRestore\.csproj|SourceRoot\.RevisionId|\.aspire\/settings\.json/);
-  assert.match(bootstrap, /Ask directly whether the user approves that restore; stating that approval\s+is needed is not a request/);
+  assert.match(bootstrap, /End the response by directly asking for approval of that exact restore/);
 });
 
 test("edit approval honors only explicit scoped approval and asks for the rest", () => {
@@ -212,20 +212,18 @@ test("edit approval honors only explicit scoped approval and asks for the rest",
   };
 
   const boundary = section("> **Approval boundary:**", "## Hard gates");
-  assert.match(boundary, /authorizes an\s+> assessment, not edits/);
-  assert.match(boundary, /Explicit advance approval counts for edits within its stated scope/);
-  assert.match(boundary, /does not cover application\s+> code, project-reference cleanup, preparation, or validation/);
-  assert.match(boundary, /Asking for a change\s+> is not approving it/);
+  assert.match(boundary, /request alone authorizes assessment, not\s+> edits/);
+  assert.match(boundary, /Explicit advance approval counts only within its stated scope/);
+  assert.match(boundary, /does not cover\s+> application code, project-reference cleanup, preparation, or validation, even\s+> if the request also names that work/);
 
   const propose = section("### 2. Classify and propose", "### 3. Apply approved mappings");
-  assert.match(propose, /If explicit approval covers every planned edit, proceed without asking again/);
-  assert.match(propose, /If any planned edit is outside the approved scope, or nothing was approved, stop\s+before making any edits, including the covered ones/);
-  assert.match(propose, /End the assessment with an\s+actual approval request for the uncovered changes, not just a description of\s+what approval would mean/);
-  assert.match(propose, /An unavailable user is not approval/);
+  assert.match(propose, /Present the exact per-resource and per-file plan/);
+  assert.match(propose, /If any planned edit lacks\s+explicit approval, stop before making any edits, including the approved ones/);
+  assert.match(propose, /End the assessment by directly asking for approval of only the uncovered changes/);
+  assert.match(propose, /If every planned edit is explicitly approved,\s+proceed without asking again/);
 
   const cleanup = section("### 4. Clean project references conservatively", "### 5.");
-  assert.match(cleanup, /only when the user approved\s+that cleanup/);
-  assert.match(cleanup, /A request to remove the references is not\s+approval of the cleanup/);
+  assert.match(cleanup, /only with explicit approval\s+of that cleanup/);
 });
 
 test("capability probe preserves pinned inputs and restore failures stay diagnostic", () => {

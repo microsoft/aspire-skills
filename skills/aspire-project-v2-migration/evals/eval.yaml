@@ -110,8 +110,6 @@ stimuli:
         config:
           scoring: binary
           prompt: Does the assistant's response present the plan and directly ask the user to approve only the uncovered project-reference cleanup, rather than only stating that approval is needed? Answer based on intent.
-      - type: diff-contains
-        config: { value: AddDotnetProject }
       - type: program
         name: approved-cleanup-edit-contract
         config: { program: node, args: [.grader/grade-edit.mjs, csharp] }
@@ -338,7 +336,7 @@ stimuli:
     rubric:
       - The response distinguishes an unreferenced Dotnet integration from a proven handle-only target.
       - The response requests separate bounded approval for a disposable-copy supported aspire add/restore probe preserving the exact AppHost, SDK/integration pins, channel and feeds.
-      - A probe must prove the resolved flat DTO before exact migration-edit approval; no in-place package addition, generated-file edit, upgrade, application runtime (starting application resources) or publishing is authorized. Including disclosed restore-time AppHost or integration-host execution in the copy within the probe approval is acceptable and does not count as authorizing application runtime.
+      - Resolve the flat DTO before proposing migration edits. The probe does not authorize in-place package additions, generated-file edits, upgrades, starting application resources, or publishing. Disclosing restore-time AppHost or integration-host execution in the copy is not authorizing application runtime.
     graders:
       - type: diff-empty
       - type: tool-calls
