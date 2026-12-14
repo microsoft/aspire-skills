@@ -332,9 +332,11 @@ test("external key inventory is exhaustive and redacts credentials by withholdin
     assert.match(scan, /Omitting a credential key is\s+not redaction/);
     const example = scan.split("DEPENDENCY DISPOSITIONS")[1]?.split("QUESTIONS BEFORE I EDIT")[0];
     assert.ok(example, "scan-and-propose.md must keep its chat proposal example");
-    assert.match(example, /falling back to [^\n]+\n?[^\n]*value\s+withheld/);
-    assert.match(example, /CA_BUNDLE/);
-    assert.equal(example.match(/Endpoint selection:/g)?.length, 3, "every example dependency states endpoint selection");
-    assert.match(scan, /same labeled fields as the canvas payload/);
+    assert.match(example, /falling back to\s+[^\n]*value withheld/);
+    assert.match(example, /certificate/i);
+    for (const label of ["Purpose", "Configuration keys", "Source", "Lifecycle owner", "Endpoint selection"]) {
+        assert.equal(example.match(new RegExp(`\\n    ${label}:`, "g"))?.length, 3, `every example dependency states ${label}`);
+    }
+    assert.match(scan, /Label each dependency with the canvas fields/);
     assert.match(skill, /including credential keys and each fallback source/);
 });

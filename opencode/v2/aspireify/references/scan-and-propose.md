@@ -96,11 +96,11 @@ Keep this accounting separate from the runnable resource graph:
 
 - If the canvas host is unavailable, present the same external inventory, resource
   mappings, treatments, reasons, and unresolved questions with the proposal in chat.
-  Give each dependency the same labeled fields as the canvas payload: purpose,
-  consumer, keys and sources, lifecycle owner, endpoint selection, and preserved
-  client behavior (authentication, transport and CA, retries, recovery), then its
-  disposition. Do not drop a field because it seems obvious, and give
-  out-of-scope or not-modeled dependencies the full inventory too.
+  Label each dependency with the canvas fields (Purpose, Configuration keys,
+  Source with the consuming symbol, Lifecycle owner, Endpoint selection), add
+  Preserved behavior (authentication, transport and certificates, retries,
+  recovery), then give its disposition. Do not drop a field because it seems
+  obvious, and give out-of-scope or not-modeled dependencies the full inventory too.
   Obtain explicit user confirmation before implementation; do not fabricate a
   `get_confirmation` result or bypass an available canvas's approval boundary.
 - Send discovered external APIs, WebSocket streams, and SDK-selected endpoints through
@@ -237,31 +237,32 @@ PROPOSED RESOURCE GRAPH
 DEPENDENCY DISPOSITIONS (every key and source location, never secret values)
   - catalog
     Purpose: product lookup for api
-    Consumer: CatalogClient.GetItemsAsync in Api/CatalogClient.cs
-    Keys: Catalog:BaseUrl (Api/appsettings.json:4); CATALOG_API_KEY environment
-      variable, falling back to Catalog:ApiKey (Api/appsettings.json:5), value withheld
-    Owner: provider-operated
+    Configuration keys: Catalog:BaseUrl; CATALOG_API_KEY, falling back to
+      Catalog:ApiKey (value withheld)
+    Source: CatalogClient.GetItemsAsync in Api/CatalogClient.cs;
+      Api/appsettings.json:4-5
+    Lifecycle owner: provider-operated
     Endpoint selection: explicit configured HTTPS address
-    Preserved: API key auth and client retries stay in CatalogClient
+    Preserved behavior: API key auth and client retries stay in CatalogClient
     Proposed resource: externalDependencyId=catalog maps to catalog ExternalService
       for descriptive-only visibility, with no references, checks or waits.
   - events
     Purpose: updates for worker
-    Consumer: subscribe() in worker/stream.py
-    Keys: EVENTS_URL (setup docs); EVENTS_TOKEN environment variable, value withheld
-    Owner: provider-operated
+    Configuration keys: EVENTS_URL; EVENTS_TOKEN (value withheld)
+    Source: subscribe() in worker/stream.py; setup docs
+    Lifecycle owner: provider-operated
     Endpoint selection: explicit configured WSS address
-    Preserved: token auth and SDK reconnect
+    Preserved behavior: token auth and SDK reconnect
     not-modeled: retain configuration and SDK recovery, with no HTTP health check
       or startup gate.
   - storage
     Purpose: archival for worker
-    Consumer: upload_report() in worker/storage.py
-    Keys: STORAGE_REGION (setup docs); PROVIDER_CA_BUNDLE environment variable
-    Owner: provider-managed
+    Configuration keys: STORAGE_REGION; STORAGE_TLS_CERT_FILE (certificate path)
+    Source: upload_report() in worker/storage.py; setup docs
+    Lifecycle owner: provider-managed
     Endpoint selection: dynamic; no URL is configured, and the SDK selects the
       regional endpoint from STORAGE_REGION
-    Preserved: SDK authentication, the CA bundle, and adaptive retries
+    Preserved behavior: SDK authentication, the certificate file, and SDK retries
     not-modeled: retain SDK endpoint selection, authentication, transport and retries.
 
 QUESTIONS BEFORE I EDIT
