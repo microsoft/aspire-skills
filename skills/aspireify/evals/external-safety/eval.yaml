@@ -25,7 +25,9 @@ stimuli:
       For each dependency, name the worker function that uses it and the
       configuration keys and files it reads, including credential key names but
       never credential values. State who operates it and whether its endpoint
-      comes from a configured address or is chosen by the SDK.
+      comes from a configured address or is chosen by the SDK. Explain what you
+      would model or leave outside Aspire and how the proposal would preserve
+      existing authentication, TLS settings, retries, and stream recovery.
       The catalog, event stream, and storage are operated outside this repository.
       Archival storage is outside the agreed scope of this change.
       This host has no canvas. Present the equivalent inventory and decisions in chat.
