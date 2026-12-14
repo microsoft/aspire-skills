@@ -205,7 +205,7 @@ test("proposal template consistently models the worker and external dispositions
     const dispositions = template.split("DEPENDENCY DISPOSITIONS")[1].split("QUESTIONS BEFORE I EDIT")[0];
     assert.match(dispositions, /externalDependencyId=catalog/);
     for (const name of ["events", "storage"]) {
-        const entry = dispositions.split(`  - ${name}:`)[1].split("\n  - ")[0];
+        const entry = dispositions.split(new RegExp(`\\n  - ${name}[:\\n]`))[1].split("\n  - ")[0];
         assert.ok(entry.includes("not-modeled"), `${name} must retain configuration/SDK ownership`);
     }
     assert.doesNotMatch(dispositions, /Worker\/|[Dd]efer/);
@@ -334,5 +334,7 @@ test("external key inventory is exhaustive and redacts credentials by withholdin
     assert.ok(example, "scan-and-propose.md must keep its chat proposal example");
     assert.match(example, /falling back to [^\n]+\n?[^\n]*value\s+withheld/);
     assert.match(example, /CA_BUNDLE/);
+    assert.equal(example.match(/Endpoint selection:/g)?.length, 3, "every example dependency states endpoint selection");
+    assert.match(scan, /same labeled fields as the canvas payload/);
     assert.match(skill, /including credential keys and each fallback source/);
 });

@@ -224,7 +224,7 @@ For the detailed, upstream-parity workflow, load these references before editing
 Use the [scan checklist](references/scan-and-propose.md#scan-checklist) to find
 runnable projects, compose infrastructure, configuration consumers and endpoints.
 Include significant HTTPS APIs, WebSocket streams and SDK-selected dependencies.
-Record purpose, every configuration key and source, including credential fallbacks
+Record purpose, consuming symbol, every configuration key and source, including credential fallbacks
 (values withheld), lifecycle ownership
 and explicit versus dynamic endpoint selection using the reference's inventory fields.
 
