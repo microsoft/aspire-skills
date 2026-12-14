@@ -100,10 +100,3 @@ Issue triage follows the `microsoft/aspire` model:
   and adds `triage:needs-human` when a maintainer decision is needed. Backlog
   issues stay unmilestoned; release milestones are applied only for release
   blockers or confirmed release work.
-- The internal [issue-triage skill](../.github/skills/issue-triage/SKILL.md)
-  gathers evidence, computes deterministic owner scores with
-  [score-owners.mjs](../.github/skills/issue-triage/scripts/score-owners.mjs),
-  proposes labels, severity, urgency, and an owner, and changes GitHub only for
-  the items a maintainer approves. Its
-  [label reference](../.github/skills/issue-triage/references/labels.md) is the
-  source of truth for the taxonomy and includes the setup commands.
