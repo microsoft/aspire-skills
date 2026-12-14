@@ -20,7 +20,7 @@ test("orchestration checks the PATH aspire CLI against the AppHost SDK", () => {
   const rules = section(skill, "## CLI Version Check");
   for (const required of [
     "`aspire` CLI on `PATH`", "aspire --version", "Aspire.AppHost.Sdk", "#:sdk",
-    "aspire <command> --help", "older than the AppHost SDK", "aspire update --self",
+    "aspire <command> --help", "older than the AppHost's Aspire version", "`packages`", "aspire.config.json", "aspire update --self",
     "Never update the CLI without approval", "Do not switch to `dotnet aspire` automatically",
     "references/app-commands.md#check-the-aspire-cli-version"
   ]) {
@@ -28,15 +28,15 @@ test("orchestration checks the PATH aspire CLI against the AppHost SDK", () => {
   }
   assert.doesNotMatch(rules, /dotnet tool restore/);
   const errors = section(skill, "## Error Handling");
-  assert.match(errors, /\| Command not recognized[^\n]*older than the AppHost SDK[^\n]*\(#cli-version-check\)[^\n]*aspire update --self/);
+  assert.match(errors, /\| Command not recognized[^\n]*older than the AppHost's Aspire version[^\n]*\(#cli-version-check\)[^\n]*aspire update --self/);
 });
 
 test("app-commands reference recommends updating an outdated CLI instead of switching tools", () => {
   const rules = section(reference, "## Check The Aspire CLI Version");
   for (const required of [
     "aspire --version", "aspire <command> --help", "Aspire.AppHost.Sdk",
-    "CLI is older than the SDK", "recommend `aspire update --self`", "only after approval",
-    "A version cannot be determined", "Do not prefer `dotnet aspire` automatically"
+    "CLI is older than the AppHost's Aspire version", "recommend `aspire update --self`", "only after approval",
+    "For TypeScript and Go AppHosts", "`--help` confirms the command", "Neither the version nor command support", "Do not prefer `dotnet aspire` automatically"
   ]) {
     assert.ok(rules.includes(required), `Check The Aspire CLI Version is missing: ${required}`);
   }

@@ -115,8 +115,8 @@ plain Redis.
 
 Before CLI commands in this workflow, follow orchestration's
 [CLI Version Check](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire-orchestration/SKILL.md#cli-version-check):
-compare `aspire --version` with the AppHost SDK, and recommend `aspire update --self` when
-the CLI is older.
+compare `aspire --version` with the AppHost's Aspire version, and recommend
+`aspire update --self` when the CLI is older.
 
 If `.agents/skills/aspireify/SKILL.md` exists, check `aspire --version`.
 

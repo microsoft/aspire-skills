@@ -43,11 +43,12 @@ mise, and the install scripts are supported alongside the NativeAOT .NET global 
 Use the standalone `aspire` CLI on `PATH`. An outdated CLI can lack commands the AppHost
 needs, such as `start`, `resource`, or `wait`. Before lifecycle commands:
 
-1. Run `aspire --version` and compare it with the AppHost's Aspire SDK version
-   (`Aspire.AppHost.Sdk` in the AppHost project or the `#:sdk` directive).
+1. Run `aspire --version` and compare it with the AppHost's Aspire version: `Aspire.AppHost.Sdk`
+   in a C# project or `#:sdk` directive, or the Aspire versions under `packages` in
+   `aspire.config.json` for TypeScript and Go AppHosts.
 2. Confirm the CLI supports the required command and options with `aspire <command> --help`.
-3. If the CLI is older than the AppHost SDK or lacks the command, stop and report the
-   mismatch. Recommend updating the CLI with `aspire update --self`, which updates binary
+3. If the CLI is older than the AppHost's Aspire version or lacks the command, stop and report
+   the mismatch. Recommend updating the CLI with `aspire update --self`, which updates binary
    installs and prints the update command for npm, .NET tool, and Nix installs.
    Never update the CLI without approval.
 
@@ -205,7 +206,7 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 | Resource not found | App not started or name wrong | Use `aspire ps` to find the AppHost, then `aspire describe` to check resources |
 | Build errors in resource | Code error, not Aspire issue | Fix code, then use resource commands/watch/HMR/debug workflow or restart through the lifecycle routing if AppHost code changed |
 | Environment issues | Missing SDK or tools | `aspire doctor` to diagnose |
-| Command not recognized or unexpected options (`start`, `resource`, `wait`) | The `aspire` CLI on `PATH` is older than the AppHost SDK | Follow [CLI Version Check](#cli-version-check): compare `aspire --version` with the SDK, then recommend `aspire update --self` after approval |
+| Command not recognized or unexpected options (`start`, `resource`, `wait`) | The `aspire` CLI on `PATH` is older than the AppHost's Aspire version | Follow [CLI Version Check](#cli-version-check): compare `aspire --version` with the AppHost, then recommend `aspire update --self` after approval |
 | JSON parse failure from `aspire start` | Mixed human/JSON output ([#15843](https://github.com/microsoft/aspire/issues/15843)) | Strip non-JSON lines before parsing |
 | `aspire ps` hangs | AppHost on breakpoint ([#15576](https://github.com/microsoft/aspire/issues/15576)) | Use timeout, check AppHost process |
 | `aspire agent init` fails | Non-interactive terminal ([#16264](https://github.com/microsoft/aspire/issues/16264)) | Run from standard terminal |

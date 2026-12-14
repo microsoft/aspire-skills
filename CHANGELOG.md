@@ -10,7 +10,7 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 
 ### Changed
 - `aspire-orchestration` and Aspireify check the `aspire` CLI on `PATH` against the
-  AppHost's Aspire SDK version and confirm commands with `--help`. When the CLI is
+  AppHost's Aspire version and confirm commands with `--help`. When the CLI is
   older, they recommend `aspire update --self` instead of switching tools. A new
   troubleshooting row covers an outdated CLI that rejects `start`, `resource`, or `wait`.
 - `aspire-monitoring` explains how to refresh the dashboard URL after AppHost
