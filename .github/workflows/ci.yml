@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+  push:
+    branches:
+      - main
+      - dev
+      - release/**
+  merge_group:
+
+permissions:
+  contents: read
+
+# A newer PR run replaces the previous one. Push and merge-queue runs get their
+# own group, so they are never cancelled or superseded while pending.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect required checks
+    runs-on: ubuntu-latest
+    outputs:
+      run_tests: ${{ steps.detect.outputs.run_tests }}
+      run_skill_lint: ${{ steps.detect.outputs.run_skill_lint }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect required checks
+        id: detect
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          run_tests=true
+          run_skill_lint=true
+          case "$EVENT_NAME" in
+            pull_request)
+              case "$BASE_REF" in
+                main|dev|release/*) ;;
+                *)
+                  run_tests=false
+                  echo "::notice::Tests run only for PRs into main, dev, or release branches; skipping tests."
+                  ;;
+              esac
+              range="${BASE_SHA:?Missing pull request base SHA}...${HEAD_SHA:?Missing pull request head SHA}"
+              status=0
+              git diff --quiet --no-renames "$range" -- \
+                ':(glob)**/SKILL.md' ':(glob)**/*.yaml' '.vally.yaml' \
+                '.github/workflows/ci.yml' '.github/workflows/skill-lint.yml' || status=$?
+              case "$status" in
+                0)
+                  run_skill_lint=false
+                  echo "::notice::No skill, eval-spec, or CI workflow changes; skipping Skill Lint."
+                  ;;
+                1) ;;
+                *)
+                  echo "::error::Could not compare the pull request base and head."
+                  exit "$status"
+                  ;;
+              esac
+              ;;
+            push)
+              case "$GITHUB_REF" in
+                refs/heads/main|refs/heads/dev) ;;
+                *)
+                  run_tests=false
+                  echo "::notice::Release-branch pushes rely on their PR checks; skipping tests."
+                  ;;
+              esac
+              ;;
+          esac
+          echo "run_tests=$run_tests" >> "$GITHUB_OUTPUT"
+          echo "run_skill_lint=$run_skill_lint" >> "$GITHUB_OUTPUT"
+
+  tests:
+    name: Tests
+    needs: changes
+    if: needs.changes.outputs.run_tests == 'true'
+    uses: ./.github/workflows/test.yml
+
+  catalogs:
+    name: OpenCode catalogs
+    uses: ./.github/workflows/catalog-check.yml
+
+  skill-lint:
+    name: Skill Lint
+    needs: changes
+    if: needs.changes.outputs.run_skill_lint == 'true'
+    uses: ./.github/workflows/skill-lint.yml
+
+  # The only check the branch rulesets need to require. It always runs, and it
+  # fails unless every check this event needed succeeded.
+  results:
+    name: Final Results
+    needs: [changes, tests, catalogs, skill-lint]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every needed check to succeed
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_TESTS: ${{ needs.changes.outputs.run_tests }}
+          TESTS_RESULT: ${{ needs.tests.result }}
+          CATALOGS_RESULT: ${{ needs.catalogs.result }}
+          RUN_SKILL_LINT: ${{ needs.changes.outputs.run_skill_lint }}
+          SKILL_LINT_RESULT: ${{ needs.skill-lint.result }}
+        run: |
+          status=0
+          # A needed check must succeed. An unneeded check may only be skipped
+          # or succeed. Anything else, including an unknown need, fails.
+          require() {
+            local name="$1" needed="$2" result="$3"
+            case "$needed:$result" in
+              true:success|false:success|false:skipped) return ;;
+            esac
+            echo "::error::$name finished as '${result:-unknown}' (needed: '${needed:-unknown}')."
+            status=1
+          }
+          require "Detect required checks" true "$CHANGES_RESULT"
+          require "OpenCode catalogs" true "$CATALOGS_RESULT"
+          require "Tests" "$RUN_TESTS" "$TESTS_RESULT"
+          require "Skill Lint" "$RUN_SKILL_LINT" "$SKILL_LINT_RESULT"
+          exit "$status"
