@@ -23,9 +23,8 @@ function runBash(script, cwd, env) {
   return result;
 }
 
-test("CI reports on every PR and calls each check only through ci.yml", () => {
-  assert.deepEqual(Object.keys(ci.on.pull_request), ["types"]);
-  assert.ok(ci.on.pull_request.types.includes("edited"));
+test("CI runs only for PRs into protected branches and calls each check only through ci.yml", () => {
+  assert.deepEqual(ci.on.pull_request, { branches: ["main", "dev", "release/**"] });
   assert.ok(Object.hasOwn(ci.on, "merge_group"));
   assert.equal(ci.jobs.catalogs.if, undefined);
   for (const job of ["tests", "catalogs", "skill-lint"]) {
@@ -64,9 +63,9 @@ test("CI detects which checks each event needs", async t => {
     const result = runBash(detector.run, cwd, { GITHUB_OUTPUT: output, ...env });
     return { ...result, output: readFileSync(output, "utf8").trim().split(/\r?\n/).filter(Boolean) };
   };
-  const pullRequest = (path, baseRef = "dev") => {
+  const pullRequest = path => {
     git("checkout", "--quiet", "--detach", common);
-    return detect({ EVENT_NAME: "pull_request", BASE_REF: baseRef, BASE_SHA: base, HEAD_SHA: commit(path) });
+    return detect({ EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: commit(path) });
   };
 
   for (const [path, runSkillLint] of [
@@ -82,15 +81,6 @@ test("CI detects which checks each event needs", async t => {
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(result.output, ["run_tests=true", `run_skill_lint=${runSkillLint}`]);
       if (!runSkillLint) assert.match(result.stdout, /::notice::.*skipping Skill Lint/);
-    });
-  }
-
-  for (const [baseRef, runTests] of [["main", true], ["release/1.2.3", true], ["feature/stack", false]]) {
-    await t.test(`PR into ${baseRef}`, () => {
-      const result = pullRequest("README.md", baseRef);
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(result.output[0], `run_tests=${runTests}`);
-      assert.equal(/::notice::.*skipping tests/.test(result.stdout), !runTests);
     });
   }
 
@@ -110,14 +100,14 @@ test("CI detects which checks each event needs", async t => {
   });
 
   await t.test("invalid PR comparison fails", () => {
-    const result = detect({ EVENT_NAME: "pull_request", BASE_REF: "dev", BASE_SHA: "no-such-revision", HEAD_SHA: common });
+    const result = detect({ EVENT_NAME: "pull_request", BASE_SHA: "no-such-revision", HEAD_SHA: common });
     assert.ok(result.status > 1, result.stderr);
     assert.match(result.stdout, /::error::Could not compare/);
     assert.deepEqual(result.output, []);
   });
 
   await t.test("missing PR base fails", () => {
-    const result = detect({ EVENT_NAME: "pull_request", BASE_REF: "dev", BASE_SHA: "", HEAD_SHA: common });
+    const result = detect({ EVENT_NAME: "pull_request", BASE_SHA: "", HEAD_SHA: common });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Missing pull request base SHA/);
     assert.deepEqual(result.output, []);

@@ -1,12 +1,14 @@
 name: CI
 
 on:
+  # Like microsoft/aspire, run only for PRs into protected branches and skip
+  # `edited`. A PR retargeted from another branch has no CI run, so its
+  # required check stays pending until the next push, rather than passing.
   pull_request:
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - edited
+    branches:
+      - main
+      - dev
+      - release/**
   push:
     branches:
       - main
@@ -43,7 +45,6 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -51,13 +52,6 @@ jobs:
           run_skill_lint=true
           case "$EVENT_NAME" in
             pull_request)
-              case "$BASE_REF" in
-                main|dev|release/*) ;;
-                *)
-                  run_tests=false
-                  echo "::notice::Tests run only for PRs into main, dev, or release branches; skipping tests."
-                  ;;
-              esac
               range="${BASE_SHA:?Missing pull request base SHA}...${HEAD_SHA:?Missing pull request head SHA}"
               status=0
               git diff --quiet --no-renames "$range" -- \
