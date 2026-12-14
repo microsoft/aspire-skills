@@ -82,3 +82,22 @@ To run it manually, select main and provide a `pr_number`. A merged PR syncs the
 current main snapshot; an unmerged PR requires `dry_run` and previews its head in
 the Actions summary. Use a manual run with a merged PR after a fork PR merges, a
 direct push to main, or a run that fails because main kept moving during the sync.
+
+## Issue triage
+
+Issue triage follows the `microsoft/aspire` model:
+
+- Issue forms in `.github/ISSUE_TEMPLATE/` ask for the affected skill or canvas,
+  agent host, plugin version, and `aspire doctor` output.
+- GitHub Policy Service rules in `.github/policies/` add `untriaged` to new
+  issues. When `needs-author-action` sees 14 idle days, they add
+  `no-recent-activity` with a warning, then close the issue 7 days later. An
+  author reply removes `needs-author-action`.
+- A triaged issue has one `area-*` label, a kind label, and a milestone
+  (`Backlog` or the next release). `triage:needs-human` marks items that need a
+  maintainer decision.
+- The internal [issue-triage skill](../.github/skills/issue-triage/SKILL.md)
+  gathers evidence, proposes labels, severity, milestone, and an owner, and
+  changes GitHub only for the items a maintainer approves. Its
+  [label reference](../.github/skills/issue-triage/references/labels.md) is the
+  source of truth for the taxonomy and includes the setup commands.
