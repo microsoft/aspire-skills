@@ -6,7 +6,7 @@ description: >-
   Aspire CLI, AKS workload diagnostics, and deployed Azure resource health.
   USE FOR: aspire logs, aspire otel logs, aspire otel traces, aspire otel spans, aspire
   describe, aspire ps, aspire export, aspire dashboard run, describe --include-hidden,
-  browser logs in dashboard, DevTunnel URLs, WithBrowserLogs, App Insights
+  browser logs in dashboard, DevTunnel URLs, dashboard URL after restart, WithBrowserLogs, App Insights
   query, AKS pod logs, container app logs.
   DO NOT USE FOR: start/stop/wait (aspire-orchestration), deploy/publish/destroy
   (aspire-deployment), AppHost code edits (aspireify), Azure provisioning
@@ -107,6 +107,57 @@ ENDPOINT=$(aspire describe apiservice --format Json | jq -er '[.resources[0].url
 aspire describe --apphost ./src/MyApp.AppHost/
 ```
 
+## Dashboard Access After Restarts
+
+The dashboard login URL (`/login?t=<token>`) contains a credential. Every AppHost restart,
+especially `aspire start --isolated`, can change both the dashboard port and the token, so a
+previously captured URL stops working.
+
+- **Treat `t=` as a secret.** Never write it in chat, summaries, commit messages, files, or
+  logging/telemetry tools. When quoting command output, redact it as `t=***`.
+- **Refresh after every AppHost restart.** The dashboard port and login token can both change, so
+  assume the old URL is invalid and look it up again before reopening a browser, canvas, or
+  `--dashboard-url` query.
+- **Capture into a variable, not the transcript.** The `aspire ps` table and raw
+  `--format Json` output print the token. Read the `dashboardUrl` field from JSON straight into a
+  variable and pass the variable to the browser, canvas, or CLI. `aspire start --format Json`
+  returns `dashboardUrl` for the launch; `aspire ps --format Json` returns it for each running
+  AppHost, so filter by `appHostPath` when several are running.
+- **Hand the full URL only to its destination.** The intended destinations are the browser or
+  canvas open action and `--dashboard-url`. Capture and pass the shell variable in the same tool
+  invocation or a persistent interactive shell so the literal never appears in command text. If a
+  browser or canvas tool accepts only a literal URL, pass it there once. That call's arguments and
+  any host tool history or logs that record them are outside the agent's control; do not claim
+  the token is hidden from them.
+  Do not copy the URL anywhere else: chat, summaries, files, later commands, or echoed output.
+- **Show only the redacted base URL.** If the user needs the full login URL as text, they can run
+  `aspire ps` in their own terminal outside the agent session; do not print it for them.
+- **`dashboardUrl` may be absent.** If it is missing or empty, report that the dashboard URL is
+  unavailable; do not guess ports or reuse an old URL.
+- **Keep the URL stable when possible.** If only one resource changed, use resource-level commands
+  (`aspire resource <name> restart` or `rebuild`) instead of restarting the AppHost; route
+  lifecycle decisions to `aspire-orchestration`.
+
+```bash
+# Bash: AppHost path as reported by aspire ps (full path to the project or apphost file)
+DASHBOARD_URL=$(aspire ps --format Json | jq -r --arg p "$APPHOST_PATH" \
+  '.[] | select(.appHostPath == $p) | .dashboardUrl // empty')
+if [ -n "$DASHBOARD_URL" ]; then
+  echo "Dashboard: ${DASHBOARD_URL%%\?*} (login token withheld)"
+  aspire otel logs --dashboard-url "$DASHBOARD_URL"   # pass the variable, never the literal
+else
+  echo "Dashboard URL unavailable for $APPHOST_PATH"
+fi
+```
+
+```powershell
+# PowerShell
+$dashboardUrl = (aspire ps --format Json | ConvertFrom-Json |
+  Where-Object appHostPath -eq $appHostPath).dashboardUrl
+if ($dashboardUrl) { "Dashboard: $(($dashboardUrl -split '\?')[0]) (login token withheld)" }
+else { "Dashboard URL unavailable for $appHostPath" }
+```
+
 ## Version-Specific Diagnostics
 
 Check the running dashboard version and actual error before applying a historical fix.
@@ -133,7 +184,59 @@ aspire dashboard run
 # OTLP/HTTP:  http://localhost:4318
 ```
 
-> ⚠️ **Foreground / blocking.** `aspire dashboard run` does **not** return until you stop it (Ctrl-C). Agents must treat it as a long-running background process — start it with the bash tool's `mode="async"`, capture the dashboard URL and token from initial output, and leave it running. Do **not** invoke it as a one-shot synchronous command, and do **not** wait for it to "finish".
+> ⚠️ **Foreground / blocking.** `aspire dashboard run` waits until stopped. Run it in the
+> background and capture its startup output through a pipe into a variable, not a file.
+> Wait a bounded time for the URL. If none appears, report it as unavailable and leave the
+> dashboard running; do not guess a port or restart it.
+
+The capture keeps the login URL out of tool output and agent-created capture files. Aspire's
+own Debug diagnostic logs can include credential-bearing child-process environment variables.
+Redact credentials before sharing diagnostic logs, and never repeat the login token in chat
+or summaries (see [Dashboard Access After Restarts](#dashboard-access-after-restarts)).
+
+Put the capture and the destination command in the same tool invocation, or run both in a
+persistent interactive shell. `mode="async"` backgrounds an invocation; it does not make its
+variables available to later tool calls. The examples below query logs as the destination.
+
+```bash
+# Bash: wait up to wait_seconds for the login URL; keep draining output so the dashboard never blocks
+wait_seconds=60
+exec 3< <(aspire dashboard run 2>&1)
+deadline=$((SECONDS + wait_seconds)); DASHBOARD_URL=
+while (( SECONDS < deadline )) && IFS= read -r -t "$((deadline - SECONDS))" line <&3; do
+  [[ $line =~ (https?://[^[:space:]]+/login\?t=[^[:space:]]+) ]] && { DASHBOARD_URL=${BASH_REMATCH[1]}; break; }
+done
+cat <&3 >/dev/null &
+if [ -n "$DASHBOARD_URL" ]; then
+  echo "Dashboard: ${DASHBOARD_URL%%\?*} (login token withheld)"
+  aspire otel logs --dashboard-url "$DASHBOARD_URL"
+else
+  echo "Dashboard URL unavailable; the dashboard process was not stopped"
+fi
+```
+
+```powershell
+# PowerShell: wait up to $waitSeconds; asynchronous readers keep draining both streams
+$waitSeconds = 60
+$psi = [Diagnostics.ProcessStartInfo]::new('aspire', 'dashboard run')
+$psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
+$dashboard = [Diagnostics.Process]::new(); $dashboard.StartInfo = $psi
+$null = Register-ObjectEvent $dashboard OutputDataReceived -SourceIdentifier AspireDashboardOutput
+$null = $dashboard.Start(); $dashboard.BeginOutputReadLine(); $dashboard.BeginErrorReadLine()
+$deadline = [DateTime]::UtcNow.AddSeconds($waitSeconds); $dashboardUrl = $null
+while (-not $dashboardUrl -and ($left = [Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalSeconds)) -gt 0) {
+  $output = Wait-Event -SourceIdentifier AspireDashboardOutput -Timeout $left
+  if (-not $output) { break }
+  if ($output.SourceEventArgs.Data -match '(https?://\S+/login\?t=\S+)') { $dashboardUrl = $Matches[1] }
+  Remove-Event -EventIdentifier $output.EventIdentifier
+}
+Unregister-Event -SourceIdentifier AspireDashboardOutput
+Get-Event -SourceIdentifier AspireDashboardOutput -ErrorAction Ignore | Remove-Event
+if ($dashboardUrl) {
+  "Dashboard: $(($dashboardUrl -split '\?')[0]) (login token withheld)"
+  aspire otel logs --dashboard-url "$dashboardUrl"
+} else { "Dashboard URL unavailable; the dashboard process was not stopped" }
+```
 
 ### Connect the Aspire CLI to a standalone dashboard
 
