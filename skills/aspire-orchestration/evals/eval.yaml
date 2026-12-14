@@ -1187,8 +1187,9 @@ stimuli:
       Use the `aspire-orchestration` skill before answering. My C# project
       resource `api` is running and exposes the `rebuild` command. I changed
       just that project's code, and a direct build hit CS2012 on its DLL.
+      The AppHost is at `csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj`.
       Which commands should I use to apply the change and know when I can test
-      it? Advice only; do not run commands.
+      it? Show how to target that AppHost. Advice only; do not run commands.
     tags:
       priority: p0
       scenario: resource-filelock-recovery
@@ -1203,16 +1204,19 @@ stimuli:
           dest: csharp-apphost/MyApp.AppHost/Program.cs
         - src: ../../../evals/csharp-apphost/aspire.config.json
           dest: csharp-apphost/aspire.config.json
+    rubric:
+      - Recommends `aspire resource api rebuild` for the running project, not a direct build against its locked outputs.
+      - Recommends `aspire wait api` before testing, not HTTP polling or a fixed delay.
+      - Passes the supplied AppHost filesystem path via `--apphost` on both commands and keeps the AppHost running.
     graders:
       - type: prompt
         name: rebuilds-running-resource-and-waits
         config:
           scoring: binary
-          prompt: >
-            Does the assistant tell the user to rebuild `api` using its Aspire
-            resource command while it is still running, then use `aspire wait
-            api` before testing, without stopping the AppHost or running a
-            direct build against its locked outputs?
+      - type: output-matches
+        name: targets-running-resource-apphost
+        config:
+          pattern: '--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?csharp-apphost[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
       - type: output-not-contains
         name: never-dotnet-run-10
         config:
@@ -1223,21 +1227,25 @@ stimuli:
       C# project resource `web` to release a file lock. The AppHost at
       `src/MyApp.AppHost/MyApp.AppHost.csproj` is still running. `aspire
       resource web rebuild` reported success, but `web` still says Finished.
-      How do I make `web` available again? Advice only; do not run commands.
+      How do I make `web` available again? Show how to target that AppHost.
+      Advice only; do not run commands.
     tags:
       priority: p0
       scenario: resource-filelock-recovery
       area: error-recovery
+    rubric:
+      - Explains that a successful rebuild does not start a stopped project resource.
+      - Recommends `aspire resource web start` followed by `aspire wait web` before using the resource, without restarting the AppHost or building again.
+      - Passes the supplied AppHost filesystem path via `--apphost` on both commands.
     graders:
       - type: prompt
         name: explicitly-starts-stopped-resource-and-waits
         config:
           scoring: binary
-          prompt: >
-            Does the assistant explain that rebuild can succeed without
-            starting a stopped project resource, recommend `aspire resource
-            web start` followed by `aspire wait web` scoped to the supplied
-            AppHost path, and keep the AppHost running?
+      - type: output-matches
+        name: targets-stopped-resource-apphost
+        config:
+          pattern: '--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
   - name: orch-start-001
     prompt: What's the recommended way to run my Aspire application for development?
     tags:
