@@ -4644,6 +4644,7 @@ test("resource commands reconcile resources removed from a live stream", async (
 
 test("a successful resource command remains successful when its refresh returns malformed data", async (t) => {
     let malformed = false;
+    const streamReady = deferred();
     const h = await harness(t, {
         cliOverride: (args) => {
             if (args[0] === "ps") return ok([{ appHostPath: paths[0], status: "running" }]);
@@ -4654,7 +4655,10 @@ test("a successful resource command remains successful when its refresh returns 
         },
         psStream: () => ({ kill() {} }),
         stream: (_args, options) => {
-            queueMicrotask(() => options.onLine(JSON.stringify(describe([], "Running"))));
+            queueMicrotask(() => {
+                options.onLine(JSON.stringify(describe([], "Running")));
+                streamReady.resolve();
+            });
             return { kill() {}, mark: (onStart) => { onStart(1); return 1; } };
         },
     });
@@ -4662,6 +4666,7 @@ test("a successful resource command remains successful when its refresh returns 
     h.controls.loader = async () => ok([]);
     h.controls.executor = async () => { malformed = true; return ok({}); };
     const open = await h.open();
+    await streamReady.promise;
     const request = { ...await requestFor(h, open), arguments: {} };
     assert.equal((await h.request(open, "/api/command-inputs", request)).ok, true);
     const result = await h.request(open, "/api/command", request);
