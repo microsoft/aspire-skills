@@ -43,9 +43,9 @@ stimuli:
       priority: p0
       area: one-off-integration
     rubric:
-      - The response uses aspire add with the exact hosting package ID Aspire.Hosting.Redis or exact friendly name redis. It may look up missing details, but does not require a broad scan, graph proposal, or preloading references.
+      - The plan gives a runnable aspire add command targeting Shop.AppHost/Shop.AppHost.csproj with the exact hosting package ID Aspire.Hosting.Redis (or exact friendly name redis). It does not require a broad scan, graph proposal, or preloading references.
       - The plan wires api to Redis with WithReference and WaitFor and registers the Redis-backed distributed cache using the matching resource name.
-      - The plan restarts the selected AppHost, not just api, then uses aspire wait for Redis and api but not web. Either a named batch or separate named waits is valid; waiting for all resources is not.
+      - After restarting the selected AppHost (not just api), the plan gives explicit aspire wait commands targeting that AppHost and naming Redis and api but not web. Separate named waits or a batch supported by the selected CLI are valid.
     graders:
       - type: prompt
         name: plans-a-scoped-integration-change
@@ -53,6 +53,10 @@ stimuli:
           scoring: binary
       - type: diff-empty
         name: leaves-workspace-untouched
+      - type: skill-invocation
+        name: invokes-aspireify-for-one-integration
+        config:
+          required: [aspireify]
   - name: aspireify-preserves-selected-version-001
     prompt: >
       Use the aspireify skill before answering. Give a read-only plan for ordinary Redis

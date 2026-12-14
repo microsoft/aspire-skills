@@ -129,8 +129,8 @@ If `.agents/skills/aspireify/SKILL.md` exists, check `aspire --version`.
 
 ## Add One Integration to an Existing AppHost
 
-For one local dependency and a known consumer, inspect the AppHost and consumer.
-Skip the full scan and proposal workflow below; keep existing approval and safety rules.
+For one local dependency and a known consumer, inspect the selected AppHost
+and consumer. Skip the full scan and graph proposal, not approval or safety rules.
 
 1. If the hosting package is missing, run
    `aspire add <package-id> --non-interactive --apphost <path>`. Use the exact
@@ -139,16 +139,14 @@ Skip the full scan and proposal workflow below; keep existing approval and safet
 2. Add the dependency, wire the consumer with `WithReference` and `WaitFor`
    (or language equivalents), and register the client in the consuming project
    using the same resource name.
-3. Restart the selected AppHost following `aspire-orchestration` lifecycle guidance.
-   Run `aspire wait <resource> --apphost <path>` for the changed resources only.
-   If the CLI accepts multiple names, pass them together. Stop any instance
-   started only for validation.
+3. Use `aspire-orchestration` to restart the selected AppHost when authorized.
+   Run `aspire wait <resource> --apphost <path>` for the new dependency and each
+   rewired consumer, not unchanged resources. Stop any instance started only
+   for validation.
 
-When asked for a plan instead of changes, write out the literal `aspire add` and
-`aspire wait` commands with the real package ID, AppHost path and resource names.
-Wait for the new dependency and the consumers you rewired, not unchanged resources.
-
-If a step is blocked, open only the reference for that step.
+For a plan, show the exact `aspire add` and `aspire wait` commands with the package
+ID, AppHost path, and resource names. Open only the reference for a step that is
+unclear or blocked.
 
 ## Prerequisites
 
@@ -162,8 +160,9 @@ If a step is blocked, open only the reference for that step.
 
 ## Detection — When to Activate
 
-Activate when ANY signal is present **AND** the AppHost is unwired (no resources
-declared beyond the stub):
+For one integration in a wired AppHost, use the [short path above](#add-one-integration-to-an-existing-apphost).
+For full wiring, activate when ANY signal is present **AND** the AppHost is unwired
+(no resources declared beyond the stub):
 
 | Signal | How to Detect | Confidence |
 |--------|---------------|------------|
@@ -234,7 +233,7 @@ command matrix and resolver details.
 5. DEACTIVATE → confirm clean start, hand off to aspire-orchestration
 ```
 
-If a step is blocked, open only the reference for that step; do not preload them:
+Consult only the reference for the step that is unclear or blocked:
 
 - [apphost-wiring.md](references/apphost-wiring.md) — full AppHost wiring workflow, API lookup, endpoint/parameter patterns, validation, solution updates, and cleanup.
 - [docker-compose.md](references/docker-compose.md) — docker-compose migration, profiles, image mapping, ports, volumes, and `depends_on`.
@@ -246,18 +245,12 @@ If a step is blocked, open only the reference for that step; do not preload them
 
 Use the [scan checklist](references/scan-and-propose.md#scan-checklist) to find
 runnable projects, compose infrastructure, configuration consumers and endpoints.
-Include significant HTTPS APIs, WebSocket streams and SDK-selected dependencies.
-For each significant external dependency, record these inventory fields:
-
-- **Purpose and consumers**: the feature and the functions or services that call it.
-- **Configuration keys and source**: every key name exactly, including credential
-  fallback keys in config files, with the file or variable it comes from. Key names
-  are not secrets; withhold only the values.
-- **Lifecycle**: lifecycle ownership, separately operated or provider-managed.
-- **Endpoint selection**: an explicitly configured address, or a dynamic endpoint
-  the SDK selects (for example from a region).
-- **Client behavior to preserve**: authentication, TLS/CA handling, and retry and
-  reconnect settings, each named.
+For each significant HTTPS API, WebSocket stream, or SDK-selected dependency,
+follow the [inventory checklist](references/scan-and-propose.md#significant-dependency-inventory).
+Record its purpose and consumers, exact configuration key names (including
+credential fallback keys) and sources, lifecycle ownership, and explicit versus
+dynamic endpoint selection. Withhold secret values, not key names. Name the
+authentication, TLS/CA, retry, and reconnect behavior to preserve.
 
 ### 2. Propose
 
@@ -275,10 +268,9 @@ items at hand-off. Implement only included, non-removed mappings, not every `map
 dependency. Keep external dependencies distinct from runnable services.
 
 If the canvas host is unavailable, present the same proposal, external inventory,
-resource mappings, treatments, reasons, and unresolved questions in chat, with one
-inventory entry per external dependency covering every field above. End it by
-asking for explicit user confirmation and stating that you will not edit until the
-user confirms; never invent a canvas approval.
+resource mappings, treatments, reasons, and unresolved questions in chat. Include
+each inventory field per dependency. End by asking for explicit user confirmation
+and say you will not edit until they confirm; never invent a canvas approval.
 Local runnable services stay in the existing services/resource graph and its
 service treatments, not the external dependency inventory.
 

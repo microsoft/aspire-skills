@@ -40,7 +40,7 @@ For each significant external dependency, use only these
 | `purpose` | Feature and consumers |
 | `configurationKeys` | Array of exact configuration key names, including environment, credential-provider and config-file fallback keys, never values |
 | `source` | File/line or setup-document locations supporting the inventory |
-| `lifecycleOwner` | Separately operated or provider-managed, with client/SDK ownership of authentication, transport and recovery |
+| `lifecycleOwner` | Separately operated or provider-managed; name any client/SDK-owned authentication, TLS/CA, retries and reconnect behavior to preserve |
 | `endpointSelection` | Explicit configured address versus dynamic SDK selection, with selection inputs such as region or account |
 
 `id`, `name`, and `type` are required strings. The remaining fields are optional
