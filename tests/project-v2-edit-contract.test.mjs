@@ -254,6 +254,7 @@ test("restore answers include actual failure evidence and a scope-bounded succes
     skill.indexOf("### 2. Classify and propose")
   );
   assert.match(bootstrap, /include\s+the exact command, working directory, exit code, and actual diagnostic in\s+your response/);
+  assert.match(bootstrap, /If the diagnostic matches a known failure[\s\S]*cite its upstream issue in your response/);
   assert.match(bootstrap, /On success,[\s\S]*read-only\s+within the user's permitted scope/);
   assert.match(bootstrap, /successful restore is not capability proof/);
   assert.match(bootstrap, /user limits the task to\s+the restore alone, leave capability inspection pending/);

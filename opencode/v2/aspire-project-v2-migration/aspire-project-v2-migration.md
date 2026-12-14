@@ -116,7 +116,8 @@ before requesting restore approval.
    Keep the assessment read-only while waiting.
 2. After approval, run that exact restore once. If it fails, stop and include
    the exact command, working directory, exit code, and actual diagnostic in
-   your response.
+   your response. If the diagnostic matches a known failure in the restore
+   reference above, cite its upstream issue in your response.
 3. On success, inspect the resolved integration graph and generated API read-only
    within the user's permitted scope. A successful restore is not capability proof.
    If `Aspire.Hosting.Dotnet` is absent, request a
