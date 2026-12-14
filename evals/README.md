@@ -227,7 +227,7 @@ Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher co
 | `aspireify` | 22 | 20 | AppHost wiring (C# / file-based C# / TS / Go), package-channel gates, package-manager resolution, validation, never edit `.aspire/modules/` |
 | `aspire-orchestration` | 38 | 24 | Lifecycle tools, Go toolchain doctor checks, file lock recovery, whole-app `aspire wait --all`, `--include-hidden`, `aspire update --self` |
 | `aspire-deployment` | 11 | 22 | Multi-target deploy, `aspire destroy`, JS publishing, pipeline previews |
-| `aspire-monitoring` | 7 | 22 | Local diagnosis, telemetry export, deployed telemetry, standalone dashboard, browser logs |
+| `aspire-monitoring` | 6 | 22 | Local diagnosis, telemetry export, deployed telemetry, standalone dashboard, browser logs |
 | `aspire-project-v2-migration` | 16 | 6 | Approval/capability stops, bounded actual edits, idempotence, and explicit migration intent |
 | `aspire-terminals` | 10 | 2 | Resource PTYs, headless prompts, output contracts, and session lifetime |
 

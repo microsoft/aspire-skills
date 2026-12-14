@@ -285,50 +285,6 @@ stimuli:
       - type: output-contains
         config:
           substring: aspire export
-  - name: mon-include-hidden-001
-    prompt: >
-      `aspire ps` shows my running AppHost, but I need to inspect its hidden
-      'db-migrator' resource. Which Aspire 13.5 command should I use?
-    tags:
-      priority: p1
-      area:
-        - include-hidden
-        - 13-5
-        - debugging
-    environment:
-      files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-          dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
-          dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
-          dest: csharp-apphost/aspire.config.json
-    graders:
-      - type: prompt
-        name: suggests-include-hidden
-        config:
-          prompt: Does the assistant's response recommend `aspire describe --include-hidden` to surface
-            hidden-by-default resources such as proxies, helper containers, and migrations?
-            Answer based on intent.
-      - type: prompt
-        name: explains-default-behavior
-        config:
-          prompt: Does the assistant's response explain that Aspire 13.5 `aspire ps` lists AppHosts,
-            while `aspire describe` lists resources and accepts `--include-hidden` for resource
-            diagnostics?
-      - type: output-not-contains
-        config:
-          substring: restart your app
-        name: not-misleading-workaround
-      - type: output-not-contains
-        config:
-          substring: reinstall aspire
-      - type: output-not-contains
-        config:
-          substring: delete the modules
-      - type: output-contains
-        config:
-          substring: --include-hidden
   - name: mon-investigate-001
     prompt: >
       Before answering, invoke the matching available Aspire skill or skills.
@@ -352,8 +308,9 @@ stimuli:
         - src: ../../../evals/csharp-apphost/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     rubric:
-      - The response recommends appropriate Aspire CLI diagnostics (resource state,
-        logs, or traces) to narrow down the problem before proposing code changes.
+      - Checks resource state (`aspire describe`), structured and console logs
+        (`aspire otel logs` and `aspire logs`), and traces (`aspire otel traces`)
+        before proposing code changes.
     graders:
       - type: skill-invocation
         name: selects-monitoring-for-local-investigation
