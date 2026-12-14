@@ -11,6 +11,12 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ### Changed
 - Across clients, Copilot keeps one-shot AppHosts answers in chat and opens
   the canvas when requested or when an interactive view adds value.
+- `aspire-monitoring` explains how to refresh the dashboard URL after AppHost
+  restarts by reading `dashboardUrl` from JSON output into a variable, and how
+  to keep the dashboard login token out of chat, shell output, and capture files.
+  The standalone examples pass the URL to the destination in the same invocation
+  or report it as unavailable after a bounded wait, without stopping the dashboard.
+  Aspire Debug diagnostic logs may contain credentials; redact them before sharing.
 - AppHosts **Add to chat** records recent context for Copilot to retrieve when
   the host does not deliver its attachment. Context cannot be retrieved from a
   different workspace, and feedback distinguishes attachment requests from
