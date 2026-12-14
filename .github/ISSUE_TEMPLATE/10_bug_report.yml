@@ -27,7 +27,7 @@ body:
         - Skills
         - Canvas
         - Plugin install or packaging
-        - Not sure
+        - Other / Not sure
     validations:
       required: true
   - type: textarea

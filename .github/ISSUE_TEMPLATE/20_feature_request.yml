@@ -18,8 +18,8 @@ body:
       options:
         - Skills
         - Canvas
-        - New skill
-        - Not sure
+        - Plugin install or packaging
+        - Other / Not sure
     validations:
       required: true
   - type: textarea
