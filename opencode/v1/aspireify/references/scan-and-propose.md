@@ -239,7 +239,8 @@ DEPENDENCY DISPOSITIONS (every key and source location, never secret values)
     Purpose: product lookup for api
     Configuration keys: Catalog:BaseUrl; CATALOG_API_KEY, falling back to
       Catalog:ApiKey (value withheld)
-    Source: CatalogClient.GetItemsAsync in Api/CatalogClient.cs;
+    Source: CatalogClient.GetItemsAsync in Api/CatalogClient.cs, which reads
+      CATALOG_API_KEY at line 18; Catalog:BaseUrl and Catalog:ApiKey at
       Api/appsettings.json:4-5
     Lifecycle owner: provider-operated
     Endpoint selection: explicit configured HTTPS address
@@ -249,7 +250,8 @@ DEPENDENCY DISPOSITIONS (every key and source location, never secret values)
   - events
     Purpose: updates for worker
     Configuration keys: EVENTS_URL; EVENTS_TOKEN (value withheld)
-    Source: subscribe() in worker/stream.py; setup docs
+    Source: subscribe() in worker/stream.py:9-12 reads both keys; EVENTS_URL is
+      documented in docs/setup.md
     Lifecycle owner: provider-operated
     Endpoint selection: explicit configured WSS address
     Preserved behavior: token auth and SDK reconnect
@@ -258,7 +260,8 @@ DEPENDENCY DISPOSITIONS (every key and source location, never secret values)
   - storage
     Purpose: archival for worker
     Configuration keys: STORAGE_REGION; STORAGE_TLS_CERT_FILE (certificate path)
-    Source: upload_report() in worker/storage.py; setup docs
+    Source: upload_report() in worker/storage.py:7-11 reads both keys; both are
+      documented in docs/setup.md
     Lifecycle owner: provider-managed
     Endpoint selection: dynamic; no URL is configured, and the SDK selects the
       regional endpoint from STORAGE_REGION
