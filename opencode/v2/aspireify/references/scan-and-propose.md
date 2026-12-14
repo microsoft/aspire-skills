@@ -121,6 +121,7 @@ Keep this accounting separate from the runnable resource graph:
 | `package.json` has `"vite"` + SPA bundle | `AddViteApp` + `PublishAsStaticWebsite(apiPath, apiTarget)` |
 | `package.json` has `"vite"` + `.output/server/index.mjs` (TanStack/SvelteKit) | `AddViteApp` (dev) + `PublishAsNodeServer` (publish) |
 | `package.json` has Remix / Astro / Nitro Next | `PublishAsPackageScript` |
+| JS workspace (root `workspaces` or `pnpm-workspace.yaml`) where a package's `main`/`exports`/`types` point at `dist/` and another runnable workspace package depends on it | Run-mode `shared-build` resource + `WaitForCompletion` on each consumer; check for an incremental `tsc` build. See [shared library packages](javascript-apps.md#shared-library-packages-in-monorepos) |
 | `pyproject.toml` with FastAPI/Flask | `AddPythonApp` (or model under TS AppHost) |
 | `go.mod` with a `main` package (a Go service, not the AppHost's own `go.mod`) | `AddGoApp` (`aspire add go`): preview from 13.4, stable from 17.0; on 13.x require approval and an explicit compatible preview version. |
 | `Program.cs` reads `ConnectionStrings:Postgres*` / DI calls `AddNpgsql*` | `AddPostgres('pg').AddDatabase('appdb')` + `WithReference` |

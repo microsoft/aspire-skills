@@ -79,6 +79,74 @@ Tell the user: *"This is a yarn workspace monorepo — I'll skip `.withYarn()` o
 
 **This only applies to workspace monorepos with shared `node_modules`.** For standalone apps or apps with independent `node_modules` directories, `.withYarn()` / `.withPnpm()` is correct and should be used — it ensures deps are installed before the resource starts.
 
+## Shared library packages in monorepos
+
+Many JS/TS workspaces (npm or yarn `workspaces`, `pnpm-workspace.yaml`) have a shared package such as `packages/shared` or `libs/common` that compiles to `dist/` and is source-linked into sibling apps. Consumers resolve it through its `main`, `exports`, or `types` entry, so they crash or fail on first request if `dist/` is missing or stale when they start. Aspire does not build workspace dependencies for you.
+
+Propose a run-mode build resource that runs the shared package's `build` script, and make every consumer `waitForCompletion` on it:
+
+```typescript
+const isRunMode = await builder.executionContext().isRunMode();
+
+const api = await builder
+    .addJavaScriptApp("api", "../services/api", { runScriptName: "dev" })
+    .withHttpEndpoint({ name: "http", env: "PORT" });
+
+const web = await builder
+    .addViteApp("web", "../apps/web")
+    .withReference(api)
+    .waitFor(api);
+
+if (isRunMode) {
+    const shared = await builder.addJavaScriptApp("shared-build", "../packages/shared", { runScriptName: "build" });
+    await api.waitForCompletion(shared);
+    await web.waitForCompletion(shared);
+}
+```
+
+```csharp
+var api = builder.AddJavaScriptApp("api", "../services/api", "dev")
+    .WithHttpEndpoint(env: "PORT");
+
+var web = builder.AddViteApp("web", "../apps/web")
+    .WithReference(api)
+    .WaitFor(api);
+
+if (builder.ExecutionContext.IsRunMode)
+{
+    var shared = builder.AddJavaScriptApp("shared-build", "../packages/shared", "build");
+    api.WaitForCompletion(shared);
+    web.WaitForCompletion(shared);
+}
+```
+
+- **Use `WaitForCompletion`, not `WaitFor`.** The build is a one-shot process. `WaitFor` releases consumers as soon as the build process is running, so they race the compiler and can start before `dist/` exists. `WaitForCompletion` waits for the build to exit with code 0, and a failed build keeps consumers from starting.
+- **Keep the build resource run-mode only.** A build resource is not a deployable service. If it stays in the publish model, consumers keep a dependency on it that the publisher does not emit; for example, Docker Compose writes `depends_on: shared-build` without a `shared-build` service.
+- **Publishing is a separate problem.** The generated Dockerfile for a consumer uses only that consumer's directory, so it cannot see a source-linked workspace package. If the user needs to deploy these apps, tell them the consumers need a workspace-aware container build; this pattern covers local runs only.
+- In the TypeScript AppHost SDK, `executionContext` is a method: call `builder.executionContext().isRunMode()`. Check `.aspire/modules/aspire.mts` if the installed version differs.
+
+### TypeScript incremental builds that emit nothing
+
+If the shared package's `tsconfig.json` sets `composite` or `incremental`, `tsc` writes a `.tsbuildinfo` file. With the common `rootDir` + `outDir` layout, that file sits next to `tsconfig.json` instead of inside `dist/`. After `dist/` is deleted (`git clean`, a clean script, a fresh checkout with a stale cache), `tsc -p` and `tsc -b` see no source changes, exit 0, and emit nothing. The build resource shows **Finished (exit code: 0)**, but consumers fail with errors such as `Cannot find module '.../node_modules/@yourorg/shared/dist/index.js'` (Node) or `Failed to resolve entry for package "@yourorg/shared"` (Vite).
+
+Fix the shared package's `build` script so it always emits. Changing that script modifies the user's code, so propose the change and get approval first:
+
+```json
+{
+  "scripts": {
+    "build": "tsc -b --clean && tsc -b"
+  }
+}
+```
+
+`tsc -b --clean` removes the outputs and `.tsbuildinfo`, so the second `tsc -b` always emits. Put the cleanup in `build` itself, not in a `prebuild` hook: Yarn 2+ does not run `pre`/`post` hooks for user scripts, and pnpm can disable them. Merge with the existing script; for example, keep a custom `-p` path or follow-on steps after the `tsc` call.
+
+### When not to use this pattern
+
+- The shared package is consumed from a registry (public or private npm) rather than source-linked; installing dependencies is enough.
+- The consumer imports the package's TypeScript source directly (for example, `main`/`exports` point at `src/`, or a bundler alias resolves the source), so nothing needs to be built first.
+- The consumer's own `dev` script already builds its workspace dependencies (for example, `turbo run dev` with a `dependsOn: ["^build"]` pipeline). Adding a second build races the first one.
+
 ## TypeScript AppHost dependency configuration (Step 6)
 
 ### package.json
