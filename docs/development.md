@@ -87,7 +87,7 @@ direct push to main, or a run that fails because main kept moving during the syn
 
 Issue triage follows the `microsoft/aspire` model:
 
-- Issue forms in `.github/ISSUE_TEMPLATE/` ask for the affected skill or canvas,
+- Issue forms in `.github/ISSUE_TEMPLATE/` ask for the affected area,
   agent host, plugin version, and `aspire doctor` output.
 - GitHub Policy Service rules in `.github/policies/` add `untriaged` to new
   issues. When `needs-author-action` sees 14 idle days on an issue or PR, they
@@ -96,7 +96,8 @@ Issue triage follows the `microsoft/aspire` model:
   repository is onboarded to Microsoft's GitHub Policy Service and the files are
   on `main`.
 - The triage pass posts a collapsed triage summary comment, adds
-  `triage:bot-seen`, an `area-*` label, and a kind label, removes `untriaged`,
+  `triage:bot-seen`, an `area-*` label (`area-skills`, `area-canvas`,
+  `area-evals`, or `area-engineering`), and a kind label, removes `untriaged`,
   and adds `triage:needs-human` when a maintainer decision is needed. Backlog
   issues stay unmilestoned; release milestones are applied only for release
   blockers or confirmed release work.

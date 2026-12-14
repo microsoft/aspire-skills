@@ -20,21 +20,12 @@ body:
   - type: dropdown
     id: component
     attributes:
-      label: Affected skill or canvas
-      description: Pick the best match. Choose "Not sure" if you don't know which skill ran.
+      label: Affected area
+      description: Pick the best match. Mention the specific skill or canvas in the description if you know it.
       multiple: true
       options:
-        - aspire (router)
-        - aspire-init
-        - aspireify
-        - aspire-orchestration
-        - aspire-deployment
-        - aspire-monitoring
-        - aspire-terminals
-        - aspire-project-v2-migration
-        - Aspire AppHosts canvas
-        - Aspire Doctor canvas
-        - Aspireify canvas
+        - Skills
+        - Canvas
         - Plugin install or packaging
         - Not sure
     validations:

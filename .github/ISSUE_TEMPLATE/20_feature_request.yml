@@ -12,20 +12,12 @@ body:
   - type: dropdown
     id: component
     attributes:
-      label: Related skill or canvas
+      label: Related area
+      description: Pick the best match. Mention the specific skill or canvas below if applicable.
       multiple: true
       options:
-        - aspire (router)
-        - aspire-init
-        - aspireify
-        - aspire-orchestration
-        - aspire-deployment
-        - aspire-monitoring
-        - aspire-terminals
-        - aspire-project-v2-migration
-        - Aspire AppHosts canvas
-        - Aspire Doctor canvas
-        - Aspireify canvas
+        - Skills
+        - Canvas
         - New skill
         - Not sure
     validations:
