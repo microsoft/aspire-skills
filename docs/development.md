@@ -90,11 +90,9 @@ Issue triage follows the `microsoft/aspire` model:
 - Issue forms in `.github/ISSUE_TEMPLATE/` ask for the affected area,
   agent host, plugin version, and `aspire doctor` output.
 - GitHub Policy Service rules in `.github/policies/` add `untriaged` to new
-  issues. When `needs-author-action` sees 14 idle days on an issue or PR, they
-  add `no-recent-activity` with a warning, then close it 7 days later. An author
-  reply removes `needs-author-action`. These rules become active once the
-  repository is onboarded to Microsoft's GitHub Policy Service and the files are
-  on `main`.
+  issues and remove `needs-author-action` when the issue author replies. These
+  rules become active once the repository is onboarded to Microsoft's GitHub
+  Policy Service and the files are on `main`.
 - The triage pass posts a collapsed triage summary comment, adds
   `triage:bot-seen`, an `area-*` label (`area-skills`, `area-canvas`,
   `area-evals`, or `area-engineering`), and a kind label, removes `untriaged`,
