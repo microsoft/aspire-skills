@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Aspire product bugs and feature requests
+    url: https://github.com/microsoft/aspire/issues
+    about: Issues with the Aspire CLI, dashboard, hosting, or integrations belong in microsoft/aspire.
+  - name: Aspire documentation
+    url: https://aspire.dev
+    about: Official Aspire documentation.
