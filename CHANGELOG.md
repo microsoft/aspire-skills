@@ -19,6 +19,8 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   screens open the map at a readable 100%. Multiple-parent and parent-cycle
   rows now offer Remove directly, and editing them keeps both endpoints with
   guidance to change the relationship.
+- Across clients, Copilot keeps one-shot AppHosts answers in chat and opens
+  the canvas when requested or when an interactive view adds value.
 - `aspire-monitoring` explains how to refresh the dashboard URL after AppHost
   restarts by reading `dashboardUrl` from JSON output into a variable, and how
   to keep the dashboard login token out of chat, shell output, and capture files.
