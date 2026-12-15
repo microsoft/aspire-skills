@@ -59,7 +59,6 @@ test("service defaults detection finds template-generated shared and service pro
 
 test("routing tables do not name a nonexistent Aspire.ServiceDefaults package as the signal", () => {
   for (const path of [
-    "skills/aspire/SKILL.md",
     "skills/aspire-orchestration/SKILL.md",
     "skills/aspire-orchestration/references/detection.md"
   ]) {

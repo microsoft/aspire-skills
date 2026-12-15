@@ -10,7 +10,7 @@ or truncated tool output must not be mistaken for evidence of correct code.
 Run deterministic contracts with:
 
 ```sh
-node --test tests/terminal-skill.test.mjs tests/router-eval-contract.test.mjs tests/eval-spec-compat.test.mjs
+node --test tests/terminal-skill.test.mjs tests/eval-spec-compat.test.mjs
 ```
 
 Compile the actual documentation examples (downloads real packages to the normal

@@ -13,7 +13,7 @@ description: >-
   gemini-extension.json, CHANGELOG.md.
   DO NOT USE FOR: reviewing application code in *consumer* Aspire projects (this skill
   is scoped to microsoft/aspire-skills authoring); end-user Aspire workflows (use the
-  shipped `aspire` router and its sub-skills); generic code review on unrelated repos.
+  shipped skill that owns the task); generic code review on unrelated repos.
   REFERENCES: aspire-skills-review-checklist.md, code-review-best-practices.md,
   common-bugs-checklist.md, severity-labels.md.
 license: MIT
@@ -149,13 +149,12 @@ specific** — adjust the focus column to what the file actually demands.
 
 | Area | Paths | Review focus |
 |------|-------|--------------|
-| Router skill | `skills/aspire/**` | Trigger keyword completeness, routing decisions, project-local override deference, Aspire compatibility |
-| Sub-skills | `skills/aspire-init/**`, `skills/aspireify/**`, `skills/aspire-orchestration/**`, `skills/aspire-deployment/**`, `skills/aspire-monitoring/**` | Frontmatter, decision tables, safety guardrails, `INVOKES:` accuracy, references hygiene |
+| Shipped skills | `skills/<skill>/**` | Distinct triggers, decision tables, safety guardrails, project-local precedence, compatibility, and reference links |
 | Eval tasks | `skills/<skill>/evals/tasks/**` | Grader patterns from `evals/AUTHORING.md`, fixture reuse, tags, "the assistant's response" anchor, specific `not_contains` tokens |
 | Trigger tests | `skills/<skill>/evals/trigger_tests.yaml` | Cross-skill prompt collisions, `reason` agrees with bucket, realistic phrasing, calibrated `confidence` |
 | Eval config | `skills/<skill>/evals/eval.yaml` | Thresholds, `--judge-model` defaults, top-level graders preserved |
 | Shared fixtures | `evals/{csharp-apphost,ts-apphost,non-aspire}/**` | Realistic representativeness, no skill-specific contamination |
-| Plugin manifests | `package.json`, `package-lock.json`, `.plugin/plugin.json`, `.claude-plugin/*.json`, `.cursor-plugin/marketplace.json`, `gemini-extension.json` | Aligned branch versions, including both lockfile roots and all seven shipped skills; select the `aspire` marketplace entry by name; coordinated release/backport updates; valid JSON; host-specific metadata; `skills` glob unchanged at `./skills/` |
+| Plugin manifests | `package.json`, `package-lock.json`, `.plugin/plugin.json`, `.claude-plugin/*.json`, `.cursor-plugin/marketplace.json`, `gemini-extension.json` | Aligned branch versions, including both lockfile roots and each shipped skill; select the `aspire` marketplace entry by name; coordinated release/backport updates; valid JSON; host-specific metadata; `skills` glob unchanged at `./skills/` |
 | Published plugin mirror | `.github/plugins/aspire-skills/**` | Manifest and runtime skill/extension symlinks resolve to root sources; internal author skills stay out of the published plugin |
 | MCP | `.mcp.json` | Shell injection, error propagation, `--non-interactive`, no `dotnet run` on AppHost |
 | Project docs | `CHANGELOG.md`, `README.md`, `CONTRIBUTING.md`, `docs/development.md` | Accuracy only; user-visible notes with tag-linked, unprefixed version headings; historical note bodies preserved; installation and release instructions agree with the release flow |

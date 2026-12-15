@@ -1700,17 +1700,33 @@ stimuli:
           required:
             - aspire-orchestration
   - name: should_trigger_10
-    description: "Reason: Aspire 13.5 separates AppHost discovery from hidden-resource inspection"
-    prompt: aspire ps shows my AppHost but not its hidden proxy resource — how do I inspect it?
+    prompt: >
+      Before answering, invoke the matching available Aspire skill or skills.
+      `aspire ps` shows my running AppHost on Aspire 13.5. How do I list its
+      resource states and endpoints, including its hidden proxy? Advice only.
     tags:
       priority: p1
-      area: routing
+      area: [routing, resource-state]
+    environment:
+      skills:
+        - ../../aspire-init
+        - ../../aspire-deployment
+        - ../../aspire-monitoring
+        - ../../aspire-project-v2-migration
+        - ../../aspireify
+    rubric:
+      - Explains that `aspire ps` lists AppHosts and recommends `aspire describe
+        --include-hidden` for resource state and endpoints without modifying or
+        restarting the running app.
     graders:
       - type: skill-invocation
         name: invokes-aspire-orchestration-10
         config:
-          required:
-            - aspire-orchestration
+          required: [aspire-orchestration]
+          disallowed: [aspire-monitoring]
+      - type: prompt
+        name: describes-hidden-resources
+        config: { scoring: binary }
   - name: should_trigger_11
     description: "Reason: File-based C# AppHost should trigger orchestration (start/run lifecycle)"
     prompt: How do I run my apphost.cs file?

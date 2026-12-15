@@ -38,6 +38,8 @@ terminal code or tape syntax.
   [resource terminals](references/resource-terminals.md).
 - Dock, prompts, cancellation or headless tools: read
   [AppHost terminals](references/apphost-terminals.md).
+- CLI discovery, attach, or terminal IDs: read
+  [automation and CLI](references/automation-and-cli.md).
 - Any tape question: read [tapes](references/tapes.md) and
   [automation and CLI](references/automation-and-cli.md). Use the actual syntax and
   output contracts there, not pseudo-VHS or memory of upstream VHS behavior.

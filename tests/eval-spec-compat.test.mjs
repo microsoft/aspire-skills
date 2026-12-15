@@ -116,17 +116,3 @@ test("nested safety spec resolves the original skills and fixtures", () => {
     assert.ok(existsSync(resolve(dirname(path), file.src)), `Missing fixture: ${file.src}`);
   }
 });
-
-test("positive routing stimuli mirror the host matching-skill policy", () => {
-  const activation = /Before answering, invoke the matching available Aspire skill or skills/;
-  const spec = join("skills", "aspire", "evals", "eval.yaml");
-  const evaluation = parse(readFileSync(join(root, spec), "utf8"));
-  for (const stimulus of evaluation.stimuli) {
-    if (stimulus.name.startsWith("should_trigger_")) {
-      assert.match(stimulus.prompt, activation, `${spec}: ${stimulus.name}`);
-      assert.match(stimulus.prompt, /do not answer from general knowledge/);
-    } else if (stimulus.name.startsWith("should_not_trigger_")) {
-      assert.doesNotMatch(stimulus.prompt, activation, `${spec}: ${stimulus.name}`);
-    }
-  }
-});

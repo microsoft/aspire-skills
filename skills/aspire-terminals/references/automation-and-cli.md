@@ -28,7 +28,8 @@ Use a fresh process/marker and output that remains on screen long enough to matc
 Shared human/agent input is not isolated; do not auto-retry actions that may have
 already changed state. Never log screens indiscriminately if they may hold secrets.
 
-`TerminalService.TryGetTerminal(id, out terminal)` supports known terminal IDs.
+`TerminalService.TryGetTerminal(id, out terminal)` is a C# hosting API for known
+terminal IDs, not a way to make CLI attach or tape playback accept a dock ID.
 Aspire 13.6 has no public resource-name/replica lookup API.
 Do **not** synthesize internal `resource:{name}:{replica}` IDs. Resource automation
 connects lazily as a secondary peer and does not resize, start or stop the workload.

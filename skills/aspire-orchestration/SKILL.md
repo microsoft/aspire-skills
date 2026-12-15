@@ -2,17 +2,17 @@
 name: aspire-orchestration
 description: >-
   **WORKFLOW SKILL** — Manage Aspire lifecycle in VS Code or the CLI.
-  WHEN: "start or stop my Aspire app", "aspire_apphost_start",
-  "aspire_apphost_stop", "notEditorOwned", "ambiguousSession", "aspire start",
-  "aspire stop", "aspire wait", resource restart, file-lock errors (MSB3491 or
-  CS2012), port conflicts, git worktrees, "--isolated", "aspire update --self",
-  "aspire update --migrate", "aspire describe --include-hidden", "aspire stop --force",
-  "aspire stop --force --volumes", integration discovery, default watch, or hot reload.
-  INVOKES: VS Code lifecycle tools first when exposed; Aspire CLI for readiness,
-  inspection, resource operations, isolated worktree starts, and allowed fallbacks.
+  USE FOR: `aspire start`/`stop`/`wait`, editor AppHost start/stop (including
+  `notEditorOwned` and `ambiguousSession`), `aspire ps` to list AppHosts, `aspire
+  describe` to inspect resource state and endpoints (including hidden resources),
+  resource restart, file locks (MSB3491 or CS2012), port conflicts, worktree
+  isolation, `aspire update --self` or `--migrate`, `aspire stop --force` with or
+  without `--volumes`,
+  integration discovery, default watch, or hot reload.
   DO NOT USE FOR: deploy/publish/destroy (aspire-deployment), logs/traces/metrics
-  (aspire-monitoring), terminal authoring/attach/tapes (aspire-terminals), or
-  AppHost code and resource wiring (aspireify).
+  or investigating a slow or failing running app (aspire-monitoring), terminal
+  authoring/attach/tapes (aspire-terminals), or AppHost code and wiring (aspireify).
+  INVOKES: VS Code lifecycle tools first when exposed; Aspire CLI where documented.
   FOR SINGLE OPERATIONS: Load the matching editor tool first; follow exact-target,
   worktree-isolation, and stop-result rules.
 license: MIT
@@ -191,7 +191,6 @@ See [safety-guardrails.md](references/safety-guardrails.md) for detailed rules a
 | Environment issues | Missing SDK or tools | `aspire doctor` to diagnose |
 | JSON parse failure from `aspire start` | Mixed human/JSON output ([#15843](https://github.com/microsoft/aspire/issues/15843)) | Strip non-JSON lines before parsing |
 | `aspire ps` hangs | AppHost on breakpoint ([#15576](https://github.com/microsoft/aspire/issues/15576)) | Use timeout, check AppHost process |
-| `aspire agent init` fails | Non-interactive terminal ([#16264](https://github.com/microsoft/aspire/issues/16264)) | Run from standard terminal |
 | Docker daemon unavailable | Container-backed resources fail to start | Start Docker Desktop, then restart through the lifecycle routing above |
 | Multiple AppHosts detected | Wrong AppHost targeted | Use `--apphost <filesystem-path>` to specify explicitly |
 
@@ -241,7 +240,7 @@ The same rule applies to any "file in use", "cannot access the file", or
 | Lifecycle hooks (`SubscribeBeforeStart`, `SubscribeAfterResourcesCreated`, BeforeStart pipeline phase) | → `aspireify` skill |
 | Endpoint authoring (`WithEndpoint` updates, `ExcludeReferenceEndpoint` flag) | → `aspireify` skill |
 | Deploy, publish, pipeline steps, `aspire destroy` | → `aspire-deployment` skill |
-| Logs, traces, metrics, dashboard, `aspire dashboard run` | → `aspire-monitoring` skill |
+| Logs, traces, metrics, dashboard, or investigating a slow or failing running app | → `aspire-monitoring` skill |
 | Deployed app diagnostics | → `azure-diagnostics` skill (azure-skills) |
 
 ## Runtime Settings And Environment
@@ -311,5 +310,7 @@ Safety guardrails from this plugin ALWAYS apply.
 - [safety-guardrails.md](references/safety-guardrails.md) — Detailed rules and recovery patterns
 - [detection.md](references/detection.md) — Project fingerprinting
 - [app-commands.md](references/app-commands.md) — App lifecycle and bootstrap commands
+- [aspire-13-3-breaking-changes.md](references/aspire-13-3-breaking-changes.md) — Aspire 13.3 migration rules
+- [aspire-13-5-breaking-changes.md](references/aspire-13-5-breaking-changes.md) — Aspire 13.5 CLI and AppHost compatibility
 - [resource-management.md](references/resource-management.md) — Resource wait, restart, and operations
 - [agent-workflows.md](references/agent-workflows.md) — Common agent investigation, integration, TypeScript, Go, and handoff workflows
