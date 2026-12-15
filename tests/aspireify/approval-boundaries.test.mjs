@@ -121,6 +121,38 @@ test("browser snapshots retain endpoint IDs before duplicate names can be confir
     assert.ok(snapshot.validation.issues.length > 0);
 });
 
+test("browser snapshots keep unset endpoint IDs empty on legacy name-only edges", async (t) => {
+    const appHostPath = join(workspacePath, "legacy-edge-ids", "AppHost");
+    const identity = await resolveAppHostIdentity(appHostPath);
+    const store = new DurableSnapshotStore(workspacePath);
+    await store.save(identity.domainId, {
+        appHostPath: identity.appHostPath,
+        apphostStyle: "typescript",
+        revision: 2,
+        proposalLoaded: true,
+        proposalGeneration: 1,
+        services: [],
+        proposal: {
+            generatedAt: "2026-01-01T00:00:00.000Z",
+            resources: [
+                { id: "api", name: "api", type: "Node.js", include: true },
+                { id: "db", name: "db", type: "Container", include: true },
+            ],
+            edges: [{ id: "legacy-edge", from: "api", to: "db", kind: "reference" }],
+        },
+    });
+    const opened = await canvas.open({ instanceId: "legacy-edge-ids", input: { appHostPath } });
+    t.after(() => canvas.onClose({ instanceId: "legacy-edge-ids" }));
+    const url = new URL(opened.url);
+    const headers = { "x-aspireify-token": url.searchParams.get("token") };
+    const snapshot = await (await fetch(new URL("/api/snapshot", url), { headers })).json();
+    assert.equal(snapshot.proposal.edges.length, 1);
+    assert.equal(snapshot.proposal.edges[0].from, "api");
+    assert.equal(snapshot.proposal.edges[0].to, "db");
+    assert.equal(snapshot.proposal.edges[0].fromId, undefined);
+    assert.equal(snapshot.proposal.edges[0].toId, undefined);
+});
+
 test("multiple parents and parent cycles block confirmation instead of reaching the AppHost", async (t) => {
     const h = await setup(t, "parent-blockers");
     const resources = ["api", "pg", "sql", "a", "b"].map((id) => ({ id, name: id, type: "Container" }));

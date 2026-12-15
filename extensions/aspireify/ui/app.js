@@ -2831,13 +2831,37 @@ function syncConnectionTargets(preferredTarget = elements.connectionTo.value) {
     validateConnectionChoice();
 }
 
+function resolveConnectionEndpointId(name, resources) {
+    if (!name) return null;
+    const exact = resources.filter((resource) => resource.name === name);
+    if (exact.length === 1) return exact[0].id;
+    if (exact.length > 1) return null;
+    const lowered = name.toLowerCase();
+    const insensitive = resources.filter((resource) => resource.name.toLowerCase() === lowered);
+    return insensitive.length === 1 ? insensitive[0].id : null;
+}
+
+function connectionEndpointMatches(edge, side, chosenName, chosenId, resources) {
+    const edgeId = edge[`${side}Id`] || resolveConnectionEndpointId(edge[side], resources);
+    if (edgeId || chosenId) {
+        return Boolean(edgeId && chosenId && edgeId === chosenId);
+    }
+    return (edge[side] ?? "").toLowerCase() === chosenName.toLowerCase();
+}
+
 function validateConnectionChoice() {
-    const from = elements.connectionFrom.value.trim().toLowerCase();
-    const to = elements.connectionTo.value.trim().toLowerCase();
-    const duplicate = snapshot.proposal.edges.some((edge) =>
+    const rawFrom = elements.connectionFrom.value.trim();
+    const rawTo = elements.connectionTo.value.trim();
+    const from = rawFrom.toLowerCase();
+    const to = rawTo.toLowerCase();
+    const included = snapshot.proposal.resources.filter((resource) => resource.include);
+    const chosenFromId = resolveConnectionEndpointId(rawFrom, included);
+    const chosenToId = resolveConnectionEndpointId(rawTo, included);
+    const duplicate = Boolean(from && to) && snapshot.proposal.edges.some((edge) =>
         edge.id !== elements.connectionId.value &&
-        edge.from.toLowerCase() === from && edge.to.toLowerCase() === to &&
-        edge.kind === elements.connectionKind.value,
+        edge.kind === elements.connectionKind.value &&
+        connectionEndpointMatches(edge, "from", rawFrom, chosenFromId, included) &&
+        connectionEndpointMatches(edge, "to", rawTo, chosenToId, included),
     );
     const error = !from || !to ? "Choose both connection endpoints before saving."
         : from === to ? "Choose a different target resource."

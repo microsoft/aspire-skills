@@ -940,6 +940,62 @@ test("duplicate connection defaults are disabled, rechecked on changes and submi
     assert.equal(renderer.node("connection-validation").hidden, true);
 });
 
+test("duplicate connection validation resolves endpoints by ID instead of colliding on duplicate or stale names", async () => {
+    const duplicateNames = graphReview(["api", "cache-a", "cache-b"], [
+        { id: "id-bound", from: "api", to: "cache", fromId: "api", toId: "cache-a", kind: "reference" },
+    ]);
+    duplicateNames.proposal.resources.slice(1).forEach((resource) => { resource.name = "cache"; });
+    const withDuplicateNames = await createRenderer(duplicateNames, { renderPlan: true });
+    withDuplicateNames.evaluate('openConnectionDialog("", "api")');
+    assert.equal(withDuplicateNames.node("connection-to").value, "cache");
+    assert.equal(withDuplicateNames.node("save-connection").disabled, false);
+    assert.equal(withDuplicateNames.node("connection-validation").hidden, true);
+
+    const withStaleId = await createRenderer(graphReview(["api", "cache"], [
+        { id: "stale", from: "api", to: "cache", fromId: "api", toId: "gone", kind: "reference" },
+    ]), { renderPlan: true });
+    withStaleId.evaluate('openConnectionDialog("", "api")');
+    assert.equal(withStaleId.node("connection-to").value, "cache");
+    assert.equal(withStaleId.node("save-connection").disabled, false);
+    assert.equal(withStaleId.node("connection-validation").hidden, true);
+
+    const withRenamedId = await createRenderer(graphReview(["api", "db"], [
+        { id: "renamed", from: "old-api", to: "old-db", fromId: "api", toId: "db", kind: "reference" },
+    ]), { renderPlan: true });
+    withRenamedId.evaluate('openConnectionDialog("", "api")');
+    assert.equal(withRenamedId.node("connection-to").value, "db");
+    assert.equal(withRenamedId.node("save-connection").disabled, true);
+    assert.match(withRenamedId.node("connection-validation").textContent, /already exists/);
+});
+
+test("legacy edges without endpoint IDs resolve unique names and keep ambiguous names unplaced", async () => {
+    const initial = graphReview(["api", "db", "cache-a", "cache-b"], [
+        { id: "legacy-unique", from: "api", to: "db", fromId: "", toId: "", kind: "reference" },
+        { id: "legacy-undefined", from: "db", to: "api", fromId: undefined, toId: undefined, kind: "waitFor" },
+        { id: "legacy-ambiguous", from: "api", to: "cache", fromId: "", toId: "", kind: "reference" },
+    ]);
+    initial.proposal.resources.slice(2).forEach((resource) => { resource.name = "cache"; });
+    const renderer = await createRenderer(initial, { renderPlan: true });
+    const placedIds = renderer.paths().map((path) => [path.dataset.edgeId, path.dataset.fromId, path.dataset.toId]);
+    assert.deepEqual(placedIds, [
+        ["legacy-unique", "api", "db"],
+        ["legacy-undefined", "db", "api"],
+    ]);
+    renderer.select("api");
+    const chips = renderer.node("plan-inspector").querySelectorAll(".connection-chip");
+    assert.equal(chips.length, 2);
+    chips[0].listeners.get("click")();
+    assert.equal(renderer.node("connection-from").value, "api");
+    assert.equal(renderer.node("connection-to").value, "db");
+    const omissions = renderer.node("attention-omissions").querySelectorAll("li");
+    assert.equal(omissions.length, 1);
+    assert.match(omissions[0].textContent, /references cache.*Ambiguous endpoint/);
+    renderer.select("cache-a");
+    assert.equal(renderer.node("plan-inspector").querySelectorAll(".connection-chip").length, 0);
+    renderer.select("cache-b");
+    assert.equal(renderer.node("plan-inspector").querySelectorAll(".connection-chip").length, 0);
+});
+
 test("connection paths run between disc edges, straight by default and curved when bent", async () => {
     const renderer = await createRenderer(graphReview(), { renderPlan: true });
     const path = (from, to, bend = 0) => renderer.evaluate(
