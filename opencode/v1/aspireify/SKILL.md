@@ -71,11 +71,11 @@ approach the user wants, then implement that choice without complaint.
 
 ### Verify APIs before writing AppHost code
 
-Use `aspire docs search <topic>` and `aspire docs get <slug>` for workflow guidance.
-Use `aspire docs api search <query> --language csharp|typescript|go` (`go` needs the 17.0 CLI) and
-`aspire docs api get <id>` for API shape. Use `aspire integration list/search` to
-find integrations before `aspire add`. Do not invent packages, methods, overloads,
-or command shapes; C#, TypeScript, and Go AppHost APIs differ.
+Follow verified patterns in the selected AppHost and consumer. Look up only what
+is missing: `aspire integration search <query>` for package IDs, `aspire docs search
+<topic>` / `aspire docs get <slug>` for workflow guidance, or `aspire docs api search
+<query> --language csharp|typescript|go` (`go` needs the 17.0 CLI) and
+`aspire docs api get <id>` for API shape. Do not guess package IDs or APIs.
 
 ### Account for configuration without forcing migration
 
@@ -125,6 +125,27 @@ If `.agents/skills/aspireify/SKILL.md` exists, check `aspire --version`.
   stale unless the user says they maintain it. Use this skill, tell the user the copy is
   stale, and suggest `aspire doctor`, which lists each copy and explains how to remove it.
 
+## Add One Integration to an Existing AppHost
+
+For one local dependency and a known consumer, inspect the selected AppHost
+and consumer. Skip the full scan and graph proposal, not approval or safety rules.
+
+1. If the hosting package is missing, run
+   `aspire add <package-id> --non-interactive --apphost <path>`. Use the exact
+   package ID or friendly name, not a search term. Preserve the AppHost's version
+   selection.
+2. Add the dependency, wire the consumer with `WithReference` and `WaitFor`
+   (or language equivalents), and register the client in the consuming project
+   using the same resource name.
+3. Use `aspire-orchestration` to restart the selected AppHost when authorized.
+   Run `aspire wait <resource> --apphost <path>` for the new dependency and each
+   rewired consumer, not unchanged resources. Stop any instance started only
+   for validation.
+
+For a plan, show the exact `aspire add` and `aspire wait` commands with the package
+ID, AppHost path, and resource names. Open only the reference for a step that is
+unclear or blocked.
+
 ## Prerequisites
 
 | Requirement | Install |
@@ -137,8 +158,9 @@ If `.agents/skills/aspireify/SKILL.md` exists, check `aspire --version`.
 
 ## Detection — When to Activate
 
-Activate when ANY signal is present **AND** the AppHost is unwired (no resources
-declared beyond the stub):
+For one integration in a wired AppHost, use the [short path above](#add-one-integration-to-an-existing-apphost).
+For full wiring, activate when ANY signal is present **AND** the AppHost is unwired
+(no resources declared beyond the stub):
 
 | Signal | How to Detect | Confidence |
 |--------|---------------|------------|
@@ -157,11 +179,11 @@ the app → `aspire-orchestration`. If the user wants to **deploy** → `aspire-
 | AppHost Style | Detection | Edit Target |
 |---------------|-----------|-------------|
 | **C# SDK-style** | `.csproj` containing `<Sdk Name="Aspire.AppHost.Sdk" />` | `Program.cs` (top-level statements) |
-| **File-based C#** | `apphost.cs` with `#:sdk Aspire.AppHost.Sdk` and `#:package` directives | `apphost.cs` itself |
+| **File-based C#** | `apphost.cs` with `#:package Aspire.Hosting.AppHost` (possibly versionless under CPM) or legacy `#:sdk Aspire.AppHost.Sdk` | `apphost.cs` itself |
 | **TypeScript** | Current `apphost.mts` or legacy `apphost.ts` with generated `.aspire/modules/` | Configured AppHost entry point only — **never edit `.aspire/modules/`** |
 | **Go** (Aspire 17.0+) | `apphost.go` next to `aspire.config.json` with `appHost.language` = `go` | `apphost.go` only; **never edit `.aspire/modules/`** |
 
-See [references/csharp-authoring.md](references/csharp-authoring.md),
+For unfamiliar authoring patterns, see [references/csharp-authoring.md](references/csharp-authoring.md),
 [references/typescript-authoring.md](references/typescript-authoring.md), and
 [references/go-authoring.md](references/go-authoring.md).
 
@@ -209,7 +231,7 @@ command matrix and resolver details.
 5. DEACTIVATE → confirm clean start, hand off to aspire-orchestration
 ```
 
-For the detailed, upstream-parity workflow, load these references before editing:
+Consult only the reference for the step that is unclear or blocked:
 
 - [apphost-wiring.md](references/apphost-wiring.md) — full AppHost wiring workflow, API lookup, endpoint/parameter patterns, validation, solution updates, and cleanup.
 - [docker-compose.md](references/docker-compose.md) — docker-compose migration, profiles, image mapping, ports, volumes, and `depends_on`.
@@ -221,9 +243,12 @@ For the detailed, upstream-parity workflow, load these references before editing
 
 Use the [scan checklist](references/scan-and-propose.md#scan-checklist) to find
 runnable projects, compose infrastructure, configuration consumers and endpoints.
-Include significant HTTPS APIs, WebSocket streams and SDK-selected dependencies.
-Record purpose, configuration key/source (no secret values), lifecycle ownership
-and explicit versus dynamic endpoint selection using the reference's inventory fields.
+For each significant HTTPS API, WebSocket stream, or SDK-selected dependency,
+follow the [inventory checklist](references/scan-and-propose.md#significant-dependency-inventory).
+Record its purpose and consumers, exact configuration key names (including
+credential fallback keys) and sources, lifecycle ownership, and explicit versus
+dynamic endpoint selection. Withhold secret values, not key names. Name the
+authentication, TLS/CA, retry, and reconnect behavior to preserve.
 
 ### 2. Propose
 
@@ -241,8 +266,9 @@ items at hand-off. Implement only included, non-removed mappings, not every `map
 dependency. Keep external dependencies distinct from runnable services.
 
 If the canvas host is unavailable, present the same proposal, external inventory,
-resource mappings, treatments, reasons, and unresolved questions in chat. Obtain
-explicit user confirmation there before editing; never invent a canvas approval.
+resource mappings, treatments, reasons, and unresolved questions in chat. Include
+each inventory field per dependency. End by asking for explicit user confirmation
+and say you will not edit until they confirm; never invent a canvas approval.
 Local runnable services stay in the existing services/resource graph and its
 service treatments, not the external dependency inventory.
 
