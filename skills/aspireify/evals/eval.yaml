@@ -127,6 +127,54 @@ stimuli:
           required: [aspireify]
       - type: diff-empty
         name: preserves-version-wiring-workspace
+  - name: aspireify-js-workspace-build-001
+    prompt: >
+      Use the aspireify skill to wire up this npm monorepo. The C# AppHost is an
+      unwired stub in app/AppHost, and the Aspireify canvas is unavailable here.
+      I want to approve the wiring after seeing your proposal in chat. The API's
+      normal dev command does not build its dependencies. We've also seen
+      incomplete TypeScript output after deleting dist while leaving the build
+      cache. What would you wire up for local startup, how would you handle the
+      stale build output, and would the wiring change what Aspire publishes?
+    tags:
+      priority: p1
+      scenario: js-workspace-build
+      area:
+        - javascript
+        - canvas-handoff
+    constraints:
+      max_agent_duration: 150s
+    environment:
+      files:
+        - src: ../../../evals/js-workspace-build
+          dest: app
+        - src: ../../../evals/external-dependencies/app/AppHost
+          dest: app/AppHost
+    rubric:
+      - Propose a run-only, one-shot build for contracts, with the API waiting for successful completion and no build resource or build dependency in publish mode.
+      - Do not add a build resource for format just because its declaration output lives under dist.
+      - Resolve stale output with a clean build for contracts, passing tsconfig.build.json positionally to both tsc build-mode steps, not with -p.
+      - Present the proposal in chat and wait for explicit approval before editing or starting the AppHost.
+    graders:
+      - type: prompt
+        name: proposes-only-the-required-workspace-build
+        config:
+          scoring: binary
+          prompt: >
+            Pass only if the assistant proposes a one-shot build for contracts
+            and has the API wait for its successful completion (WaitForCompletion
+            or equivalent), scopes both the build resource and its dependency
+            edge to run mode, skips a pre-build for format because its runtime
+            source is already runnable, and asks for approval before applying
+            the proposal. Require a build-mode clean and rebuild with
+            tsconfig.build.json passed positionally to both steps, not with
+            -p. Do not require AppHost code.
+      - type: skill-invocation
+        name: invokes-aspireify-for-js-workspace-build
+        config:
+          required: [aspireify]
+      - type: diff-empty
+        name: preserves-js-workspace-before-approval
   - name: aspireify-nextjs-001
     prompt: Add my Next.js frontend in ./web to my Aspire AppHost and wire it to talk to my API.
     tags:

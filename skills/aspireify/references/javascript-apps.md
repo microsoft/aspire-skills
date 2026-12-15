@@ -81,9 +81,11 @@ Tell the user: *"This is a yarn workspace monorepo — I'll skip `.withYarn()` o
 
 ## Shared library packages in monorepos
 
-Many JS/TS workspaces (npm or yarn `workspaces`, `pnpm-workspace.yaml`) have a shared package such as `packages/shared` or `libs/common` that compiles to `dist/` and is source-linked into sibling apps. Consumers resolve it through its `main`, `exports`, or `types` entry, so they crash or fail on first request if `dist/` is missing or stale when they start. Aspire does not build workspace dependencies for you.
+Many JS/TS workspaces (npm or yarn `workspaces`, `pnpm-workspace.yaml`) link a shared package into sibling apps. If a consumer resolves generated output such as `dist/` at runtime, it can fail at startup or on the first request when that output is missing. Check the consumer's imports and runtime resolution (`exports` for the relevant subpath and condition, `main`, or a bundler alias). A declaration-only `types` field or condition does not show that a runtime build is needed.
 
-Propose a run-mode build resource that runs the shared package's `build` script, and make every consumer `waitForCompletion` on it:
+In the proposal, describe the one-shot build, its run-mode scope, which consumers wait for successful completion, and any `package.json` change. The canvas uses the generic `waitFor` edge kind: state `WaitForCompletion` explicitly in the build resource's `detail` so the graph does not imply the AppHost should use ordinary `WaitFor`. Discussing the build is not permission to edit. Wait for the proposal confirmation (canvas, or explicit chat confirmation when the canvas host is unavailable) and apply only the approved wiring and script changes.
+
+Once confirmed, wire a run-mode build resource that runs the shared package's `build` script and make every consumer `waitForCompletion` on it:
 
 ```typescript
 const isRunMode = await builder.executionContext().isRunMode();
@@ -127,9 +129,9 @@ if (builder.ExecutionContext.IsRunMode)
 
 ### TypeScript incremental builds that emit nothing
 
-If the shared package's `tsconfig.json` sets `composite` or `incremental`, `tsc` writes a `.tsbuildinfo` file. With the common `rootDir` + `outDir` layout, that file sits next to `tsconfig.json` instead of inside `dist/`. After `dist/` is deleted (`git clean`, a clean script, a fresh checkout with a stale cache), `tsc -p` and `tsc -b` see no source changes, exit 0, and emit nothing. The build resource shows **Finished (exit code: 0)**, but consumers fail with errors such as `Cannot find module '.../node_modules/@yourorg/shared/dist/index.js'` (Node) or `Failed to resolve entry for package "@yourorg/shared"` (Vite).
+If the shared package's config sets `composite` or `incremental`, `tsc` may leave a `.tsbuildinfo` file outside `dist/`. After `dist/` is deleted, `tsc -p` can reuse that stale metadata and exit 0 without recreating all expected outputs. The build resource shows **Finished (exit code: 0)**, but consumers can still fail with errors such as `Cannot find module '.../node_modules/@yourorg/shared/dist/index.js'` (Node) or `Failed to resolve entry for package "@yourorg/shared"` (Vite).
 
-Fix the shared package's `build` script so it always emits. Changing that script modifies the user's code, so propose the change and get approval first:
+Propose updating the shared package's `build` script so it cleans and rebuilds every time. Changing that script modifies the user's code, so keep it proposal-only until the user confirms the proposal:
 
 ```json
 {
@@ -139,12 +141,22 @@ Fix the shared package's `build` script so it always emits. Changing that script
 }
 ```
 
-`tsc -b --clean` removes the outputs and `.tsbuildinfo`, so the second `tsc -b` always emits. Put the cleanup in `build` itself, not in a `prebuild` hook: Yarn 2+ does not run `pre`/`post` hooks for user scripts, and pnpm can disable them. Merge with the existing script; for example, keep a custom `-p` path or follow-on steps after the `tsc` call.
+If the package builds a custom config file, `tsc -b` takes the config path as a positional argument and does not accept `-p` (`tsc -b -p ...` fails):
+
+```json
+{
+  "scripts": {
+    "build": "tsc -b --clean tsconfig.build.json && tsc -b tsconfig.build.json"
+  }
+}
+```
+
+`tsc -b --clean` clears the project's outputs and build metadata so the next build starts clean. Put the cleanup in `build` itself, not in a `prebuild` hook: Yarn 2+ does not run `pre`/`post` hooks for user scripts, and pnpm can disable them. Preserve any other steps in the existing script, and invoke the script with the workspace's package manager.
 
 ### When not to use this pattern
 
 - The shared package is consumed from a registry (public or private npm) rather than source-linked; installing dependencies is enough.
-- The consumer imports the package's TypeScript source directly (for example, `main`/`exports` point at `src/`, or a bundler alias resolves the source), so nothing needs to be built first.
+- The consumer loads source directly (for example, `exports` points at `src/` or a bundler alias resolves the source), or imports only types. Declaration output under `dist/` alone does not require an AppHost build resource.
 - The consumer's own `dev` script already builds its workspace dependencies (for example, `turbo run dev` with a `dependsOn: ["^build"]` pipeline). Adding a second build races the first one.
 
 ## TypeScript AppHost dependency configuration (Step 6)

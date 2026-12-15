@@ -1,0 +1,12 @@
+{
+  "name": "api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node index.js"
+  },
+  "dependencies": {
+    "@demo/contracts": "*",
+    "@demo/format": "*"
+  }
+}
