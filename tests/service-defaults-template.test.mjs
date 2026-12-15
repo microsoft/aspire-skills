@@ -54,6 +54,13 @@ test("per-client resilience opt-out scopes EXTEXP0001 suppression to whole state
     assert.doesNotMatch(resilienceOverrides(), /<NoWarn>EXTEXP0001/);
 });
 
+test("per-client unsafe-method retry example imports its resilience extension", () => {
+    const blocks = [...resilienceOverrides().matchAll(/```csharp\n([\s\S]*?)```/g)].map((m) => m[1]);
+    const replacement = blocks.find((code) => code.includes(".DisableForUnsafeHttpMethods()"));
+    assert.ok(replacement, "must show the replacement pipeline for unsafe methods");
+    assert.match(replacement, /^using Microsoft\.Extensions\.Http\.Resilience;/);
+});
+
 test("per-client resilience opt-out explains what removal does and does not do", () => {
     const section = resilienceOverrides();
     assert.match(section, /removes every resilience strategy, not just retries/i);

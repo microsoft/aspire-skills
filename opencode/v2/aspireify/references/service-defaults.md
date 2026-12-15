@@ -156,6 +156,8 @@ To keep timeouts and the circuit breaker but stop retrying unsafe methods,
 replace the pipeline for that client instead of removing it:
 
 ```csharp
+using Microsoft.Extensions.Http.Resilience;
+
 #pragma warning disable EXTEXP0001 // RemoveAllResilienceHandlers is experimental
 builder.Services.AddHttpClient<OrdersClient>()
     .RemoveAllResilienceHandlers()
