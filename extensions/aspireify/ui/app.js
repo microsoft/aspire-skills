@@ -784,7 +784,10 @@ function resourceRole(resource) {
     const service = serviceForResource(resource);
     if (service) {
         const serviceKind = classifyServiceKind(`${service.type} ${service.framework}`);
-        if (["dotnet", "node", "python"].includes(serviceKind) || service.exposesHttp) {
+        if (
+            ["dotnet", "node", "python", "java", "rust"].includes(serviceKind) ||
+            service.exposesHttp
+        ) {
             return "applications";
         }
         if (serviceKind === "cache") {

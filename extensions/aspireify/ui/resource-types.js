@@ -1,3 +1,8 @@
+const JAVA_TYPE_PATTERN =
+    /\bjava\b|\bspring(?:\s*boot)?\b|\bmaven\b|\bgradle\b|\bquarkus\b|\bmicronaut\b|\bjvm\b|\bjar\b|\bkotlin\b/;
+const RUST_TYPE_PATTERN =
+    /\brust(?:c|lang)?\b|\bcargo\b|\baxum\b|\bactix(?:\s*web)?\b|\btokio\b|\btonic\b/;
+
 export function classifyServiceKind(value) {
     const type = String(value ?? "").trim().toLowerCase();
     if (/valkey|redis|\bcache\b/.test(type)) {
@@ -11,6 +16,12 @@ export function classifyServiceKind(value) {
     }
     if (/python|fastapi|flask|\bpy\b/.test(type)) {
         return "python";
+    }
+    if (JAVA_TYPE_PATTERN.test(type)) {
+        return "java";
+    }
+    if (RUST_TYPE_PATTERN.test(type)) {
+        return "rust";
     }
     if (/dockerfile/.test(type)) {
         return "dockerfile";
@@ -32,7 +43,13 @@ export function isDotNetType(value) {
 export function classifyAspireResourceKind(value) {
     const type = String(value ?? "").trim().toLowerCase();
     if (/next|vite|frontend|web/.test(type)) return "frontend";
-    if (/\.net project|node|python|executable/.test(type)) return "project";
+    if (
+        /\.net project|node|python|executable/.test(type) ||
+        JAVA_TYPE_PATTERN.test(type) ||
+        RUST_TYPE_PATTERN.test(type)
+    ) {
+        return "project";
+    }
     if (/postgres|sql|database|mongo|cosmos/.test(type)) return "database";
     if (/redis|valkey|cache/.test(type)) return "cache";
     if (/rabbit|broker|service bus|messag/.test(type)) return "broker";
@@ -61,6 +78,14 @@ export function compatibleAspireResourceTypes(serviceType, framework = "", gener
         compatible = ["vite", "vite spa", "node.js", "executable", "container"];
     } else if (/fastapi|flask|django|python|\bpy\b/.test(evidence)) {
         compatible = ["python", "executable", "container"];
+    } else if (/\bspring(?:\s*boot)?\b/.test(evidence)) {
+        compatible = ["spring boot", "java", "java app", "executable", "container"];
+    } else if (/\bquarkus\b/.test(evidence)) {
+        compatible = ["quarkus", "java", "java app", "executable", "container"];
+    } else if (JAVA_TYPE_PATTERN.test(evidence)) {
+        compatible = ["java", "java app", "executable", "container"];
+    } else if (RUST_TYPE_PATTERN.test(evidence)) {
+        compatible = ["rust", "rust app", "executable", "container"];
     } else {
         switch (classifyServiceKind(serviceType)) {
             case "cache":
@@ -74,6 +99,12 @@ export function compatibleAspireResourceTypes(serviceType, framework = "", gener
                 break;
             case "python":
                 compatible = ["python", "executable", "container"];
+                break;
+            case "java":
+                compatible = ["java", "java app", "executable", "container"];
+                break;
+            case "rust":
+                compatible = ["rust", "rust app", "executable", "container"];
                 break;
             case "dockerfile":
             case "container":

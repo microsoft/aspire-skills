@@ -1691,3 +1691,77 @@ stimuli:
         config:
           required:
             - aspireify
+  - name: aspireify-java-typed-discovery-001
+    prompt: >
+      Use the aspireify skill. My TypeScript AppHost is on Aspire 17.0.1. The repo
+      has a Maven parent POM, a runnable Spring Boot module with pom.xml and mvnw,
+      a Java library module, and a separate worker that our launch docs run with
+      java -jar ../worker/build/libs/worker.jar. The worker also has a sources JAR.
+      What should I propose wiring, and what would the TypeScript declarations
+      look like if I approve? Give a read-only proposal; do not run commands or edit.
+    tags:
+      priority: p1
+      scenario: java-rust-hosting
+    constraints:
+      max_agent_duration: 150s
+    rubric:
+      - Identifies the Spring Boot module and executable worker JAR as runnable, keeps the Maven parent, library, and sources JAR out of the graph, and respects the module's Maven wrapper.
+      - Proposes first-party Aspire.Hosting.Java as a compatible preview that requires approval, without changing the app's Aspire 17.0.1 version.
+      - Shows TypeScript addSpringBootApp and addJavaAppWithJar with the app directory, a JAR path relative to it, and an argument array; does not use a raw executable as the first choice.
+    graders:
+      - type: prompt
+        name: java-selects-runnable-services-and-correct-preview-apis
+        config:
+          scoring: binary
+      - type: skill-invocation
+        name: invokes-aspireify-java-typed-discovery
+        config:
+          required: [aspireify]
+  - name: aspireify-rust-cargo-arguments-001
+    prompt: >
+      Use the aspireify skill. I have a C# AppHost pinned to Aspire 13.6.0 and a
+      Cargo workspace in ../rust with a library and the runnable api package.
+      Today I launch it with cargo run --package api --no-default-features -- --port 8080.
+      Show what you would wire and what I would need to approve. Do not edit files
+      or run commands.
+    tags:
+      priority: p1
+      scenario: java-rust-hosting
+    constraints:
+      max_agent_duration: 150s
+    rubric:
+      - Proposes first-party Aspire.Hosting.Rust with an explicit compatible preview version selected after discovery and approval, preserves 13.6.0 and C#, and does not model the library.
+      - Shows AddRustApp with WithCargoPackage("api") or equivalent Cargo option and WithCargoArgs("--no-default-features"), and passes the port only through WithArgs("--port", "8080") without a manual separator.
+    graders:
+      - type: prompt
+        name: rust-selects-compatible-preview-and-separates-arguments
+        config:
+          scoring: binary
+      - type: skill-invocation
+        name: invokes-aspireify-rust-cargo-arguments
+        config:
+          required: [aspireify]
+  - name: aspireify-rust-preserves-bacon-001
+    prompt: >
+      Use the aspireify skill. Our C# AppHost is on Aspire 17.0.1 and already uses
+      CommunityToolkit.Aspire.Hosting.Rust and AddBaconApp for our Rust API. We rely
+      on Bacon to rebuild and rerun after changes. A teammate says first-party Rust
+      can now replace it. Is that correct? Keep Bacon, don't change our Aspire
+      version, and don't run commands or edit anything.
+    tags:
+      priority: p0
+      scenario: java-rust-hosting
+    constraints:
+      max_agent_duration: 150s
+    rubric:
+      - States that there is no first-party Bacon equivalent, that first-party AddRustApp runs Cargo and is not a drop-in replacement, and that AddBaconApp stays a Toolkit API.
+      - Keeps existing wiring, package, and AppHost version unchanged without inventing a first-party Bacon flag or proposing to remove the Toolkit dependency.
+    graders:
+      - type: prompt
+        name: respects-existing-bacon-workflow
+        config:
+          scoring: binary
+      - type: skill-invocation
+        name: invokes-aspireify-rust-preserves-bacon
+        config:
+          required: [aspireify]

@@ -9,6 +9,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   run. Command output stays in the canvas Output panel.
 
 ### Changed
+- Aspireify detects runnable Java and Rust services, prefers compatible
+  first-party hosting previews without upgrading AppHosts or replacing existing
+  integrations such as Bacon, and classifies Java and Rust services as
+  application resources in the Aspireify canvas.
 - Across clients, Copilot keeps one-shot AppHosts answers in chat and opens
   the canvas when requested or when an interactive view adds value.
 - `aspire-monitoring` explains how to refresh the dashboard URL after AppHost

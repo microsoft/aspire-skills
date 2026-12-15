@@ -10,6 +10,8 @@ Heuristics for the **scan** and **propose** phases of `aspireify`.
 | Top-level Node services | `find . -maxdepth 4 -name 'package.json' -not -path '*/node_modules/*'` |
 | Python services | `find . -maxdepth 4 -name 'pyproject.toml' -o -name 'requirements.txt'` |
 | Go services | `find . -maxdepth 4 -name 'go.mod' -not -path '*/.aspire/*'` |
+| Java services | Look for `pom.xml`, `build.gradle[.kts]`, `settings.gradle[.kts]`, `mvnw` / `mvnw.cmd`, and `gradlew` / `gradlew.bat`. Check module build files and launch instructions for Spring Boot, Quarkus, a main class, or an executable JAR. A wrapper, aggregator, library, sources JAR, or test JAR alone is not a service. Include prebuilt JARs only with evidence they run via `java -jar`. |
+| Rust services | Look for `Cargo.toml` outside generated output such as `target/`. Follow workspace members to a runnable package and verify its binary target (`src/main.rs`, `src/bin/`, or `[[bin]]`). Use the package and bin documented for the service; don't model a workspace root or library-only crate solely because it has a manifest. |
 | Container deps | `cat docker-compose*.y*ml compose*.y*ml 2>/dev/null` |
 | Connection strings | Locate configuration keys and their consumers in `appsettings*.json`, `.env*`, `*.config`; record source locations, not connection-string values |
 | Hardcoded URLs | Locate files with `grep -rlIE 'http://localhost:[0-9]+' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.cs' --include='*.go'`; report keys/locations, not potentially authenticated URL values |
@@ -123,6 +125,8 @@ Keep this accounting separate from the runnable resource graph:
 | `package.json` has Remix / Astro / Nitro Next | `PublishAsPackageScript` |
 | `pyproject.toml` with FastAPI/Flask | `AddPythonApp` (or model under TS AppHost) |
 | `go.mod` with a `main` package (a Go service, not the AppHost's own `go.mod`) | `AddGoApp` (`aspire add go`): preview from 13.4, stable from 17.0; on 13.x require approval and an explicit compatible preview version. |
+| Runnable Maven or Gradle app, or a prebuilt executable JAR | Discover `Aspire.Hosting.Java`; choose the framework, build-tool, or JAR path from the launch evidence. |
+| Cargo workspace member or package with a runnable bin | Discover `Aspire.Hosting.Rust`; retain a deliberately chosen Bacon workflow. |
 | `Program.cs` reads `ConnectionStrings:Postgres*` / DI calls `AddNpgsql*` | `AddPostgres('pg').AddDatabase('appdb')` + `WithReference` |
 | `Program.cs` calls `AddStackExchangeRedisCache` | `AddRedis('cache')` + `WithReference` |
 | MongoClient / `MongoDB.Driver` | `AddMongoDB('mongo')` |
@@ -134,6 +138,17 @@ Keep this accounting separate from the runnable resource graph:
 ## Integration Catalog
 
 The tables show C# and TypeScript shapes; Go AppHost method names come from the generated SDK (see [go-authoring.md](go-authoring.md)).
+
+### Java and Rust services
+
+| Service | C# | TypeScript | Package |
+|---------|----|------------|---------|
+| Spring Boot or Quarkus | `AddSpringBootApp` or `AddQuarkusApp` | `addSpringBootApp` or `addQuarkusApp` | `Aspire.Hosting.Java` |
+| Plain Java or prebuilt JAR | `AddJavaApp` (JAR overload when applicable) | `addJavaApp` or `addJavaAppWithJar` | `Aspire.Hosting.Java` |
+| Rust Cargo binary | `AddRustApp` | `addRustApp` | `Aspire.Hosting.Rust` |
+
+Use the [Java and Rust version and approval rules](apphost-wiring.md#java-and-rust-apps)
+before proposing a package addition or a fallback.
 
 ### Datastores
 

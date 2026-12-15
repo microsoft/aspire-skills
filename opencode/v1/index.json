@@ -78,7 +78,7 @@
     },
     {
       "name": "aspireify",
-      "version": "sha512-472fc8dc70bc84969ef9730877102fd62dd4f6c9cc019788024cd4124fe4430086ade64cb4197eb34eb2fe1576c878164d9ca81caa538c06f2b0e46d741645ab",
+      "version": "sha512-f06c3258276f4974565605af1006c7ef7828d8f51840ce94f3a4a2fda0c64b00cf5a124b9454f0fa54f86feae353edecd8daceb542852a41a22802a37adbf0d7",
       "files": [
         "SKILL.md",
         "references/apphost-wiring.md",
