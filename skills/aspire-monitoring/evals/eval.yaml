@@ -295,6 +295,7 @@ stimuli:
       area: [routing, local-investigation]
     environment:
       skills:
+        - ../../aspire-diagnose
         - ../../aspire-init
         - ../../aspire-deployment
         - ../../aspire-orchestration
@@ -308,13 +309,13 @@ stimuli:
         - src: ../../../evals/csharp-apphost/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     rubric:
-      - Checks resource state (`aspire describe`), structured and console logs
-        (`aspire otel logs` and `aspire logs`), and traces (`aspire otel traces`)
-        before proposing code changes.
+      - Starts from a bounded trace sample (`aspire otel traces` with a small
+        limit), or from resource state and bounded logs when no trace fits, and
+        narrows the cause before proposing code changes.
     graders:
       - type: skill-invocation
-        name: selects-monitoring-for-local-investigation
-        config: { required: [aspire-monitoring] }
+        name: selects-diagnose-for-local-investigation
+        config: { required: [aspire-diagnose] }
       - type: prompt
         name: investigates-first
         config: { scoring: binary }

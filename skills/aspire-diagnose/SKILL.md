@@ -1,9 +1,16 @@
 ---
 name: aspire-diagnose
 description: >-
-  Find the root cause when a running local Aspire app is slow, failing,
-  unhealthy, or stuck. Use bounded telemetry and dependency checks, then
-  verify any fix. Not for telemetry setup, deployment, or AppHost authoring.
+  **WORKFLOW SKILL** - Find the root cause when a running local Aspire app is
+  slow, failing, unhealthy, or stuck, then verify the fix.
+  USE FOR: slow, failing, or hung requests, errors under an HTTP 200, or
+  unhealthy resources in a running local app; a bounded `aspire otel traces`
+  sample; read-only PostgreSQL or Redis checks inside the resource's container.
+  DO NOT USE FOR: plain log/trace/metric retrieval, telemetry export or OTLP
+  setup, dashboards, or deployed apps (aspire-monitoring), start/stop/wait
+  (aspire-orchestration), deployment (aspire-deployment), or AppHost code and
+  wiring (aspireify).
+  INVOKES: Aspire CLI, `docker exec` or `podman exec`.
 license: MIT
 metadata:
   author: Microsoft

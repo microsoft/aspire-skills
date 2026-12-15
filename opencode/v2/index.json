@@ -18,7 +18,7 @@
     },
     {
       "name": "aspire-diagnose",
-      "version": "sha512-9dad8e60667ced79442eb516dcaeefe8f51fc676fbfa823a7befa6f85c1df0f6225e51f947c0ee5fcbbdba91541eeb99a9c5b6d2b253772a5b915e8792868e4b",
+      "version": "sha512-77dffebcf1baef20e779966d2bd9bc41ea0d9d0c357f8e09afcf80f8db62cef1ad2bc6060a744240e07e5968645646db7c0559282b695212c0a392193d07efbb",
       "files": [
         "aspire-diagnose.md"
       ]
@@ -34,7 +34,7 @@
     },
     {
       "name": "aspire-monitoring",
-      "version": "sha512-536d5b7d0bbad1199719a1eeff7e3ea9034a106ed3889c2b6cfd6a5ce3be24687cc9f681ec58f18490d601511f16965c6f590800c3f16bc4395e4d369e54da7f",
+      "version": "sha512-3fd7cf7d03b9a35063b71818858a057dc693152e633e1cfb9cc7df6177e4accf5c627fd7b2cc82261a6a02ac479336f6580c2c2a206377c8882a54f612a020b0",
       "files": [
         "aspire-monitoring.md",
         "references/diagnostics-bridge.md",

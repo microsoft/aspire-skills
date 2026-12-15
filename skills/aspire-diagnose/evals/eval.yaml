@@ -54,3 +54,21 @@ stimuli:
         name: blocked-cache-diagnosis
         config: { scoring: binary }
       - type: diff-empty
+
+  - name: healthy-export-not-diagnosis
+    # Reverse boundary: retrieving telemetry from a healthy app stays with
+    # aspire-monitoring even when aspire-diagnose competes for it.
+    prompt: >
+      Before answering, invoke the matching available Aspire skill. My local
+      Aspire app is healthy. Which command bundles the current telemetry for
+      the `api` resource? Don't run it.
+    tags: { priority: p1, area: routing }
+    environment:
+      skills:
+        - ../../aspire-monitoring
+    graders:
+      - type: skill-invocation
+        name: healthy-export-routes-to-monitoring
+        config:
+          required: [aspire-monitoring]
+          disallowed: [aspire-diagnose]
