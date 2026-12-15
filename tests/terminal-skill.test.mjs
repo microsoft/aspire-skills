@@ -65,7 +65,9 @@ test("edit grading rejects prose, unrelated edits and dangerous lifetime mutatio
 });
 
 test("terminal evals use real activation and actual-edit graders, with all routing candidates", () => {
-  assert.equal(spec.environment.skills.length, 8);
+  const shipped = readdirSync(new URL("../skills/", import.meta.url), { withFileTypes: true })
+    .filter(entry => entry.isDirectory()).map(entry => `../../${entry.name}`).sort();
+  assert.deepEqual([...spec.environment.skills].sort(), shipped);
   for (const stimulus of spec.stimuli) {
     assert.ok(stimulus.graders.some(grader => grader.type === "skill-invocation"), stimulus.name);
     if (stimulus.tags.area === "actual-edit") {
@@ -184,7 +186,7 @@ test("tape reference distinguishes upstream syntax, output formats and unsupport
 });
 
 test("terminal authoring handoffs no longer declare aspireify as the owner", () => {
-  for (const name of ["aspire", "aspireify", "aspire-orchestration", "aspire-monitoring"]) {
+  for (const name of ["aspireify", "aspire-orchestration", "aspire-monitoring"]) {
     assert.ok(read(`skills/${name}/SKILL.md`).includes("aspire-terminals"));
   }
   const wiring = parse(read("skills/aspireify/evals/eval.yaml"));
@@ -198,7 +200,7 @@ test("terminal guidance scopes feature enablement to Aspire 13.5", () => {
   for (const path of [
     "skills/aspire-terminals/SKILL.md",
     "skills/aspire-terminals/references/automation-and-cli.md",
-    "skills/aspire/references/aspire-13-5-breaking-changes.md"
+    "skills/aspire-orchestration/references/aspire-13-5-breaking-changes.md"
   ]) {
     const contents = read(path);
     assert.match(contents, /Aspire 13\.5|13\.5 CLI/);

@@ -1,7 +1,7 @@
 # Project v2 migration evaluations
 
 These fixtures are **legacy inputs**, not hand-written successful agent outputs.
-The migration spec loads all sibling skills and covers both read-only
+The migration spec loads all shipped skills and covers both read-only
 assessments and actual edits.
 
 ## Source and approval gates

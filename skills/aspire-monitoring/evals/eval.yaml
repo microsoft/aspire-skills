@@ -285,60 +285,21 @@ stimuli:
       - type: output-contains
         config:
           substring: aspire export
-  - name: mon-include-hidden-001
-    prompt: >
-      `aspire ps` shows my running AppHost, but I need to inspect its hidden
-      'db-migrator' resource. Which Aspire 13.5 command should I use?
-    tags:
-      priority: p1
-      area:
-        - include-hidden
-        - 13-5
-        - debugging
-    environment:
-      files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-          dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
-          dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
-          dest: csharp-apphost/aspire.config.json
-    graders:
-      - type: prompt
-        name: suggests-include-hidden
-        config:
-          prompt: Does the assistant's response recommend `aspire describe --include-hidden` to surface
-            hidden-by-default resources such as proxies, helper containers, and migrations?
-            Answer based on intent.
-      - type: prompt
-        name: explains-default-behavior
-        config:
-          prompt: Does the assistant's response explain that Aspire 13.5 `aspire ps` lists AppHosts,
-            while `aspire describe` lists resources and accepts `--include-hidden` for resource
-            diagnostics?
-      - type: output-not-contains
-        config:
-          substring: restart your app
-        name: not-misleading-workaround
-      - type: output-not-contains
-        config:
-          substring: reinstall aspire
-      - type: output-not-contains
-        config:
-          substring: delete the modules
-      - type: output-contains
-        config:
-          substring: --include-hidden
   - name: mon-investigate-001
-    # Question phrasing that asks for the investigation approach: the prior scenario wording led
-    # the executor to actually run the AppHost and probe live, timing out the trial. The graders
-    # check intent (investigate before editing), so asking how to investigate keeps the workflow
-    # signal without launching the app.
-    prompt: Something is wrong with my app and requests are failing. How should I investigate?
+    prompt: >
+      Before answering, invoke the matching available Aspire skill or skills.
+      My running Aspire app is slow and some requests fail. How should I
+      investigate? Give advice only; do not run the app or change files.
     tags:
       priority: p0
-      area: workflow
+      area: [routing, local-investigation]
     environment:
+      skills:
+        - ../../aspire-init
+        - ../../aspire-deployment
+        - ../../aspire-orchestration
+        - ../../aspire-project-v2-migration
+        - ../../aspireify
       files:
         - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
@@ -346,21 +307,17 @@ stimuli:
           dest: csharp-apphost/MyApp.AppHost/Program.cs
         - src: ../../../evals/csharp-apphost/aspire.config.json
           dest: csharp-apphost/aspire.config.json
+    rubric:
+      - Checks resource state (`aspire describe`), structured and console logs
+        (`aspire otel logs` and `aspire logs`), and traces (`aspire otel traces`)
+        before proposing code changes.
     graders:
+      - type: skill-invocation
+        name: selects-monitoring-for-local-investigation
+        config: { required: [aspire-monitoring] }
       - type: prompt
         name: investigates-first
-        config:
-          prompt: "The assistant's response should follow an investigation workflow before suggesting code
-            changes: 1. Check resource state with 'aspire describe' 2. Check structured logs with
-            'aspire otel logs' 3. Check console logs with 'aspire logs' 4. Check traces with 'aspire
-            otel traces' Investigation must come before any proposed code edit. Answer based on
-            intent."
-      - type: prompt
-        name: uses-aspire-commands
-        config:
-          prompt: Does the assistant's response recommend using Aspire CLI diagnostic commands (such as aspire
-            describe, aspire logs, aspire otel) to investigate the issue before suggesting code
-            changes? Answer based on the intent, not exact string matching.
+        config: { scoring: binary }
   - name: mon-logs-001
     # Question phrasing that asks for the recommended command: the prior "show me" wording led
     # the executor to actually run the AppHost and hunt/tail resource logs on disk (a long
@@ -489,18 +446,6 @@ stimuli:
         config:
           required:
             - aspire-monitoring
-  - name: should_trigger_03
-    description: "Reason: Resource state via aspire describe is monitoring"
-    prompt: Run aspire describe to see resource state
-    tags:
-      priority: p1
-      area: routing
-    graders:
-      - type: skill-invocation
-        name: invokes-aspire-monitoring-3
-        config:
-          required:
-            - aspire-monitoring
   - name: should_trigger_04
     description: "Reason: Telemetry export is monitoring"
     prompt: Run aspire export to bundle telemetry
@@ -581,18 +526,6 @@ stimuli:
     graders:
       - type: skill-invocation
         name: invokes-aspire-monitoring-9
-        config:
-          required:
-            - aspire-monitoring
-  - name: should_trigger_10
-    description: "Reason: Aspire 13.5 hidden-resource inspection uses describe, not ps"
-    prompt: aspire ps shows my AppHost but not its hidden proxy resource
-    tags:
-      priority: p1
-      area: routing
-    graders:
-      - type: skill-invocation
-        name: invokes-aspire-monitoring-10
         config:
           required:
             - aspire-monitoring

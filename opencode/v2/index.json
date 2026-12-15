@@ -1,17 +1,8 @@
 {
   "skills": [
     {
-      "name": "aspire",
-      "version": "sha512-568053890a2553db86aadc0d1e84e052837d8a4e336ead54a2f3ddc5254b37824c9f71606eed1f4a3d7997d001fe6c8ffb61a0c6df53cccc3ebbc5029f71b212",
-      "files": [
-        "aspire.md",
-        "references/aspire-13-3-breaking-changes.md",
-        "references/aspire-13-5-breaking-changes.md"
-      ]
-    },
-    {
       "name": "aspire-deployment",
-      "version": "sha512-52db7e76dbe8c748bd0baea377bd2a1c193293bd8a9987af26ec1685a5aa6519bb43fbbb9c72ca87002e0c67bd0f62abb8dfd677f10154888ca3bb613b05261f",
+      "version": "sha512-16f6e4b4c5e0c51bd930b79bd07b2b9529bc7dfc99585ed92f54db37b6de95094b11a8e57929b631cec26312ee22928f65cfd06b2673a5f18a4d8bf038079dbd",
       "files": [
         "aspire-deployment.md",
         "references/aws.md",
@@ -27,7 +18,7 @@
     },
     {
       "name": "aspire-init",
-      "version": "sha512-571a248d5e22416489b403d03523bf9efdd711e6edfa9aa2fde0d33c68db1e1a1e53844976f2ae1b9df83e09812d697e478d4432a54b0cfbe0cc04423247c714",
+      "version": "sha512-a013f0f0d51373a07783737798c5d4c482abed6313b16ba0b627ab71e6b92a36302cce720f0471b1e21d46181f2670b7b6331f5c3b4771fdbeea61580c020070",
       "files": [
         "aspire-init.md",
         "references/init-workflow.md",
@@ -36,7 +27,7 @@
     },
     {
       "name": "aspire-monitoring",
-      "version": "sha512-fcbc2aac4fef6bc55deda92ddddec89ff32a315077579f6165b46c8f45da59a305c29857aeed0ab0e6284e4b6ac3eb67ad9bbdc806f4828924a525e67460f665",
+      "version": "sha512-536d5b7d0bbad1199719a1eeff7e3ea9034a106ed3889c2b6cfd6a5ce3be24687cc9f681ec58f18490d601511f16965c6f590800c3f16bc4395e4d369e54da7f",
       "files": [
         "aspire-monitoring.md",
         "references/diagnostics-bridge.md",
@@ -46,11 +37,13 @@
     },
     {
       "name": "aspire-orchestration",
-      "version": "sha512-1de39a5940928d251bf0b4b01b7288de1c02d9f2a36cd28fc4c6cc71a852f3f750db1a3ac86d9600d9ad06d8f3fe935d2c4e267f5bba9dcbf0faad2ffd81654b",
+      "version": "sha512-f15cc9146f2025fee52fc455af7e238169535228558a25a4f6015ebe0ed976e336ae65164defe779ccb38467b44a353173f25ed47be2b57c594da0defcf6ef2f",
       "files": [
         "aspire-orchestration.md",
         "references/agent-workflows.md",
         "references/app-commands.md",
+        "references/aspire-13-3-breaking-changes.md",
+        "references/aspire-13-5-breaking-changes.md",
         "references/detection.md",
         "references/resource-management.md",
         "references/safety-guardrails.md"
@@ -58,7 +51,7 @@
     },
     {
       "name": "aspire-project-v2-migration",
-      "version": "sha512-cea9d70607430ab580e3c0be21ecec8dc791e160d73f5100100e7ec7854aa483a2c3bccac3564ae156e730c469598a7d3f5853ccd20ea0a4aff6140a34467ecf",
+      "version": "sha512-a43cc59735e916bf2a8e8add7b0374b1ef8623ddb329eb93b820904f716d53a49fd735261a2c4008a879cb50e38f79f098d058105abb21de4e39627d5ed3e2fe",
       "files": [
         "aspire-project-v2-migration.md",
         "references/compatibility-and-validation.md",
@@ -67,7 +60,7 @@
     },
     {
       "name": "aspire-terminals",
-      "version": "sha512-4e755a818390bf4c74df7541a6c06b870ac709007ec1887c89859b064b4ae09bff21cd1c023d70d380eafa5439ddd31811cd358ce844db4f1cb700c403ae96ee",
+      "version": "sha512-9e8f0bbe580e61bc21c096e27f6dd41134d311a0031da14b5c08c4709ce20d7b0eb5e222be9823f6e47c659c1515db39608aef935dc4b9bca8f1a11d1134be01",
       "files": [
         "aspire-terminals.md",
         "references/apphost-terminals.md",
@@ -78,7 +71,7 @@
     },
     {
       "name": "aspireify",
-      "version": "sha512-c5e20d27c4e1ca583d1269133f08969296c28dcd2cd46d66218219c020c33c8b046feda2e4ec6d5ba3a01ad8f912fdf3ca6a8d72c63eb5c97341ec6fec7bf9c1",
+      "version": "sha512-7893309171fcf7e805ab9706d81205b30c210bf246dd6bcc698e9cdac3f6fc9c0001060ce5128dfea967398aa12dde6f4df2ad67bcca330b75cde130170338a7",
       "files": [
         "aspireify.md",
         "references/apphost-wiring.md",
