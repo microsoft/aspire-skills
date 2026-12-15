@@ -383,7 +383,7 @@ function cell(value) {
 export function formatSummaryMarkdown(reports, error) {
   const lines = ["## Skill eval results", ""];
   if (error) {
-    lines.push(`**Result: failed (${OUTCOMES.infrastructure})** — results could not be checked: ${cell(error)}`, "");
+    lines.push(`**Result: failed (${OUTCOMES.infrastructure})**: results could not be checked: ${cell(error)}`, "");
     return `${lines.join("\n")}\n`;
   }
   const failing = reports.flatMap(report => report.evals.filter(result => result.labels.length));
@@ -395,7 +395,7 @@ export function formatSummaryMarkdown(reports, error) {
     .map(([label, count]) => `${label} (${count})`);
   const warnings = reports.flatMap(report => report.evals.filter(result => result.warnings.length)).length;
   lines.push(counts.length
-    ? `**Result: failed** — ${counts.join("; ")}`
+    ? `**Result: failed**: ${counts.join("; ")}`
     : `**Result: passed**${warnings ? ` with ${warnings} execution-error warning(s)` : ""}`, "");
   for (const report of reports) {
     lines.push(`### Run \`${report.run === "." ? "all" : report.run}\``, "");
@@ -405,7 +405,7 @@ export function formatSummaryMarkdown(reports, error) {
     for (const result of report.evals) {
       const scoreCell = result.scoringApplied ? formatPercent(result.score) : "n/a (all graders must pass)";
       const thresholdCell = result.scoringApplied ? formatPercent(result.threshold) : "n/a";
-      const details = [...result.details, ...result.warnings].join("; ") || "—";
+      const details = [...result.details, ...result.warnings].join("; ") || "none";
       lines.push(`| ${cell(result.name)} | ${cell(evalOutcome(result))} | ${scoreCell} | ${thresholdCell} | ${result.erroredTrials}/${result.trials} (cap ${result.allowedErroredTrials}) | ${cell(details)} |`);
     }
     lines.push("");
@@ -464,7 +464,7 @@ function runCli(argv) {
       // only list evaluations whose outcome the checker actually decided.
       if (!args.options.checkQuality && !result.labels.length && !result.warnings.length) continue;
       const score = result.scoringApplied ? `${formatPercent(result.score)} / threshold ${formatPercent(result.threshold)}` : "all graders must pass";
-      console.log(`${evalOutcome(result)}: ${result.name} — score ${score}; errored trials ${result.erroredTrials}/${result.trials} (cap ${result.allowedErroredTrials})`);
+      console.log(`${evalOutcome(result)}: ${result.name}: score ${score}; errored trials ${result.erroredTrials}/${result.trials} (cap ${result.allowedErroredTrials})`);
       for (const warning of result.warnings) console.log(`::warning title=Skill eval execution errors::${result.name}: ${warning}`);
     }
   }
