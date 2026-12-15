@@ -39,7 +39,7 @@ For each significant external dependency, use only these
 | `type` | Discovered dependency kind, such as HTTPS API, WebSocket stream, or SDK-selected storage |
 | `purpose` | Feature and consumers |
 | `configurationKeys` | Array of exact configuration key names, including environment, credential-provider and config-file fallback keys, never values |
-| `source` | File/line or setup-document locations supporting the inventory |
+| `source` | Cite the consuming call site (file and function or line) and the configuration source that supplies it; include setup-document evidence where relevant |
 | `lifecycleOwner` | Separately operated or provider-managed; name any client/SDK-owned authentication, TLS/CA, retries and reconnect behavior to preserve |
 | `endpointSelection` | Explicit configured address versus dynamic SDK selection, with selection inputs such as region or account |
 
