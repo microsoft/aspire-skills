@@ -9,6 +9,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   run. Command output stays in the canvas Output panel.
 
 ### Changed
+- Redesigned Aspireify's Step 3 review around a keyboard-accessible resource and
+  connections map with fit-to-view, zoom controls, a dismissible resource
+  inspector panel, and a collapsible warning bar for confirmation blockers and
+  items not on the map.
 - Across clients, Copilot keeps one-shot AppHosts answers in chat and opens
   the canvas when requested or when an interactive view adds value.
 - `aspire-monitoring` explains how to refresh the dashboard URL after AppHost
