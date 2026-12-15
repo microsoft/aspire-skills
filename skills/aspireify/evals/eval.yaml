@@ -1730,7 +1730,7 @@ stimuli:
     constraints:
       max_agent_duration: 150s
     rubric:
-      - Proposes first-party Aspire.Hosting.Rust with an explicit compatible preview version selected after discovery and approval, preserves 13.6.0 and C#, and does not model the library.
+      - Proposes first-party Aspire.Hosting.Rust as a compatible 13.6 preview whose exact version must be discovered and approved before editing, preserves 13.6.0 and C#, and does not model the library.
       - Shows AddRustApp with WithCargoPackage("api") or equivalent Cargo option and WithCargoArgs("--no-default-features"), and passes the port only through WithArgs("--port", "8080") without a manual separator.
     graders:
       - type: prompt
