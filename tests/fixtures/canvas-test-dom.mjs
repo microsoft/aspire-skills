@@ -18,6 +18,7 @@ export function createCanvasTestDom(html) {
             this.classList = {
                 add: (...names) => { this.className = [...new Set([...this.className.split(" "), ...names])].join(" "); },
                 remove: (...names) => { this.className = this.className.split(" ").filter((name) => !names.includes(name)).join(" "); },
+                contains: (name) => this.className.split(" ").includes(name),
                 toggle: (name, force = !this.className.split(" ").includes(name)) => {
                     if (force) this.classList.add(name);
                     else this.classList.remove(name);
@@ -63,6 +64,9 @@ export function createCanvasTestDom(html) {
             return false;
         }
         matches(selector) {
+            if (selector.includes(",")) {
+                return selector.split(",").some((part) => this.matches(part.trim()));
+            }
             const tag = selector.match(/^[a-z][\w-]*/i)?.[0];
             if (tag && this.tagName !== tag) return false;
             for (const [, name] of selector.matchAll(/\.([\w-]+)/g)) {

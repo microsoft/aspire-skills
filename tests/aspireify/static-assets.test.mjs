@@ -80,6 +80,28 @@ test("topology markup keeps the map and inspector together with accessible descr
     assert.equal(node("attention-omissions").parentElement, node("review-warning-panel"));
 });
 
+test("tooltip display rules exclude .is-dismissed so keyboard focus does not override Escape", async () => {
+    const css = await readFile(new URL("../../extensions/aspireify/ui/styles.css", import.meta.url), "utf8");
+    const blocks = [...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
+    const showSelectors = [];
+    for (const [, rawSelectors, body] of blocks) {
+        if (!/\bdisplay\s*:\s*(?:block|flex)\b/.test(body)) continue;
+        for (const selector of rawSelectors.split(",").map((part) => part.trim())) {
+            if (/^(\.toolbar-tip|\.plan-add)\b/.test(selector) && />\s*\.(toolbar-tip-body|proposal-identity|plan-add-tip)\b/.test(selector)) {
+                showSelectors.push(selector);
+            }
+        }
+    }
+    assert.ok(showSelectors.length >= 8, `Expected toolbar and add-resource tooltip show rules, got ${showSelectors.length}`);
+    for (const selector of showSelectors) {
+        assert.match(
+            selector,
+            /:not\(\.is-dismissed\)/,
+            `Tooltip show selector must exclude .is-dismissed: ${selector}`,
+        );
+    }
+});
+
 test("the provider serves and publishes every local module imported by the canvas entry point", async () => {
     const [appSource, extensionSource] = await Promise.all([
         readFile(new URL("../../extensions/aspireify/ui/app.js", import.meta.url), "utf8"),

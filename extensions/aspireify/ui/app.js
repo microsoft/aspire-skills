@@ -241,10 +241,14 @@ document.addEventListener("DOMContentLoaded", () => {
     document.addEventListener("keydown", (event) => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
         if (event.target.closest?.("dialog")) return;
-        const tip = tipHosts.find((host) => host.contains(event.target)) ?? hoveredTip;
-        if (!tip || tip.classList.contains("is-dismissed")) return;
-        const body = tip.querySelector(".toolbar-tip-body, .plan-add-tip");
-        if (body?.checkVisibility?.() === false) return;
+        const focusedTip = tipHosts.find((host) => host.contains(event.target));
+        const tip = [focusedTip, hoveredTip].find(
+            (host) =>
+                host &&
+                !host.classList.contains("is-dismissed") &&
+                host.querySelector(".toolbar-tip-body, .plan-add-tip")?.checkVisibility?.() !== false,
+        );
+        if (!tip) return;
         tip.classList.remove("is-open");
         tip.classList.add("is-dismissed");
         event.preventDefault();

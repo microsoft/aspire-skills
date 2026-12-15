@@ -441,14 +441,10 @@ body.is-loading .progress > span {
     left: auto;
 }
 
-.toolbar-tip:hover > .toolbar-tip-body,
-.toolbar-tip:has(> .toolbar-tip-trigger:focus-visible) > .toolbar-tip-body,
-.toolbar-tip.is-open > .toolbar-tip-body {
+.toolbar-tip:not(.is-dismissed):hover > .toolbar-tip-body,
+.toolbar-tip:not(.is-dismissed):has(> .toolbar-tip-trigger:focus-visible) > .toolbar-tip-body,
+.toolbar-tip:not(.is-dismissed).is-open > .toolbar-tip-body {
     display: block;
-}
-
-.toolbar-tip.is-dismissed > .toolbar-tip-body {
-    display: none;
 }
 
 .toolbar-tip-body > p {
@@ -517,14 +513,10 @@ body.is-loading .progress > span {
     font-variant-numeric: tabular-nums;
 }
 
-.toolbar-tip:hover > .proposal-identity,
-.toolbar-tip:has(> .toolbar-tip-trigger:focus-visible) > .proposal-identity,
-.toolbar-tip.is-open > .proposal-identity {
+.toolbar-tip:not(.is-dismissed):hover > .proposal-identity,
+.toolbar-tip:not(.is-dismissed):has(> .toolbar-tip-trigger:focus-visible) > .proposal-identity,
+.toolbar-tip:not(.is-dismissed).is-open > .proposal-identity {
     display: flex;
-}
-
-.toolbar-tip.is-dismissed > .proposal-identity {
-    display: none;
 }
 
 .proposal-identity code {
@@ -2359,13 +2351,9 @@ dialog form {
         content: "";
     }
 
-    .plan-add:hover > .plan-add-tip,
-    .plan-add:focus-visible > .plan-add-tip {
+    .plan-add:not(.is-dismissed):hover > .plan-add-tip,
+    .plan-add:not(.is-dismissed):focus-visible > .plan-add-tip {
         display: block;
-    }
-
-    .plan-add.is-dismissed > .plan-add-tip {
-        display: none;
     }
 
     /* Zoom and pan share their own row below the title and help tips. */

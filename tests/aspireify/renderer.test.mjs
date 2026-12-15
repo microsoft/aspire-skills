@@ -111,6 +111,7 @@ async function createRenderer(initialSnapshot, { renderPlan = false, narrow = fa
         node,
         requests,
         document: dom.document,
+        documentListeners,
         windowListeners,
         resizeObservers,
         flushAnimationFrames,
@@ -1302,4 +1303,44 @@ test("editing a connection that an update removed reports it instead of opening 
     assert.equal(renderer.node("connection-dialog-title").textContent, "");
     assert.match(renderer.node("footer-note").textContent, /connection no longer exists/);
     assert.equal(renderer.requests.length, 0);
+});
+
+test("Escape dismisses a focused tooltip and falls through to a hovered tooltip when the focused one is dismissed or hidden", async () => {
+    const renderer = await createRenderer(graphReview(["api", "db"], []), { renderPlan: true });
+    const keyboardTip = renderer.node("topology-help").parentElement;
+    const keyboardTrigger = keyboardTip.querySelector(".toolbar-tip-trigger");
+    const legendTip = renderer.node("connection-legend").parentElement;
+    const pressDocumentEscape = (target) => {
+        let prevented = false;
+        renderer.documentListeners.get("keydown")({
+            key: "Escape",
+            target,
+            preventDefault() { prevented = true; },
+        });
+        return prevented;
+    };
+
+    // Focused pinned tooltip dismisses on Escape and clears .is-open.
+    keyboardTrigger.listeners.get("click")();
+    assert.equal(keyboardTip.classList.contains("is-open"), true);
+    assert.equal(pressDocumentEscape(keyboardTrigger), true);
+    assert.equal(keyboardTip.classList.contains("is-open"), false);
+    assert.equal(keyboardTip.classList.contains("is-dismissed"), true);
+
+    // While focus remains on the dismissed trigger, hovering another tooltip still lets Escape dismiss it.
+    legendTip.listeners.get("mouseenter")();
+    assert.equal(pressDocumentEscape(keyboardTrigger), true);
+    assert.equal(legendTip.classList.contains("is-dismissed"), true);
+
+    // If the focused tooltip body is not visible (e.g., clicked closed), Escape still dismisses a visible hovered tooltip.
+    keyboardTip.listeners.get("focusout")({ relatedTarget: null });
+    legendTip.listeners.get("mouseleave")();
+    assert.equal(keyboardTip.classList.contains("is-dismissed"), false);
+    assert.equal(legendTip.classList.contains("is-dismissed"), false);
+    renderer.node("topology-help").checkVisibility = () => false;
+    renderer.node("connection-legend").checkVisibility = () => true;
+    legendTip.listeners.get("mouseenter")();
+    assert.equal(pressDocumentEscape(keyboardTrigger), true);
+    assert.equal(keyboardTip.classList.contains("is-dismissed"), false);
+    assert.equal(legendTip.classList.contains("is-dismissed"), true);
 });
