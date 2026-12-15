@@ -3,7 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkEvalRecords, checkEvalResults } from "../scripts/check-eval-results.mjs";
+import {
+  analyzeEvalRecords,
+  checkEvalRecords,
+  checkEvalResults,
+  evalOutcome,
+  formatSummaryMarkdown
+} from "../scripts/check-eval-results.mjs";
 
 const evalFilePath = "/repo/skills/fixture/evals/eval.yaml";
 
@@ -115,6 +121,118 @@ for (const [name, mutate, expected] of [
     assert.throws(() => checkEvalRecords(data, "fixture"), expected);
   });
 }
+
+const weekly = { checkQuality: true, maxErroredTrialRate: 0.05 };
+const timeout = "Timeout after 600000ms waiting for session.idle";
+
+// 20 stimuli x 3 trials = 60 trials, so a 5% cap allows 3 errored trials.
+function weeklyRecords({ score = 0.9, threshold = 0.7 } = {}) {
+  const data = records({ stimuli: Array.from({ length: 20 }, (_, index) => `stimulus-${index}`), totalTrials: 3 });
+  Object.assign(data.at(-1).evals[0], { overallScore: score, threshold });
+  return data;
+}
+
+function erroredTrial(trial, error = timeout) {
+  Object.assign(trial, { status: "error", error, gradeResult: null });
+}
+
+function evalResult(data, options) {
+  return analyzeEvalRecords(data, "fixture", options).evals[0];
+}
+
+test("errored trials within the cap pass with a warning", () => {
+  const data = weeklyRecords();
+  erroredTrial(data[0]);
+  erroredTrial(data[3]);
+  data.at(-1).hadExecutionErrors = true;
+  const result = evalResult(data, weekly);
+  assert.deepEqual(result.labels, []);
+  assert.equal(evalOutcome(result), "pass (warning)");
+  assert.equal(result.erroredTrials, 2);
+  assert.equal(result.allowedErroredTrials, 3);
+  assert.match(result.warnings[0], /2 errored trial\(s\).*timeout x2.*within cap of 3/);
+  assert.equal(checkEvalRecords(data, "fixture", weekly), 60);
+});
+
+test("errored trials above the cap fail as execution errors", () => {
+  const data = weeklyRecords();
+  for (const index of [0, 3, 6, 9]) erroredTrial(data[index]);
+  const result = evalResult(data, weekly);
+  assert.deepEqual(result.labels, ["execution errors"]);
+  assert.match(result.details[0], /exceeds cap of 3/);
+  assert.throws(() => checkEvalRecords(data, "fixture", weekly), /fixture-eval \[execution errors\]/);
+});
+
+test("a stimulus whose every trial errored fails as execution errors even within the cap", () => {
+  const data = weeklyRecords();
+  for (const index of [0, 1, 2]) erroredTrial(data[index]);
+  const result = evalResult(data, weekly);
+  assert.deepEqual(result.labels, ["execution errors"]);
+  assert.match(result.details[0], /no successful trial for 1 stimulus\/stimuli: stimulus-0/);
+});
+
+test("unscored safety evaluations allow no errored trials", () => {
+  const data = weeklyRecords();
+  Object.assign(data.at(-1).evals[0], { scoringApplied: false, overallScore: undefined, threshold: undefined });
+  erroredTrial(data[0]);
+  const result = evalResult(data, weekly);
+  assert.equal(result.allowedErroredTrials, 0);
+  assert.deepEqual(result.labels, ["execution errors"]);
+});
+
+test("a score below threshold fails as quality", () => {
+  const data = weeklyRecords({ score: 0.65, threshold: 0.7 });
+  const result = evalResult(data, weekly);
+  assert.deepEqual(result.labels, ["quality"]);
+  assert.match(result.details[0], /score 65\.0% below threshold 70\.0%/);
+  assert.throws(() => checkEvalRecords(data, "fixture", weekly), /fixture-eval \[quality\]/);
+  assert.equal(checkEvalRecords(data, "fixture"), 60, "quality is only checked when requested");
+});
+
+test("a failed safety verdict fails as quality", () => {
+  const data = weeklyRecords();
+  Object.assign(data.at(-1).evals[0], { scoringApplied: false, passed: false });
+  Object.assign(data[0].gradeResult, { passed: false, score: 0 });
+  assert.deepEqual(evalResult(data, weekly).labels, ["quality"]);
+});
+
+test("a model-availability error fails as infrastructure even within the cap", () => {
+  const data = weeklyRecords();
+  erroredTrial(data[0], 'Request session.create failed with message: Model "gpt-5.6-sol-fast" is not available.');
+  const result = evalResult(data, weekly);
+  assert.deepEqual(result.labels, ["infrastructure"]);
+  assert.match(result.details[0], /model unavailable/);
+  assert.doesNotMatch(result.details.join(), /gpt-5\.6-sol-fast/);
+  assert.throws(() => checkEvalRecords(data, "fixture", weekly), /\[infrastructure\]/);
+});
+
+test("a model outage is labeled infrastructure rather than quality", () => {
+  const data = weeklyRecords({ score: 0 });
+  for (const trial of data.slice(0, -1)) erroredTrial(trial, 'Request session.create failed with message: Model "m" is not available.');
+  assert.deepEqual(evalResult(data, weekly).labels, ["infrastructure"]);
+});
+
+test("an evaluation without a successful trial fails as infrastructure", () => {
+  const data = records();
+  erroredTrial(data[0]);
+  assert.ok(evalResult(data, { maxErroredTrialRate: 0.05 }).labels.includes("infrastructure"));
+});
+
+test("errored trials fail by default", () => {
+  const data = weeklyRecords();
+  erroredTrial(data[0]);
+  assert.deepEqual(evalResult(data).labels, ["execution errors"]);
+  assert.throws(() => checkEvalRecords(data, "fixture"), /exceeds cap of 0/);
+});
+
+test("summary shows score, threshold, and errored trials as separate fields", () => {
+  const data = weeklyRecords({ score: 0.875, threshold: 0.7 });
+  erroredTrial(data[0]);
+  const markdown = formatSummaryMarkdown([{ ...analyzeEvalRecords(data, "fixture", weekly), run: "." }]);
+  assert.match(markdown, /\| Eval \| Outcome \| Score \| Threshold \| Errored trials \| Details \|/);
+  assert.match(markdown, /\| fixture-eval \| pass \(warning\) \| 87\.5% \| 70\.0% \| 1\/60 \(cap 3\) \| .*within cap of 3 \|/);
+  assert.match(markdown, /\*\*Result: passed\*\* with 1 execution-error warning/);
+});
 
 test("result discovery requires every expected run and rejects unclaimed artifacts", t => {
   const root = mkdtempSync(join(tmpdir(), "aspire-eval-results-"));

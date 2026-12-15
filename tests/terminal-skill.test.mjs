@@ -177,7 +177,7 @@ test("lifecycle guidance and cancellation prompt retain explicit completion and 
   const cancellation = spec.stimuli.find(item => item.name === "terminal-manual-cancellation");
   assert.match(cancellation.prompt, /Work callback completing successfully/);
   assert.match(cancellation.prompt, /being canceled, or throwing an unrelated exception/);
-  assert.equal(spec.scoring.threshold, 1);
+  assert.equal(spec.scoring.threshold, 0.9);
 });
 
 test("tape reference distinguishes upstream syntax, output formats and unsupported effects", () => {

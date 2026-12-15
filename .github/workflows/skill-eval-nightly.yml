@@ -1,4 +1,4 @@
-name: Skill Eval (nightly)
+name: Skill Eval (weekly)
 
 on:
   schedule:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   eval:
-    name: Run nightly eval suite
+    name: Run weekly eval suite
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -44,22 +44,37 @@ jobs:
           echo "$tools_dir/node_modules/.bin" >> "$GITHUB_PATH"
           echo "COPILOT_CLI_PATH=$cli_path" >> "$GITHUB_ENV"
 
-      - name: Run nightly evals
+      - name: Run weekly evals
         id: evals
         # Runtime env auth avoids Vally's explicit SDK user-token override.
         env:
           COPILOT_GITHUB_TOKEN: ${{ github.token }}
+        # The result check below gates this run: it labels quality, execution-error
+        # and infrastructure failures separately and tolerates a documented cap of
+        # errored trials. Vally exits non-zero on any errored trial even without a
+        # pass requirement, so its exit code is recorded rather than failing here; the
+        # check fails closed when results are missing, partial or malformed.
         run: |
           unset GITHUB_TOKEN GH_TOKEN GITHUB_COPILOT_API_TOKEN
+          set +e
           vally eval \
-            --require-pass \
             --suite nightly \
             --output-dir ./results
+          vally_status=$?
+          set -e
+          echo "vally-exit-code=$vally_status" >> "$GITHUB_OUTPUT"
+          if [ "$vally_status" -ne 0 ]; then
+            echo "::notice::vally eval exited with $vally_status; the result check decides the outcome."
+          fi
 
       - name: Check evaluation infrastructure
         if: ${{ !cancelled() && (steps.evals.outcome == 'success' || steps.evals.outcome == 'failure') }}
         run: |
-          node scripts/check-eval-results.mjs ./results .
+          node scripts/check-eval-results.mjs \
+            --check-quality \
+            --max-errored-trial-rate 0.05 \
+            --summary-file "$GITHUB_STEP_SUMMARY" \
+            ./results .
 
       - name: Redact evaluation artifacts
         id: redact

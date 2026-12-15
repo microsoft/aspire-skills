@@ -9,7 +9,7 @@ How to add or modify eval stimuli for this plugin. Read [README.md](./README.md)
 Stimuli are declared **inline** in `skills/<skill>/evals/eval.yaml` under the top-level `stimuli:` array. There is no `tasks/<id>.yaml` file and no `--context-dir` flag — both were removed when the suite moved to vally's canonical `EvalSchema`.
 
 Cases that need a separate scoring policy can use a nested spec at
-`skills/<skill>/evals/<case>/eval.yaml`. PR gates, nightly runs, lint, and the
+`skills/<skill>/evals/<case>/eval.yaml`. PR gates, weekly runs, lint, and the
 skill-lift experiment include these specs. Adjust relative skill and fixture
 paths for the extra directory.
 
