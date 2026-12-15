@@ -3,7 +3,7 @@ name: aspire-project-v2-migration
 description: >-
   **WORKFLOW SKILL** - Safely migrates eligible Aspire 13.6+ AppHosts from legacy
   ProjectResource APIs to experimental DotnetProjectResource APIs after a
-  per-resource assessment and explicit approval of exact edits.
+  per-resource assessment and explicit edit approval.
   USE FOR: assess or migrate existing AddProject, addProject, AddCSharpApp,
   addCSharpApp, or AddBlazorGateway resources to Project v2; migrate
   ProjectResource to DotnetProjectResource; clean up the resulting obsolete
@@ -26,10 +26,11 @@ Migrate supported legacy .NET project resources to the experimental
 `DotnetProjectResource` model without silently changing application behavior.
 This skill first applies to AppHosts targeting **Aspire 13.6 or newer**.
 
-> **Approval boundary:** A request such as "migrate to Project v2" authorizes an
-> assessment, not unseen edits. Present the exact per-resource and per-file plan,
-> then obtain approval before changing AppHost, package, project-reference, or
-> application files. Apply only explicitly approved subsets.
+> **Approval boundary:** A migration request alone authorizes assessment, not
+> edits. Explicit advance approval counts only within its stated scope. For
+> example, approval for AppHost source and package references does not cover
+> application code, project-reference cleanup, preparation, or validation, even
+> if the request also names that work.
 
 ## Hard gates
 
@@ -111,10 +112,12 @@ before requesting restore approval.
 1. Request bounded preparation approval for restoring the **unchanged exact AppHost once**.
    Include npm integration-host program execution and its runtime effects, or
    require verified isolation, before restore or probe.
+   End the response by directly asking for approval of that exact restore.
    Keep the assessment read-only while waiting.
 2. After approval, run that exact restore once. If it fails, stop and include
    the exact command, working directory, exit code, and actual diagnostic in
-   your response.
+   your response. If the diagnostic matches a known failure in the restore
+   reference above, cite its upstream issue in your response.
 3. On success, inspect the resolved integration graph and generated API read-only
    within the user's permitted scope. A successful restore is not capability proof.
    If `Aspire.Hosting.Dotnet` is absent, request a
@@ -123,8 +126,7 @@ before requesting restore approval.
    never add the integration in place.
 4. Require the resolved `addDotnetProject(name, path, options?)` with flat `DotnetProjectOptions`
    and every other needed capability. Missing/older APIs remain a capability stop.
-   Once verified, return to **Classify and propose** (workflow step 2) for the exact
-   per-resource/per-file plan and request migration-edit approval.
+   Once verified, return to **Classify and propose** (workflow step 2).
 
 Preparation approval is not migration-edit, application-runtime, or publish approval. Run only
 the approved preparation; never hand-edit generated modules or upgrade implicitly.
@@ -151,11 +153,11 @@ Explain:
 - Project v2 resources have executable-based identity and coordinated initial builds.
 - Known publishing or validation differences, especially Blazor gateway publishing,
   EF custom build inputs, and cross-OS file-app Native AOT.
-- Exactly which files and resource subset would change and which legacy resources
-  would remain.
+- Which files and resources would change, including any requested, eligible
+  project-reference cleanup, and which legacy resources would remain.
 
-Ask for approval of that exact plan. Do not migrate a "safe-looking" subset until
-the subset and retained resources are explicitly approved.
+Do not migrate a "safe-looking" subset until the subset and retained resources
+are explicitly approved.
 
 For a Blazor gateway, approval of the API replacement or "Dockerfile to SDK"
 switch alone is not approval of an implicit framework, base-image, or process-user
@@ -178,10 +180,12 @@ it must explicitly ask the user to choose gateway bounded discovery or gateway
 retention plus owned publishing-policy review. Never end with only API-edit
 approval while the gateway is still decision-required.
 
-End the assessment with an actual approval request, not just a description of
-what approval would mean. Use the host's user-question tool when available;
-otherwise ask explicitly whether the user approves the listed resource and file
-changes. Wait for the answer before editing. An unavailable user is not approval.
+Present the exact per-resource and per-file plan. If any planned edit lacks
+explicit approval, stop before making any edits, including the approved ones.
+End the assessment by directly asking for approval of only the uncovered changes.
+Use the host's user-question tool when available and wait for approval; an
+unavailable user is not approval. If every planned edit is explicitly approved,
+proceed without asking again.
 
 After approval, capture the legacy behavior in a disposable copy when validation
 is authorized and feasible. Use the same qualified toolchain before and after;
@@ -222,9 +226,9 @@ language-specific mappings.
 
 ### 4. Clean project references conservatively
 
-Remove an AppHost `ProjectReference` or `#:project` only when it is proven to exist
-exclusively for approved migrated resources and no generated metadata consumer
-remains. Retain:
+Remove an AppHost `ProjectReference` or `#:project` only with explicit approval
+of that cleanup, and only if the edge exists exclusively for migrated resources
+and no generated metadata consumer remains. Retain:
 
 - code/library references and service-to-library references;
 - edges used by unmigrated resources, EF migration metadata, Blazor WASM metadata,

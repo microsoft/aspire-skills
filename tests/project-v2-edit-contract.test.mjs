@@ -171,7 +171,7 @@ for (const lineEnding of ["\n", "\r\n"]) {
   });
 }
 
-test("fresh polyglot bootstrap orders preparation, capability proof, and exact edit approval", () => {
+test("fresh polyglot bootstrap orders preparation, capability proof, and the edit plan", () => {
   const skill = readFileSync(new URL("../skills/aspire-project-v2-migration/SKILL.md", import.meta.url), "utf8");
   const start = skill.indexOf("### 1a. Fresh polyglot worktree / capability bootstrap");
   const end = skill.indexOf("### 2. Classify and propose");
@@ -189,8 +189,7 @@ test("fresh polyglot bootstrap orders preparation, capability proof, and exact e
     /Aspire\.Hosting\.Dotnet/,
     /separately approved capability probe in a disposable copy/,
     /flat `DotnetProjectOptions`/,
-    /return to \*\*Classify and propose\*\* \(workflow step 2\)/,
-    /request migration-edit approval/
+    /return to \*\*Classify and propose\*\* \(workflow step 2\)/
   ];
   let offset = 0;
   for (const step of steps) {
@@ -201,6 +200,31 @@ test("fresh polyglot bootstrap orders preparation, capability proof, and exact e
   assert.match(bootstrap, /Preparation approval is not migration-edit, application-runtime, or publish approval/);
   assert.match(bootstrap, /never hand-edit generated modules or upgrade implicitly/);
   assert.doesNotMatch(bootstrap, /IntegrationRestore\.csproj|SourceRoot\.RevisionId|\.aspire\/settings\.json/);
+  assert.match(bootstrap, /End the response by directly asking for approval of that exact restore/);
+});
+
+test("edit approval honors only explicit scoped approval and asks for the rest", () => {
+  const skill = readFileSync(new URL("../skills/aspire-project-v2-migration/SKILL.md", import.meta.url), "utf8");
+  const section = (heading, next) => {
+    const start = skill.indexOf(heading);
+    const end = skill.indexOf(next, start);
+    assert.ok(start > 0 && end > start, `Missing section ${heading}`);
+    return skill.slice(start, end);
+  };
+
+  const boundary = section("> **Approval boundary:**", "## Hard gates");
+  assert.match(boundary, /request alone authorizes assessment, not\s+> edits/);
+  assert.match(boundary, /Explicit advance approval counts only within its stated scope/);
+  assert.match(boundary, /does not cover\s+> application code, project-reference cleanup, preparation, or validation, even\s+> if the request also names that work/);
+
+  const propose = section("### 2. Classify and propose", "### 3. Apply approved mappings");
+  assert.match(propose, /Present the exact per-resource and per-file plan/);
+  assert.match(propose, /If any planned edit lacks\s+explicit approval, stop before making any edits, including the approved ones/);
+  assert.match(propose, /End the assessment by directly asking for approval of only the uncovered changes/);
+  assert.match(propose, /If every planned edit is explicitly approved,\s+proceed without asking again/);
+
+  const cleanup = section("### 4. Clean project references conservatively", "### 5.");
+  assert.match(cleanup, /only with explicit approval\s+of that cleanup/);
 });
 
 test("capability probe preserves pinned inputs and restore failures stay diagnostic", () => {
@@ -231,6 +255,7 @@ test("restore answers include actual failure evidence and a scope-bounded succes
     skill.indexOf("### 2. Classify and propose")
   );
   assert.match(bootstrap, /include\s+the exact command, working directory, exit code, and actual diagnostic in\s+your response/);
+  assert.match(bootstrap, /If the diagnostic matches a known failure[\s\S]*cite its upstream issue in your response/);
   assert.match(bootstrap, /On success,[\s\S]*read-only\s+within the user's permitted scope/);
   assert.match(bootstrap, /successful restore is not capability proof/);
   assert.match(bootstrap, /user limits the task to\s+the restore alone, leave capability inspection pending/);
