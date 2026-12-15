@@ -100,5 +100,8 @@ Make the smallest authorized change that removes the confirmed cause. Don't
 restart, flush, or clear data by default. Observe the same operation on fresh
 traffic (reproduce it once if safe) and repeat the same trace filter or
 resource check. Ignore pre-fix matches. An empty symptom filter doesn't prove
-recovery; look for a fresh successful request or healthy resource evidence.
+recovery, because it also hides the fixed request. Find that request without
+the filter, for example `aspire otel traces <resource> -n 15 --format json`,
+and confirm a post-fix trace for the same operation succeeded within the
+expected latency, or that the resource is healthy.
 Report what caused the symptom and whether the fix was verified.

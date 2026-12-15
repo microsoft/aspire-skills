@@ -18,7 +18,7 @@
     },
     {
       "name": "aspire-diagnose",
-      "version": "sha512-77dffebcf1baef20e779966d2bd9bc41ea0d9d0c357f8e09afcf80f8db62cef1ad2bc6060a744240e07e5968645646db7c0559282b695212c0a392193d07efbb",
+      "version": "sha512-52590ffc7c05bccd10c4618455d2c853f55d710aadce25a09972d2e204cac4646f1468687861d5262e764538856f262d609133b359de6d284cb949855ea951d7",
       "files": [
         "aspire-diagnose.md"
       ]
