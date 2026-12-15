@@ -205,8 +205,8 @@ Use the shared `evals/` directory at the repo root. Cross-skill fixture drift de
 Routing is graded **inline** with the `skill-invocation` grader (there is no separate `trigger_tests.yaml`). It inspects which skill(s) the agent activated and passes when the `required` set was invoked and none of the `disallowed` set were:
 
 ```yaml
-# In the router spec, a prompt that must land on aspire-deployment and must NOT
-# be poached by aspire-monitoring:
+# In the deployment spec, a prompt that must select aspire-deployment without
+# loading aspire-monitoring:
 - name: route-teardown-001
   prompt: "I want to tear down everything I deployed for this preview."
   tags: { priority: p0, area: routing }
@@ -229,7 +229,8 @@ Rules:
 
 ## Adding a new stimulus — checklist
 
-1. **Pick the right skill.** Tear-down? `aspire-deployment`. Wiring? `aspireify`. Routing? `aspire` (router).
+1. **Pick the owning skill.** Tear-down? `aspire-deployment`. Wiring? `aspireify`.
+   Test direct selection in the owner's spec.
 2. **Pick or create a fixture.** Reuse `evals/csharp-apphost/`, `evals/ts-apphost/`, or `evals/non-aspire/`. Add a new fixture only if existing ones don't capture the scenario.
 3. **Write a realistic prompt.** Match how a developer or AI agent would actually phrase the request — not how the spec describes it.
 4. **Pick at most 3 graders:**

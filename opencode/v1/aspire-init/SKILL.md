@@ -1,18 +1,14 @@
 ---
 name: aspire-init
 description: >-
-  **WORKFLOW SKILL** - First-run flow for adding Aspire to a repo. Picks `aspire new`
-  (greenfield) or `aspire init` (existing repo), drops the AppHost skeleton, then hands
-  off to `aspireify` for resource wiring.
-  USE FOR: aspire init, aspire new, aspire-starter, aspire-ts-starter, aspire-py-starter,
-  aspire-go-starter, add Aspire to existing repo, scaffold Aspire app, bootstrap Aspire,
-  no AppHost detected, install aspireify, apphost.mts, apphost.go, Go AppHost, generated
-  .aspire/modules.
-  DO NOT USE FOR: AppHost wiring on an existing AppHost (use aspireify), start/stop/wait
-  (use aspire-orchestration), deploy/publish (use aspire-deployment), logs/traces (use
-  aspire-monitoring), repo that already has an AppHost.
-  INVOKES: aspire CLI (init, new, doctor), aspireify (handoff after skeleton drop).
-  FOR SINGLE OPERATIONS: Run `aspire init` or `aspire new TEMPLATE` directly.
+  **WORKFLOW SKILL** - Scaffold an Aspire AppHost or set up Aspire coding-agent guidance.
+  USE FOR: `aspire new` and starter templates, adding Aspire to a repo without an
+  AppHost (`aspire init`), setting up or refreshing Aspire skills (`aspire agent init`),
+  or explicitly opting in to Aspire MCP.
+  DO NOT USE FOR: wiring an AppHost (aspireify), start/stop/wait (aspire-orchestration),
+  deploy/publish (aspire-deployment), logs/traces (aspire-monitoring), or generic
+  coding-agent or CI setup.
+  INVOKES: Aspire CLI, then aspireify for wiring a new skeleton.
 license: MIT
 metadata:
   author: Microsoft
@@ -21,8 +17,8 @@ metadata:
 
 # Aspire Init
 
-> **First-run only.** This skill owns the skeleton drop and template choice for repositories
-> that do not yet have an Aspire AppHost. Once the skeleton is in place, hand off to
+> This skill owns template choice, the skeleton drop, and Aspire-specific agent setup.
+> Once the skeleton is in place, hand off to
 > [`aspireify`](https://github.com/microsoft/aspire-skills/blob/main/skills/aspireify/SKILL.md) for the actual resource wiring.
 
 ## Prerequisites
@@ -42,8 +38,8 @@ metadata:
 
 ## Detection
 
-Activate **only** when adding Aspire to a workspace that does not yet have one. Confirm ALL
-of the following before running `aspire init`:
+For agent guidance on an existing AppHost, use [Agent setup](#agent-setup), not
+`aspire init`. Before running `aspire init` to scaffold an AppHost, confirm ALL of the following:
 
 | Signal | How to Detect | Meaning |
 |--------|---------------|---------|
@@ -57,6 +53,24 @@ of the following before running `aspire init`:
 If **any** AppHost signal is already present, **do not run `aspire init`**. Route to
 [`aspireify`](https://github.com/microsoft/aspire-skills/blob/main/skills/aspireify/SKILL.md) (re-wire) or
 [`aspire-orchestration`](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire-orchestration/SKILL.md) (lifecycle).
+
+## Agent setup
+
+For Aspire-specific guidance, use `aspire agent init`, not generic CI or agent setup
+files. Check `aspire --version` first:
+
+- **Aspire 13.6 and earlier:** setup installs local copies of the Aspire agent skills.
+- **Aspire 17.0 and later:** setup registers skill sources in agent settings instead.
+  Missing local skill files are expected; [reload the client](references/init-workflow.md#aspireify-skill)
+  to load the plugin.
+  See [Project-Local Skill Override](#project-local-skill-override) for older copies.
+
+Use `aspire agent init --non-interactive` for agent execution. In 13.6 and later,
+`aspire new` and `aspire init` do not offer MCP configuration; standalone agent
+setup leaves it off by default. Do not add `--mcp` for normal setup or missing-skill
+recovery. If the user explicitly asks for MCP, use `aspire agent init --mcp
+--non-interactive` on 13.6 or later, keeping the existing setup flags and scope.
+On 13.5, have the user select MCP in interactive `aspire agent init` instead.
 
 ## Decision: `aspire new` vs `aspire init`
 
@@ -111,8 +125,8 @@ and need an AppHost added alongside them:
      [init-workflow.md](references/init-workflow.md#aspireify-skill). In 13.6+, the chained
      agent setup preselects the recommended skills, including `aspireify`, and does **not**
      offer Aspire MCP server configuration. If MCP config is missing after a successful
-     init, that is expected and isn't a defect. MCP is a separate opt-in; see the `aspire`
-     router's *Skills vs. MCP* guidance.
+     init, that is expected and isn't a defect. MCP is a separate opt-in; see
+     [Agent setup](#agent-setup).
 4. **Hand off to `aspireify`** — `aspire init` does **not** wire resources, projects, or
    integrations on its own.
 5. After `aspireify` finishes wiring, validate via `aspire start`
@@ -183,5 +197,5 @@ If `.agents/skills/aspire-init/SKILL.md` or a project-local `aspireify` skill ex
 - [templates.md](references/templates.md) — `aspire new` templates and options
 - [init-workflow.md](references/init-workflow.md) — `aspire init` flow, `aspire.config.json`
   layout, and `aspireify` handoff
-- [aspire-13-5-breaking-changes.md](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire/references/aspire-13-5-breaking-changes.md) —
+- [aspire-13-5-breaking-changes.md](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire-orchestration/references/aspire-13-5-breaking-changes.md) —
   13.5 migrations, CLI-bundle behavior, and fixes for affected releases

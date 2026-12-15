@@ -2,7 +2,8 @@
 
 Aspire Skills is a plugin, skill pack, and extension pack for AI coding agents working on Aspire distributed applications.
 
-It helps agents recognize Aspire workspaces, use the Aspire CLI correctly, route common work to focused skills instead of ad hoc `dotnet`, `curl`, Docker, or shell workflows, and surface focused visual tools for Aspire-specific tasks.
+It helps agents recognize Aspire workspaces, select the focused skill that owns
+the task, use the Aspire CLI correctly, and surface visual tools for Aspire-specific tasks.
 
 ## What's included
 
@@ -10,8 +11,7 @@ It helps agents recognize Aspire workspaces, use the Aspire CLI correctly, route
 
 | Skill | Purpose |
 |-------|---------|
-| `aspire` | Top-level router for Aspire projects |
-| `aspire-init` | Creates a new Aspire project or adds an Aspire skeleton to an existing repo |
+| `aspire-init` | Scaffolds an Aspire app and sets up Aspire coding-agent guidance |
 | `aspireify` | Wires a new AppHost or extends an existing application graph |
 | `aspire-project-v2-migration` | Assesses and migrates eligible Aspire 13.6+ legacy project resources to Project v2 after explicit edit approval |
 | `aspire-orchestration` | Starts, stops, waits for, and manages Aspire resources |
