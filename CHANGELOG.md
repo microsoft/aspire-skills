@@ -62,7 +62,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   command.
 - `aspire-orchestration` keeps the AppHost running when a file lock affects only
   one project resource, and explains when to explicitly start the resource
-  after rebuilding and wait for it to become healthy.
+  after rebuilding and wait for it to become healthy. It also covers resources
+  left `Waiting` or `FailedToStart` after a rebuild, and `aspire-monitoring` no
+  longer says the dashboard Rebuild command always restarts the resource.
 
 ## [0.0.6](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.6)
 

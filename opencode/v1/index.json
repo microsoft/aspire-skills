@@ -36,7 +36,7 @@
     },
     {
       "name": "aspire-monitoring",
-      "version": "sha512-116e07512637d69dcd27388a4e69fc496d36b130816ffa9970e8223136b0babbc48dbf043eb76a727524869fb41b3872f66514a50302f00328f230bd0777bae0",
+      "version": "sha512-0d8496b2cabd7ecaf5a2d245dbbbfee2e3efc24f1a8a2c3630a5af24be6e05c9da04e16813a42f461f704685e3fef109097bd5b44870ea19978a33ab266b923c",
       "files": [
         "SKILL.md",
         "references/diagnostics-bridge.md",
@@ -46,7 +46,7 @@
     },
     {
       "name": "aspire-orchestration",
-      "version": "sha512-544bb1d585eb609b1f7ee563a5247b75bd2cab43e4579099d8141463ebf6d2c950d29aef5d8b3ac3e5a2608488f53693bb74bef252d6476a6e4a4c8434e8326f",
+      "version": "sha512-4fb9595f250410a78cefbcd773265e5ca992ea453aafcd3afce4fe862907d585e51f7868c7d48acafd804da18db6f87c996dc744557a1b5609c28ac8e6ed7bfb",
       "files": [
         "SKILL.md",
         "references/agent-workflows.md",

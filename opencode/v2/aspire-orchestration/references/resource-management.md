@@ -58,6 +58,20 @@ it can succeed and leave the resource `Finished`. Use the same `start` and `wait
 sequence; a successful `rebuild` is not a readiness signal. If a command fails,
 report and investigate the failure instead of continuing.
 
+What `rebuild` leaves behind depends on the resource's state when it ran:
+
+| State before `rebuild` | Result after a successful build | Next step |
+|------------------------|---------------------------------|-----------|
+| Running | Restarts with the new binary | `aspire wait <name>` |
+| `Waiting` on dependencies | Stays `Waiting`, then starts with the new binary once its dependencies are ready | `aspire wait <name>`; do not start it manually |
+| Stopped (`Finished`/`Exited`) | Stays stopped | `aspire resource <name> start`, then `aspire wait <name>` |
+| Any state, build fails | `FailedToStart` | Read the `[build]` lines in `aspire logs <name> --apphost "<filesystem-path>"`, fix the error, and rebuild; do not treat it as a stopped resource that only needs `start` |
+
+If `aspire wait <name>` fails after a rebuild, check the resource state with
+`aspire describe --apphost "<filesystem-path>"` before choosing `start` (still
+`Finished`) or build diagnosis (`FailedToStart`). Neither case needs an AppHost
+restart.
+
 ## What Changed Determines the Action
 
 | What Changed | Action | Command |
