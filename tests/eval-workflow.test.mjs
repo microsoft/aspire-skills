@@ -9,11 +9,11 @@ import { parse } from "yaml";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const readWorkflow = name => readFileSync(join(repoRoot, ".github", "workflows", name), "utf8");
-const workflows = ["skill-eval.yml", "skill-eval-nightly.yml", "skill-experiment.yml"];
+const workflows = ["skill-eval.yml", "skill-eval-weekly.yml", "skill-experiment.yml"];
 const publishCondition = "if: ${{ !cancelled() && steps.redact.outcome == 'success' }}";
 const infrastructureConditions = {
   "skill-eval.yml": "${{ !cancelled() && (steps.changed.outputs.run_full == 'true' || steps.changed.outputs.has_specs == 'true') }}",
-  "skill-eval-nightly.yml": "${{ !cancelled() && (steps.evals.outcome == 'success' || steps.evals.outcome == 'failure') }}"
+  "skill-eval-weekly.yml": "${{ !cancelled() && (steps.evals.outcome == 'success' || steps.evals.outcome == 'failure') }}"
 };
 const infrastructureCommands = {
   "skill-eval.yml": [
@@ -21,7 +21,7 @@ const infrastructureCommands = {
     'read -r -a expected_run_args <<< "$expected_runs"',
     'node scripts/check-eval-results.mjs ./results "${expected_run_args[@]}"'
   ].join("\n"),
-  "skill-eval-nightly.yml": [
+  "skill-eval-weekly.yml": [
     "node scripts/check-eval-results.mjs \\",
     "  --check-quality \\",
     "  --max-errored-trial-rate 0.05 \\",
@@ -30,7 +30,7 @@ const infrastructureCommands = {
   ].join("\n")
 };
 // The PR gate leaves quality to `vally eval --require-pass`; the weekly check gates it.
-const negativeVerdictStatus = { "skill-eval.yml": 0, "skill-eval-nightly.yml": 1 };
+const negativeVerdictStatus = { "skill-eval.yml": 0, "skill-eval-weekly.yml": 1 };
 
 function runBash(script, cwd, env = {}) {
   const gitBash = join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe");
@@ -162,7 +162,7 @@ test("PR evaluations allow Dependabot authors but exclude forks and Dependabot a
 });
 
 test("scheduled and manual triggers remain unchanged", () => {
-  for (const [name, cron] of [["skill-eval-nightly.yml", "0 6 * * 0"], ["skill-experiment.yml", "0 6 * * 6"]]) {
+  for (const [name, cron] of [["skill-eval-weekly.yml", "0 6 * * 0"], ["skill-experiment.yml", "0 6 * * 6"]]) {
     const workflow = readWorkflow(name);
     assert.ok(workflow.includes(`cron: "${cron}"`));
     assert.match(workflow, /^  workflow_dispatch:/m);
@@ -176,7 +176,7 @@ test("gated evaluations fail closed while the comparative baseline remains infor
   assert.doesNotMatch(gate, /\|\| true|continue-on-error/);
   assert.doesNotMatch(gate, /--check-quality|--max-errored-trial-rate|--summary-file/);
 
-  const weekly = readWorkflow("skill-eval-nightly.yml");
+  const weekly = readWorkflow("skill-eval-weekly.yml");
   const weeklySteps = weekly.split(/^      - name: /m).slice(1);
   const evaluation = weeklySteps.find(step => step.startsWith("Run weekly evals"));
   assert.match(evaluation, /vally eval \\/);
@@ -194,7 +194,7 @@ test("gated evaluations fail closed while the comparative baseline remains infor
 });
 
 test("the weekly workflow display names match its weekly schedule", () => {
-  const weekly = parse(readWorkflow("skill-eval-nightly.yml"));
+  const weekly = parse(readWorkflow("skill-eval-weekly.yml"));
   const names = [weekly.name, weekly.jobs.eval.name, ...weekly.jobs.eval.steps.map(step => step.name)];
   assert.equal(weekly.name, "Skill Eval (weekly)");
   for (const name of names) assert.doesNotMatch(name, /nightly/i);
@@ -207,7 +207,7 @@ test("PR evals use retry-eligible single trials while the weekly run preserves s
   assert.equal(gate.match(/--workers 1/g)?.length, 2);
   assert.match(gate, /Vally disables per-stimulus retries for multi-trial plans/);
 
-  const weekly = readWorkflow("skill-eval-nightly.yml");
+  const weekly = readWorkflow("skill-eval-weekly.yml");
   assert.doesNotMatch(weekly, /--runs\b|--max-retries\b/);
 });
 
@@ -251,7 +251,7 @@ for (const [name, condition] of Object.entries(infrastructureConditions)) {
       assert.equal(result.status, expectedStatus, result.stderr);
       if (verdict === "judge-error") assert.match(result.stderr, /grading infrastructure error/);
       if (expectedStatus === 0) assert.match(result.stdout, /Checked 1 trials in 1 result files/);
-      if (name === "skill-eval-nightly.yml") {
+      if (name === "skill-eval-weekly.yml") {
         const summary = readFileSync(summaryFile, "utf8");
         const outcome = { valid: "pass", "judge-error": "infrastructure", negative: "quality" }[verdict];
         if (outcome) assert.match(summary, new RegExp(`\\| router-eval \\| ${outcome} \\|`));

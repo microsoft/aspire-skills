@@ -103,7 +103,7 @@ activation: initial `gpt-5-mini` trials invented dock APIs or skipped invocation
 The orchestration and Aspireify suites also use `gpt-5.6-sol`: their Actions
 executor rejected `gpt-5-mini` as unavailable before any trials could execute.
 The deployment, init, and monitoring suites moved for the same reason after every
-nightly trial errored with `Model "gpt-5-mini" is not available`, so all skill
+weekly trial errored with `Model "gpt-5-mini" is not available`, so all skill
 specs now use `gpt-5.6-sol`.
 This changes their model baseline and cost, not their grading thresholds.
 Actual-edit prompts expose the changed code in the reply as well as the captured
@@ -179,12 +179,14 @@ experiment below remains informational rather than adopting this gating policy.
 
 ### Weekly run naming
 
-`skill-eval-nightly.yml` has always run weekly (Sunday 06:00 UTC), and no spec
-declares `priority: p2`. Its display names now say "weekly" rather than adding
-placeholder p2 stimuli. The file name, `eval-results-nightly` artifact and
-`nightly` suite id in `.vally.yaml` are unchanged so run history, artifact links
-and local `vally eval --suite nightly` commands keep working. The suite still
-includes p2 so future aspirational stimuli join the weekly run automatically.
+The scheduled comprehensive run has always run weekly (Sunday 06:00 UTC), but it
+was named "nightly" (`skill-eval-nightly.yml`, `eval-results-nightly` artifact,
+`nightly` suite), and no spec declares `priority: p2`. Rather than add placeholder
+p2 stimuli, the workflow is now `skill-eval-weekly.yml` (`Skill Eval (weekly)`),
+its artifact is `eval-results-weekly`, and the `.vally.yaml` suite is `weekly`
+(`vally eval --suite weekly`). Runs from before the rename stay listed under the
+old workflow file in the Actions history. The suite still includes p2 so future
+aspirational stimuli join the weekly run automatically.
 
 ### Terminals threshold
 
@@ -226,7 +228,7 @@ The `with-skills` − `no-skills` pass-rate delta is the measured lift. The expe
 |------|---------|
 | Run p0 + p1 tests tagged for one skill | `vally eval --tag "skill=<skill>" --tag priority=p0,p1 --runs 1 --max-retries 2 --require-pass` |
 | Run p0 + p1 across all skills | `vally eval --suite ci-gate` |
-| Run the full weekly suite | `vally eval --suite nightly` |
+| Run the full weekly suite | `vally eval --suite weekly` |
 | Run one skill | `vally eval --eval-spec skills/aspire-deployment/evals/eval.yaml` |
 | Run one stimulus by tag | `vally eval --eval-spec skills/aspire/evals/eval.yaml --tag area=routing` |
 | Run the skill-lift baseline experiment | `vally experiment run skill-lift.experiment.yaml --output-dir ./results` |
@@ -278,7 +280,7 @@ Rough budget with `executor: copilot-sdk` + `model: gpt-5.6-sol`:
 
 - ~30k–80k tokens per stimulus (routing stimuli are at the lower end; deployment / orchestration stimuli with fixtures sit higher).
 - ~10–45 seconds per stimulus.
-- Each PR runs p0 + p1 for the skill specs it changes; the all-skill `ci-gate` suite covers the same priorities, and the weekly `nightly` suite adds p2.
+- Each PR runs p0 + p1 for the skill specs it changes; the all-skill `ci-gate` suite covers the same priorities, and the `weekly` suite adds p2.
 
 Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher cost-per-second but the same total tokens.
 
@@ -388,7 +390,7 @@ The repo ships four GitHub Actions workflows that drive `vally` automatically:
 |----------|---------|---------|
 | [`skill-lint.yml`](../.github/workflows/skill-lint.yml) | PR (`SKILL.md` / `*.yaml` / `.vally.yaml`) | `vally lint skills` + per-spec `vally lint --eval-spec <spec>` |
 | [`skill-eval.yml`](../.github/workflows/skill-eval.yml) | PR (`SKILL.md` / `eval.yaml` / `.vally.yaml`) | `vally eval -e <changed-spec> [...] --tag priority=p0,p1 --runs 1 --max-retries 2 --output-dir ./results` |
-| [`skill-eval-nightly.yml`](../.github/workflows/skill-eval-nightly.yml) | `cron: "0 6 * * 0"` (Sun 06:00 UTC) + `workflow_dispatch` | `vally eval --suite nightly --output-dir ./results`, then `check-eval-results.mjs --check-quality --max-errored-trial-rate 0.05` |
+| [`skill-eval-weekly.yml`](../.github/workflows/skill-eval-weekly.yml) | `cron: "0 6 * * 0"` (Sun 06:00 UTC) + `workflow_dispatch` | `vally eval --suite weekly --output-dir ./results`, then `check-eval-results.mjs --check-quality --max-errored-trial-rate 0.05` |
 | [`skill-experiment.yml`](../.github/workflows/skill-experiment.yml) | `cron: "0 6 * * 6"` (Sat 06:00 UTC) + `workflow_dispatch` | `vally experiment run skill-lift.experiment.yaml --output-dir ./results` — informational baseline (skills vs no-skills), never gates |
 
 The all-skill suites are declared at the repo root in [`.vally.yaml`](../.vally.yaml) and filter on the `priority` tag every stimulus carries:
@@ -398,7 +400,7 @@ suites:
   ci-gate:
     filter:
       priority: [p0, p1]
-  nightly:
+  weekly:
     filter:
       priority: [p0, p1, p2]
 ```
@@ -410,7 +412,7 @@ cannot be combined with explicit `-e` specs, the PR workflow discovers changed s
 specs and applies the `ci-gate`-equivalent `priority=p0,p1` filter only to them. PR
 evaluations override the run count to one and allow two bounded retries so transient
 executor timeouts and rate limits can recover; Vally intentionally disables those
-retries for multi-trial plans. The comprehensive weekly `nightly` suite keeps each spec's
+retries for multi-trial plans. The comprehensive `weekly` suite keeps each spec's
 repeated-run defaults. The comparative baseline remains informational.
 
 ## CI authentication
@@ -420,7 +422,7 @@ The `copilot-sdk` executor invokes Copilot models via [`@github/copilot-sdk`](ht
 | Context | How auth is supplied |
 |---------|----------------------|
 | **Local** (`vally eval ...`) | Set `COPILOT_GITHUB_TOKEN` from a Copilot-enabled `gh` login — e.g. `export COPILOT_GITHUB_TOKEN="$(gh auth token)"`. |
-| **CI** (`skill-eval.yml`, `skill-eval-nightly.yml`, `skill-experiment.yml`) | Maps **`${{ github.token }}`** to **`COPILOT_GITHUB_TOKEN`** only in the evaluation and artifact-redaction steps. No repository or organization authentication secret is read. |
+| **CI** (`skill-eval.yml`, `skill-eval-weekly.yml`, `skill-experiment.yml`) | Maps **`${{ github.token }}`** to **`COPILOT_GITHUB_TOKEN`** only in the evaluation and artifact-redaction steps. No repository or organization authentication secret is read. |
 
 Each evaluation job grants only:
 
