@@ -872,8 +872,9 @@ test("the review warning separates authoritative blockers from linked omissions 
         /Needs attention before you confirm.*api.*Choose a resource type.*missing resource/);
     assert.doesNotMatch(renderer.node("attention-blockers").textContent, /\(\d+\)/);
     const omissions = renderer.node("attention-omissions");
-    assert.match(omissions.textContent, /Connections not on the map.*don't block confirmation/);
-    assert.match(omissions.textContent, /api → references gone \(not found\).*Endpoint not found or excluded/);
+    assert.match(omissions.textContent, /Connections not on the map.*reference missing resources and block confirmation/);
+    assert.doesNotMatch(omissions.textContent, /don't block confirmation/);
+    assert.match(omissions.textContent, /api → references gone \(not found\).*repair or remove this connection before confirming/);
     const outside = renderer.node("not-proposed-services");
     assert.equal(outside.parentElement, panel, "outside-graph items live in the same warning panel");
     assert.match(outside.textContent, /legacy-admin.*IIS launch is unresolved.*Deferred/);
@@ -909,6 +910,37 @@ test("the review warning separates authoritative blockers from linked omissions 
     assert.equal(renderer.node("attention-blockers").hidden, true);
     renderer.pushSnapshot(graphReview(["api", "db"], [], { revision: 7 }));
     assert.equal(warning.hidden, true, "the warning hides when nothing needs review");
+});
+
+test("omissions subheading distinguishes non-blocking excluded edges from blocking missing edges", async () => {
+    const excludedOnly = graphReview(["api", "docs"], [
+        { id: "to-excluded", from: "api", to: "docs", kind: "reference" },
+    ]);
+    excludedOnly.proposal.resources[1].include = false;
+    const renderer = await createRenderer(excludedOnly, { renderPlan: true });
+    assert.match(
+        renderer.node("attention-omissions").textContent,
+        /Connections not on the map.*don't block confirmation/,
+    );
+    assert.match(
+        renderer.node("attention-omissions").textContent,
+        /Endpoint not found or excluded; omitted on confirmation unless repaired/,
+    );
+
+    const mixed = graphReview(["api", "docs"], [
+        { id: "to-excluded", from: "api", to: "docs", kind: "reference" },
+        { id: "to-missing", from: "api", to: "gone", kind: "reference" },
+    ], { revision: 5 });
+    mixed.proposal.resources[1].include = false;
+    renderer.pushSnapshot(mixed);
+    assert.match(
+        renderer.node("attention-omissions").textContent,
+        /Connections to missing or duplicate-named resources block confirmation above\. Others won't be in the confirmed graph unless repaired\./,
+    );
+    assert.doesNotMatch(renderer.node("attention-omissions").textContent, /don't block confirmation/);
+    const rows = renderer.node("attention-omissions").querySelectorAll("li");
+    assert.match(rows[0].textContent, /omitted on confirmation unless repaired/);
+    assert.match(rows[1].textContent, /repair or remove this connection before confirming/);
 });
 
 test("duplicate connection defaults are disabled, rechecked on changes and submit, and exclude the edited edge", async () => {
@@ -948,8 +980,13 @@ test("duplicate connection validation resolves endpoints by ID instead of collid
     const withDuplicateNames = await createRenderer(duplicateNames, { renderPlan: true });
     withDuplicateNames.evaluate('openConnectionDialog("", "api")');
     assert.equal(withDuplicateNames.node("connection-to").value, "cache");
-    assert.equal(withDuplicateNames.node("save-connection").disabled, false);
-    assert.equal(withDuplicateNames.node("connection-validation").hidden, true);
+    assert.equal(withDuplicateNames.node("save-connection").disabled, true);
+    assert.equal(withDuplicateNames.node("connection-validation").hidden, false);
+    assert.match(
+        withDuplicateNames.node("connection-validation").textContent,
+        /More than one resource is named "cache".*unique name/,
+    );
+    assert.doesNotMatch(withDuplicateNames.node("connection-validation").textContent, /already exists/);
 
     const withStaleId = await createRenderer(graphReview(["api", "cache"], [
         { id: "stale", from: "api", to: "cache", fromId: "api", toId: "gone", kind: "reference" },
@@ -1009,6 +1046,35 @@ test("connection paths run between disc edges, straight by default and curved wh
     assert.match(path({ x: 0, y: 0 }, { x: 100, y: 0 }, -11), /^M \S+ \S+ Q 50 22, /);
     const loop = renderer.evaluate("(() => { const node = { x: 100, y: 100 }; return topologyConnectionPath(node, node); })()");
     assert.match(loop, /^M [\d.]+ [\d.]+ C /, "a self-reference loops back to its own disc");
+});
+
+test("connection paths clear endpoint name and type subtitle boxes on steep links", async () => {
+    const renderer = await createRenderer(graphReview(), { renderPlan: true });
+    const path = (from, to, bend = 0) => renderer.evaluate(
+        `topologyConnectionPath(${JSON.stringify(from)}, ${JSON.stringify(to)}, ${bend})`);
+    const labelBoxes = [
+        { left: -24, top: 36, right: 24, bottom: 52 },
+        { left: -36, top: 52, right: 36, bottom: 68 },
+    ];
+
+    const downward = path({ x: 0, y: 0, labelBoxes }, { x: 0, y: 170 });
+    const [, startX, startY, endX, endY] = downward.match(/^M (\S+) (\S+) L (\S+) (\S+)$/).map(Number);
+    assert.equal(startX, 0);
+    assert.ok(startY >= 74, `downward path must start below subtitle, got y=${startY}`);
+    assert.equal(endX, 0);
+    assert.equal(endY, 139);
+
+    const diagonal = path({ x: 0, y: 0, labelBoxes }, { x: 140, y: 80 });
+    assert.equal(diagonal, path({ x: 0, y: 0 }, { x: 140, y: 80 }), "diagonals clearing labels stay on the disc");
+
+    const upwardIntoSubtitle = path({ x: 30, y: 180 }, { x: 0, y: 0, labelBoxes });
+    const [, , , targetX, targetY] = upwardIntoSubtitle.match(/^M (\S+) (\S+) L (\S+) (\S+)$/).map(Number);
+    assert.ok(targetY >= 75 || Math.abs(targetX) >= 44, `upward path must clear target subtitle, got (${targetX}, ${targetY})`);
+
+    const curvedDownward = path({ x: 0, y: 0, labelBoxes }, { x: 0, y: 170 }, 16);
+    const [, curvedStartX, curvedStartY] = curvedDownward.match(/^M (\S+) (\S+) Q /).map(Number);
+    const insideFromSubtitle = Math.abs(curvedStartX) < 36 && curvedStartY >= 36 && curvedStartY <= 68;
+    assert.equal(insideFromSubtitle, false, `curved downward start (${curvedStartX}, ${curvedStartY}) must clear subtitle`);
 });
 
 test("links between the same two resources curve apart while single links stay straight", async () => {

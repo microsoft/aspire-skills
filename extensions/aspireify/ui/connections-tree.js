@@ -38,7 +38,7 @@ function resolveConnections(resources, edges) {
 // The map footprint of one resource: a disc with its name and type centered below.
 export const TOPOLOGY_NODE = Object.freeze({ radius: 28, width: 136, height: 100, padding: 36 });
 
-const NODE_GAP = 16;
+const NODE_GAP = 24;
 const FORCE_LIMIT = 250;
 const TICKS = 300;
 const CHARGE = -600;
@@ -157,7 +157,7 @@ function forceLayout(count, links) {
         }
         for (let node = 0; node < count; node++) {
             vx[node] -= x[node] * 0.2 * alpha;
-            vy[node] -= y[node] * 0.35 * alpha;
+            vy[node] -= y[node] * 0.26 * alpha;
         }
         for (let iteration = 0; iteration < collisions; iteration++) {
             for (let left = 0; left < count; left++) {

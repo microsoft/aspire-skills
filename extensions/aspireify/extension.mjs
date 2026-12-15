@@ -627,6 +627,17 @@ function uniqueResourceByName(resources, name) {
     return matches.length === 1 ? matches[0] : null;
 }
 
+function ambiguousEndpointError(resources, from, to) {
+    const names = [...new Set([from, to].filter(
+        (name) => name && resources.filter((resource) => resource.name === name).length > 1,
+    ))];
+    if (!names.length) return "";
+    if (names.length === 1) {
+        return `More than one resource is named "${names[0]}". Give each resource a unique name before saving this connection.`;
+    }
+    return `More than one resource uses the names "${names[0]}" and "${names[1]}". Give each resource a unique name before saving this connection.`;
+}
+
 function proposalEdgeKeyForResources(edge, resources) {
     const fromId = edge.fromId || uniqueResourceByName(resources, edge.from)?.id || edge.from;
     const toId = edge.toId || uniqueResourceByName(resources, edge.to)?.id || edge.to;
@@ -2115,6 +2126,18 @@ async function handlePost(entry, path, body, response) {
         const fromResource = uniqueResourceByName(resources, nextFrom);
         const toResource = uniqueResourceByName(resources, nextTo);
         if (
+            ["reference", "waitFor", "parent"].includes(nextKind) &&
+            nextFrom !== nextTo &&
+            resourceNames.has(nextFrom) &&
+            resourceNames.has(nextTo) &&
+            (!fromResource || !toResource)
+        ) {
+            return sendJson(response, 409, {
+                ok: false,
+                error: ambiguousEndpointError(resources, nextFrom, nextTo),
+            });
+        }
+        if (
             !resourceNames.has(nextFrom) ||
             !resourceNames.has(nextTo) ||
             !fromResource ||
@@ -2236,6 +2259,17 @@ async function handlePost(entry, path, body, response) {
             : "reference";
         const fromResource = uniqueResourceByName(resources, from);
         const toResource = uniqueResourceByName(resources, to);
+        if (
+            from !== to &&
+            resourceNames.has(from) &&
+            resourceNames.has(to) &&
+            (!fromResource || !toResource)
+        ) {
+            return sendJson(response, 409, {
+                ok: false,
+                error: ambiguousEndpointError(resources, from, to),
+            });
+        }
         if (
             !resourceNames.has(from) ||
             !resourceNames.has(to) ||

@@ -119,6 +119,22 @@ test("browser snapshots retain endpoint IDs before duplicate names can be confir
     assert.equal(snapshot.proposal.edges[0].toId, "cache-a");
     assert.equal(snapshot.proposal.edges[0].to, "cache");
     assert.ok(snapshot.validation.issues.length > 0);
+
+    const addAmbiguous = await h.post("/api/proposal/edge/add", snapshot, {
+        from: "api", to: "cache", kind: "waitFor",
+    });
+    assert.equal(addAmbiguous.status, 409);
+    const addPayload = await addAmbiguous.json();
+    assert.equal(addPayload.ok, false);
+    assert.match(addPayload.error, /More than one resource is named "cache".*unique name/);
+
+    const updateAmbiguous = await h.post("/api/proposal/edge", snapshot, {
+        id: "api-cache", from: "api", to: "cache", kind: "waitFor",
+    });
+    assert.equal(updateAmbiguous.status, 409);
+    const updatePayload = await updateAmbiguous.json();
+    assert.equal(updatePayload.ok, false);
+    assert.match(updatePayload.error, /More than one resource is named "cache".*unique name/);
 });
 
 test("browser snapshots keep unset endpoint IDs empty on legacy name-only edges", async (t) => {

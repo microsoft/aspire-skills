@@ -907,6 +907,12 @@ function renderTopologyConnections() {
         Boolean(activeId) && (connection.fromId === activeId || connection.toId === activeId);
     // Paint the selected resource's connections last so they sit above the rest.
     entries.sort((left, right) => Number(isHighlighted(left)) - Number(isHighlighted(right)));
+    const labelBoxes = new Map();
+    const positioned = new Map();
+    for (const [id, node] of topology.nodes) {
+        labelBoxes.set(id, topologyNodeLabelBoxes(node));
+        positioned.set(id, { ...node, labelBoxes: labelBoxes.get(id) });
+    }
     for (const entry of entries) {
         const { connection } = entry;
         const parent = connection.edge.kind === "parent";
@@ -921,8 +927,8 @@ function renderTopologyConnections() {
         // Bends are measured against one direction per pair, so A to B and B to A curve apart.
         const direction = connection.fromId <= connection.toId ? 1 : -1;
         path.setAttribute("d", topologyConnectionPath(
-            topology.nodes.get(connection.fromId),
-            topology.nodes.get(connection.toId),
+            positioned.get(connection.fromId),
+            positioned.get(connection.toId),
             entry.bend * direction,
         ));
         elements.topologyLines.append(path);
@@ -997,10 +1003,93 @@ function centerTopologyScroll(ratioX, ratioY) {
     return true;
 }
 
+function measureNodeElementBox(element, button) {
+    if (!element || !element.offsetWidth || !element.offsetHeight) return null;
+    let left = element.offsetLeft ?? 0;
+    let top = element.offsetTop ?? 0;
+    for (let parent = element.offsetParent; parent && parent !== button; parent = parent.offsetParent) {
+        left += parent.offsetLeft ?? 0;
+        top += parent.offsetTop ?? 0;
+    }
+    const x = left - TOPOLOGY_NODE.width / 2;
+    const y = top - TOPOLOGY_NODE.radius;
+    return { left: x, top: y, right: x + element.offsetWidth, bottom: y + element.offsetHeight };
+}
+
+function topologyNodeLabelBoxes(node) {
+    if (Array.isArray(node?.labelBoxes)) return node.labelBoxes;
+    const id = node?.resource?.id;
+    const button = id ? document.getElementById(overviewNodeId(id)) : null;
+    if (button) {
+        const measured = [".resource-title-name", ".resource-type-badge"]
+            .map((selector) => measureNodeElementBox(button.querySelector(selector), button))
+            .filter(Boolean);
+        if (measured.length) return measured;
+        const copy = measureNodeElementBox(button.querySelector(".topology-node-copy"), button);
+        if (copy) return [copy];
+    }
+    if (!node?.resource) return [];
+    const boxes = [];
+    const name = String(node.resource.name ?? "");
+    const type = String(node.resource.type ?? "");
+    if (name) {
+        const halfWidth = Math.min(TOPOLOGY_NODE.width / 2, Math.max(12, (name.length * 7.2) / 2));
+        boxes.push({
+            left: -halfWidth,
+            top: TOPOLOGY_NODE.radius + 8,
+            right: halfWidth,
+            bottom: TOPOLOGY_NODE.radius + 26,
+        });
+    }
+    if (type) {
+        const halfWidth = Math.min(TOPOLOGY_NODE.width / 2, Math.max(12, (type.length * 6.4) / 2));
+        boxes.push({
+            left: -halfWidth,
+            top: TOPOLOGY_NODE.radius + 26,
+            right: halfWidth,
+            bottom: TOPOLOGY_NODE.radius + 42,
+        });
+    }
+    return boxes;
+}
+
+function pointInLabelBoxes(x, y, origin, boxes, padX, padY) {
+    const rx = x - origin.x;
+    const ry = y - origin.y;
+    return boxes.some((box) =>
+        rx >= box.left - padX &&
+        rx <= box.right + padX &&
+        ry >= box.top - padY &&
+        ry <= box.bottom + padY,
+    );
+}
+
+function rayLabelBoxExit(dx, dy, box, padX, padY, minT, maxT) {
+    const minX = box.left - padX;
+    const maxX = box.right + padX;
+    const minY = box.top - padY;
+    const maxY = box.bottom + padY;
+    let enter = 0;
+    let exit = 1;
+    for (const [delta, low, high] of [[dx, minX, maxX], [dy, minY, maxY]]) {
+        if (Math.abs(delta) < 1e-9) {
+            if (0 < low || 0 > high) return null;
+            continue;
+        }
+        const t1 = low / delta;
+        const t2 = high / delta;
+        enter = Math.max(enter, Math.min(t1, t2));
+        exit = Math.min(exit, Math.max(t1, t2));
+        if (enter > exit) return null;
+    }
+    return exit > minT && enter < maxT ? exit : null;
+}
+
 /*
- * A path between two disc centers, trimmed to the disc edges. A nonzero bend
- * curves it to the left of travel; a resource connected to itself loops over
- * its upper right.
+ * A path between two disc centers, trimmed to the disc edges and clear of each
+ * endpoint's name and type subtitle when a link enters or exits below the disc.
+ * A nonzero bend curves it to the left of travel; a resource connected to
+ * itself loops over its upper right.
  */
 function topologyConnectionPath(from, to, bend = 0) {
     const radius = TOPOLOGY_NODE.radius;
@@ -1026,7 +1115,33 @@ function topologyConnectionPath(from, to, bend = 0) {
             point(second.x, second.y)
         }, ${point(end.x, end.y)}`;
     }
+    const fromBoxes = Array.isArray(from.labelBoxes) ? from.labelBoxes : [];
+    const toBoxes = Array.isArray(to.labelBoxes) ? to.labelBoxes : [];
+    const startPadX = 7;
+    const startPadY = 6;
+    const endPadX = 8;
+    const endPadY = 7;
     if (!bend) {
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const length = Math.hypot(dx, dy) || 1;
+        const discStart = (radius + 2) / length;
+        const discEnd = 1 - (radius + 3) / length;
+        let tStart = discStart;
+        let tEnd = discEnd;
+        for (const box of fromBoxes) {
+            const exit = rayLabelBoxExit(dx, dy, box, startPadX, startPadY, discStart, discEnd);
+            if (exit !== null) tStart = Math.max(tStart, exit);
+        }
+        for (const box of toBoxes) {
+            const exit = rayLabelBoxExit(-dx, -dy, box, endPadX, endPadY, 1 - discEnd, 1 - discStart);
+            if (exit !== null) tEnd = Math.min(tEnd, 1 - exit);
+        }
+        if ((tStart !== discStart || tEnd !== discEnd) && (tEnd - tStart) * length >= 12) {
+            return `M ${point(from.x + dx * tStart, from.y + dy * tStart)} L ${
+                point(from.x + dx * tEnd, from.y + dy * tEnd)
+            }`;
+        }
         return `M ${toward(from, to, radius + 2)} L ${toward(to, from, radius + 3)}`;
     }
     const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
@@ -1034,6 +1149,74 @@ function topologyConnectionPath(from, to, bend = 0) {
         x: (from.x + to.x) / 2 + ((to.y - from.y) / length) * bend * 2,
         y: (from.y + to.y) / 2 - ((to.x - from.x) / length) * bend * 2,
     };
+    const bezier = (t) => {
+        const inv = 1 - t;
+        return {
+            x: inv * inv * from.x + 2 * inv * t * control.x + t * t * to.x,
+            y: inv * inv * from.y + 2 * inv * t * control.y + t * t * to.y,
+        };
+    };
+    let hitsLabel = false;
+    if (fromBoxes.length || toBoxes.length) {
+        for (let step = 1; step < 100 && !hitsLabel; step++) {
+            const t = step / 100;
+            const pt = bezier(t);
+            if (step <= 85 && fromBoxes.length && pointInLabelBoxes(pt.x, pt.y, from, fromBoxes, startPadX, startPadY)) {
+                hitsLabel = true;
+            } else if (step >= 15 && toBoxes.length && pointInLabelBoxes(pt.x, pt.y, to, toBoxes, endPadX, endPadY)) {
+                hitsLabel = true;
+            }
+        }
+    }
+    if (hitsLabel) {
+        const insideFrom = (t) => {
+            const pt = bezier(t);
+            return Math.hypot(pt.x - from.x, pt.y - from.y) < radius + 2 ||
+                (t <= 0.85 && pointInLabelBoxes(pt.x, pt.y, from, fromBoxes, startPadX, startPadY));
+        };
+        const insideTo = (t) => {
+            const pt = bezier(t);
+            return Math.hypot(pt.x - to.x, pt.y - to.y) < radius + 3 ||
+                (t >= 0.15 && pointInLabelBoxes(pt.x, pt.y, to, toBoxes, endPadX, endPadY));
+        };
+        let lastFrom = 0;
+        for (let step = 0; step <= 95; step++) {
+            if (insideFrom(step / 100)) lastFrom = step / 100;
+        }
+        let low = lastFrom;
+        let high = Math.min(1, lastFrom + 0.01);
+        for (let pass = 0; pass < 10; pass++) {
+            const mid = (low + high) / 2;
+            if (insideFrom(mid)) low = mid;
+            else high = mid;
+        }
+        const t0 = high;
+
+        let firstTo = 1;
+        for (let step = 100; step >= 5; step--) {
+            if (insideTo(step / 100)) firstTo = step / 100;
+        }
+        low = Math.max(0, firstTo - 0.01);
+        high = firstTo;
+        for (let pass = 0; pass < 10; pass++) {
+            const mid = (low + high) / 2;
+            if (insideTo(mid)) high = mid;
+            else low = mid;
+        }
+        const t1 = low;
+
+        if (t0 < t1) {
+            const q0 = bezier(t0);
+            const q2 = bezier(t1);
+            if (Math.hypot(q2.x - q0.x, q2.y - q0.y) >= 12) {
+                const q1 = {
+                    x: (1 - t0) * (1 - t1) * from.x + (t0 + t1 - 2 * t0 * t1) * control.x + t0 * t1 * to.x,
+                    y: (1 - t0) * (1 - t1) * from.y + (t0 + t1 - 2 * t0 * t1) * control.y + t0 * t1 * to.y,
+                };
+                return `M ${point(q0.x, q0.y)} Q ${point(q1.x, q1.y)}, ${point(q2.x, q2.y)}`;
+            }
+        }
+    }
     return `M ${toward(from, control, radius + 2)} Q ${point(control.x, control.y)}, ${
         toward(to, control, radius + 3)
     }`;
@@ -2332,20 +2515,41 @@ function renderReviewWarning() {
             });
         }
     }
+    const allResourceNames = new Set(
+        snapshot.proposal.resources.map((resource) => (resource.name ?? "").toLowerCase()),
+    );
     for (const { edge, reason } of placementReviews) {
+        const missingResource = reason === "missing" && (
+            !allResourceNames.has((edge.from ?? "").toLowerCase()) ||
+            !allResourceNames.has((edge.to ?? "").toLowerCase())
+        );
         omissions.push({
             title: describeEdge(edge),
             detail: {
                 ambiguous: "Ambiguous endpoint; resource names must be unique.",
                 missing: snapshot.confirmed
                     ? "Endpoint not found or excluded; not included in the confirmed proposal."
-                    : "Endpoint not found or excluded; omitted on confirmation unless repaired.",
+                    : missingResource
+                      ? "Endpoint not found; repair or remove this connection before confirming."
+                      : "Endpoint not found or excluded; omitted on confirmation unless repaired.",
                 "multiple-parents": "Resource has multiple parents; nesting is ambiguous.",
                 "parent-cycle": "Parent relationships form a cycle; nesting is not possible.",
             }[reason],
             edgeId: edge.id,
+            missingResource,
+            blocksConfirmation: missingResource || reason === "ambiguous",
         });
     }
+    const blockingOmissions = omissions.filter((item) => item.blocksConfirmation);
+    const omissionsNote = snapshot.confirmed
+        ? ""
+        : blockingOmissions.length === 0
+          ? "These don't block confirmation, but they won't be in the confirmed graph as they stand."
+          : blockingOmissions.length === omissions.length
+            ? blockingOmissions.every((item) => item.missingResource)
+              ? "These connections reference missing resources and block confirmation until repaired or removed."
+              : "Resolve the missing or duplicate resource names above, or edit or remove these connections before confirming."
+            : "Connections to missing or duplicate-named resources block confirmation above. Others won't be in the confirmed graph unless repaired.";
     const outsideGraph = notProposedItems().length;
     const count = blockers.length + omissions.length + outsideGraph;
     elements.reviewWarning.hidden = count === 0;
@@ -2361,7 +2565,7 @@ function renderReviewWarning() {
             elements.attentionOmissions,
             omissions,
             snapshot.confirmed ? "Connections not in the confirmed proposal" : "Connections not on the map",
-            snapshot.confirmed ? "" : "These don't block confirmation, but they won't be in the confirmed graph as they stand.",
+            omissionsNote,
         ],
     ]) {
         container.replaceChildren();
@@ -2849,6 +3053,26 @@ function connectionEndpointMatches(edge, side, chosenName, chosenId, resources) 
     return (edge[side] ?? "").toLowerCase() === chosenName.toLowerCase();
 }
 
+function isAmbiguousConnectionEndpoint(name, resources) {
+    if (!name) return false;
+    const exact = resources.filter((resource) => resource.name === name);
+    if (exact.length > 1) return true;
+    if (exact.length === 1) return false;
+    const lowered = name.toLowerCase();
+    return resources.filter((resource) => resource.name.toLowerCase() === lowered).length > 1;
+}
+
+function ambiguousConnectionEndpointError(fromName, toName, resources) {
+    const names = [...new Set([fromName, toName].filter(
+        (name) => isAmbiguousConnectionEndpoint(name, resources),
+    ))];
+    if (!names.length) return "";
+    if (names.length === 1) {
+        return `More than one resource is named "${names[0]}". Give each resource a unique name before saving this connection.`;
+    }
+    return `More than one resource uses the names "${names[0]}" and "${names[1]}". Give each resource a unique name before saving this connection.`;
+}
+
 function validateConnectionChoice() {
     const rawFrom = elements.connectionFrom.value.trim();
     const rawTo = elements.connectionTo.value.trim();
@@ -2857,6 +3081,7 @@ function validateConnectionChoice() {
     const included = snapshot.proposal.resources.filter((resource) => resource.include);
     const chosenFromId = resolveConnectionEndpointId(rawFrom, included);
     const chosenToId = resolveConnectionEndpointId(rawTo, included);
+    const ambiguousError = ambiguousConnectionEndpointError(rawFrom, rawTo, included);
     const duplicate = Boolean(from && to) && snapshot.proposal.edges.some((edge) =>
         edge.id !== elements.connectionId.value &&
         edge.kind === elements.connectionKind.value &&
@@ -2865,6 +3090,7 @@ function validateConnectionChoice() {
     );
     const error = !from || !to ? "Choose both connection endpoints before saving."
         : from === to ? "Choose a different target resource."
+        : ambiguousError ? ambiguousError
         : duplicate ? "This connection already exists. Choose a different target or connection kind."
         : "";
     elements.connectionValidation.textContent = error;

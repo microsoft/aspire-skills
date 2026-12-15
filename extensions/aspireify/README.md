@@ -70,13 +70,15 @@ Explicit UNC/network paths are rejected before filesystem access. Mapped drives,
 mounted shares, and local aliases to remote storage are not detected.
 
 Connections are directed: `from` references, waits for, or is a child of `to`.
-The topology shows each resource once, nests children inside their parent, and
-draws references as solid arrows and waits as dashed ones. Select a resource to
-open its details and edit its connections. The details open in a panel on the
+The topology shows each resource once, draws references as solid arrows, waits
+as dashed arrows, and parent-child links as dotted lines without an arrow, while
+keeping parent-child nesting in the accessible list structure. Select a resource
+to open its details and edit its connections. The details open in a panel on the
 right of the map's frame, which narrows the map; on narrow screens the panel sits
-below the map inside the same frame. The panel never grows taller than the map and
-scrolls on its own. Selecting another resource switches the same panel; the close
-button or Escape dismisses it and returns focus to the resource.
+below the map inside the same frame. The frame grows to fit the panel at its
+natural height, so the map matches the panel and the panel does not scroll on its
+own. Selecting another resource switches the same panel; the close button or
+Escape dismisses it and returns focus to the resource.
 The map initially fits the entire graph
 and stays fitted as the panel opens, closes, or resizes. It keeps its natural
 row spacing so connections stay short, and sits centered on a dot-grid canvas
@@ -92,9 +94,9 @@ on the map, and items not in the proposed graph, with Edit or Show actions.
 Rows for multiple or cyclic parents also offer Remove, and their Edit dialog keeps
 both endpoints so you can change the relationship to references or waits for.
 Unresolved issues cannot be dismissed.
-Unless repaired, connections to missing or excluded resources
-are left out of the confirmed plan, and multiple or cyclic parents block
-confirmation.
+Connections to excluded resources are left out of the confirmed plan unless
+repaired, while connections to missing resources and multiple or cyclic parents
+block confirmation.
 
 The AppHost style is read-only in this surface. Loading only indicates that the
 generated proposal snapshot is being received. Scanning, clarification, proposal

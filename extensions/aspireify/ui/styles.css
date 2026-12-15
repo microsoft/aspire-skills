@@ -1109,14 +1109,14 @@ body.is-loading .progress > span {
     background: var(--accent);
 }
 
-/* Labels sit on a backing so lines that pass beneath them stay out of the text. */
+/* Labels sit on a backing so any passing lines stay clear of the text. */
 .topology-node-copy {
     display: grid;
     max-width: 100%;
     min-width: 0;
-    padding: 0 6px;
+    padding: 2px 7px;
     border-radius: var(--radius-sm, 4px);
-    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
 }
 
 .topology-node .resource-title-line {
@@ -2558,5 +2558,9 @@ dialog form {
     .topology-node-badge {
         forced-color-adjust: none;
         background: Mark;
+    }
+
+    .topology-node-copy {
+        background: Canvas;
     }
 }
