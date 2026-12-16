@@ -330,6 +330,11 @@ health checks, and service discovery. Add the `Aspire.ServiceDefaults` project
 reference (or NuGet for non-monorepo). See
 [references/service-defaults.md](references/service-defaults.md).
 
+ServiceDefaults also adds standard HTTP resilience, including retries, to every
+`IHttpClientFactory` client. Flag clients that call rate-limited or non-idempotent external
+APIs and override resilience for that client only; see
+[Per-Client Resilience Overrides](references/service-defaults.md#per-client-resilience-overrides).
+
 ## Endpoint & Reference Conventions
 
 ```csharp
