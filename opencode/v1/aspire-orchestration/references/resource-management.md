@@ -60,16 +60,18 @@ report and investigate the failure instead of continuing.
 
 What `rebuild` leaves behind depends on the resource's state when it ran:
 
-| State before `rebuild` | Result after a successful build | Next step |
-|------------------------|---------------------------------|-----------|
-| Running | Restarts with the new binary | `aspire wait <name>` |
-| `Waiting` on dependencies | Stays `Waiting`, then starts with the new binary once its dependencies are ready | `aspire wait <name>`; do not start it manually |
-| Stopped (`Finished`/`Exited`) | Stays stopped | `aspire resource <name> start`, then `aspire wait <name>` |
-| Any state, build fails | `FailedToStart` | Read the `[build]` lines in `aspire logs <name> --apphost "<filesystem-path>"`, fix the error, and rebuild; do not treat it as a stopped resource that only needs `start` |
+| State before `rebuild` | Result | Next step |
+|------------------------|--------|-----------|
+| Running or `Starting`, build succeeds | Restarts with the new binary | `aspire wait <name> --apphost "<filesystem-path>"` |
+| `Waiting` on dependencies, build succeeds | Stays `Waiting`, then launches the new binary once its dependencies are ready | `aspire wait <name> --apphost "<filesystem-path>"`; do not start it manually |
+| Stopped (`Finished`, `Exited`, or `FailedToStart` from an earlier attempt), build succeeds | Keeps that state | `aspire resource <name> start --non-interactive --apphost "<filesystem-path>"`, then `aspire wait <name> --apphost "<filesystem-path>"` |
+| Any state, build fails | `FailedToStart` with `[build]` log lines | Read the `[build]` lines in `aspire logs <name> --apphost "<filesystem-path>"`, fix the error, and rebuild; do not just `start` it |
 
-If `aspire wait <name>` fails after a rebuild, check the resource state with
-`aspire describe --apphost "<filesystem-path>"` before choosing `start` (still
-`Finished`) or build diagnosis (`FailedToStart`). Neither case needs an AppHost
+If `aspire wait <name>` fails after a rebuild, first check whether that rebuild
+failed (`[build]` errors in `aspire logs`). If it succeeded, use the state
+before the rebuild: start a resource that was already stopped, but if a running
+resource is down after restarting, read its runtime log lines and report the
+cause instead of starting it again. None of these cases needs an AppHost
 restart.
 
 ## What Changed Determines the Action
@@ -77,7 +79,7 @@ restart.
 | What Changed | Action | Command |
 |--------------|--------|---------|
 | AppHost project (Program.cs, .csproj) | Full restart | `aspire stop` → edit → `aspire start` |
-| .NET service project (.cs files) | Rebuild a running resource if exposed; explicitly start a stopped one after building | `aspire resource <name> rebuild` or `start`, then `aspire wait <name>`; defer to an active IDE/watch workflow |
+| .NET service project (.cs files) | Rebuild a running resource if exposed; explicitly start a stopped one after building | `aspire resource <name> rebuild --non-interactive --apphost "<filesystem-path>"` (or `start` for a stopped one), then `aspire wait <name> --apphost "<filesystem-path>"`; defer to an active IDE/watch workflow |
 | JavaScript/Python/Go files | Usually no Aspire action | File watchers/HMR handle it automatically |
 | Configuration (appsettings.json) | Check first | `aspire describe` then decide |
 | TypeScript or Go AppHost deps | Restore | `aspire restore` |

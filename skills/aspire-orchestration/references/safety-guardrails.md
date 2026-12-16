@@ -178,7 +178,7 @@ aspire start --non-interactive --isolated --apphost <filesystem-path>
 | What Changed | Action | Command |
 |--------------|--------|---------|
 | AppHost project (Program.cs, .csproj) | Full restart | Stop and restart through lifecycle routing |
-| .NET service project (.cs files) | Rebuild a running resource if exposed; explicitly start a stopped one after building | `aspire resource <name> rebuild` or `start`, then `aspire wait <name>`; defer to an active IDE/watch workflow |
+| .NET service project (.cs files) | Rebuild a running resource if exposed; explicitly start a stopped one after building | `aspire resource <name> rebuild --non-interactive --apphost "<filesystem-path>"` (or `start` for a stopped one), then `aspire wait <name> --apphost "<filesystem-path>"`; defer to an active IDE/watch workflow |
 | JavaScript/Python/Go files | Usually no Aspire action | File watchers/HMR handle it automatically |
 | Configuration (appsettings.json) | Check first | `aspire describe` then decide |
 

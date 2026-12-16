@@ -295,7 +295,7 @@ resource's browser diagnostics.
 Agents inspecting a running dashboard should know:
 
 - **Notification center** (bell icon, top-right) — surfaces results of resource commands and lifecycle events. Inline command responses appear here instead of being scraped from the logs panel.
-- **Rebuild command** — available on container and project resources; rebuilds the resource without restarting the whole AppHost. A running resource restarts on the new build, but a stopped project resource stays stopped until it is started; see `aspire-orchestration` for lifecycle recovery. Result lands in the notification center.
+- **Rebuild command** — available on project resources only; rebuilds the resource without restarting the whole AppHost. A running resource restarts on the new build, but a stopped project resource stays stopped until it is started; see `aspire-orchestration` for lifecycle recovery. Result lands in the notification center.
 - **Structured command results** — custom resource commands return `ExecuteCommandResult` with a `Message` payload that the dashboard renders inline; HTTP commands set `HttpCommandResultMode.Auto | Json | Text | None` to control how the response body is shown.
 - **13.5 filtering** — filter telemetry by timestamp, use `==` / `!=` for exact numeric
   values, and search console-log text while streams continue updating.
