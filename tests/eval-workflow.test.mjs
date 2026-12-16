@@ -312,6 +312,28 @@ test("an ordinary skill-only change selects only that skill", t => {
     "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
 });
 
+for (const path of ["evals/large-systems/incident-contract.mjs", "evals/large-systems/incidents/ambiguous-target.json"]) {
+  test(`${path}: shared incident changes select the monitoring evaluation`, t => {
+    assert.ok(readWorkflow("skill-eval.yml").includes('- "evals/large-systems/**"'));
+    assert.equal(runChangedSpecSelection(t, [path], ["aspire-monitoring/evals/eval.yaml"]),
+      "run_full=false\nhas_specs=true\nmatched=aspire-monitoring\nexpected_runs=aspire-monitoring\n");
+  });
+}
+
+test("shared incident changes add monitoring to another changed skill", t => {
+  assert.equal(runChangedSpecSelection(t,
+    ["evals/large-systems/topology.json", "skills/aspire-init/SKILL.md"],
+    ["aspire-init/evals/eval.yaml", "aspire-monitoring/evals/eval.yaml"]),
+    "run_full=false\nhas_specs=true\nmatched=aspire-init aspire-monitoring\nexpected_runs=aspire-init aspire-monitoring\n");
+});
+
+test("shared incident changes de-duplicate an explicitly changed monitoring spec", t => {
+  assert.equal(runChangedSpecSelection(t,
+    ["evals/large-systems/topology.json", "skills/aspire-monitoring/evals/eval.yaml"],
+    ["aspire-monitoring/evals/eval.yaml"]),
+    "run_full=false\nhas_specs=true\nmatched=aspire-monitoring\nexpected_runs=aspire-monitoring\n");
+});
+
 for (const path of ["evals/grade-external-handoff.mjs", "evals/external-dependencies-python/worker.py",
   "evals/external-dependencies-python/settings.json", "evals/external-dependencies-python/requirements.txt"]) {
   test(`external dependency fixture changes select aspireify: ${path}`, t => {
