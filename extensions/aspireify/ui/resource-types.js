@@ -11,17 +11,18 @@ export function classifyServiceKind(value) {
     if (/asp\.?net|\.net|dotnet|c#|csharp|csproj|blazor|\bmaui\b/.test(type)) {
         return "dotnet";
     }
-    if (/node|javascript|typescript|next(?:\.js|js)?|vite|react/.test(type)) {
-        return "node";
-    }
-    if (/python|fastapi|flask|\bpy\b/.test(type)) {
-        return "python";
-    }
+    // Word-bounded Java and Rust evidence runs before the looser Node.js substrings.
     if (JAVA_TYPE_PATTERN.test(type)) {
         return "java";
     }
     if (RUST_TYPE_PATTERN.test(type)) {
         return "rust";
+    }
+    if (/node|javascript|typescript|next(?:\.js|js)?|vite|\bp?react(?:js)?\b/.test(type)) {
+        return "node";
+    }
+    if (/python|fastapi|flask|\bpy\b/.test(type)) {
+        return "python";
     }
     if (/dockerfile/.test(type)) {
         return "dockerfile";
@@ -70,14 +71,6 @@ export function compatibleAspireResourceTypes(serviceType, framework = "", gener
         compatible = ["valkey", "redis", "container", "external service"];
     } else if (/redis|\bcache\b/.test(evidence)) {
         compatible = ["redis", "valkey", "container", "external service"];
-    } else if (/nest(?:js)?/.test(evidence)) {
-        compatible = ["node.js", "executable", "container"];
-    } else if (/next(?:\.js|js)?/.test(evidence)) {
-        compatible = ["next.js", "node.js", "executable", "container"];
-    } else if (/svelte(?:kit)?|vite|react/.test(evidence)) {
-        compatible = ["vite", "vite spa", "node.js", "executable", "container"];
-    } else if (/fastapi|flask|django|python|\bpy\b/.test(evidence)) {
-        compatible = ["python", "executable", "container"];
     } else if (/\bspring(?:\s*boot)?\b/.test(evidence)) {
         compatible = ["spring boot", "java", "java app", "executable", "container"];
     } else if (/\bquarkus\b/.test(evidence)) {
@@ -86,6 +79,14 @@ export function compatibleAspireResourceTypes(serviceType, framework = "", gener
         compatible = ["java", "java app", "executable", "container"];
     } else if (RUST_TYPE_PATTERN.test(evidence)) {
         compatible = ["rust", "rust app", "executable", "container"];
+    } else if (/nest(?:js)?/.test(evidence)) {
+        compatible = ["node.js", "executable", "container"];
+    } else if (/next(?:\.js|js)?/.test(evidence)) {
+        compatible = ["next.js", "node.js", "executable", "container"];
+    } else if (/svelte(?:kit)?|vite|\bp?react(?:js)?\b/.test(evidence)) {
+        compatible = ["vite", "vite spa", "node.js", "executable", "container"];
+    } else if (/fastapi|flask|django|python|\bpy\b/.test(evidence)) {
+        compatible = ["python", "executable", "container"];
     } else {
         switch (classifyServiceKind(serviceType)) {
             case "cache":

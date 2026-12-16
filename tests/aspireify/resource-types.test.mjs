@@ -3,6 +3,7 @@ import test from "node:test";
 import {
     classifyAspireResourceKind,
     classifyServiceKind,
+    compatibleAspireResourceTypes,
     isCompatibleAspireResourceType,
     isDotNetType,
 } from "../../extensions/aspireify/ui/resource-types.js";
@@ -67,6 +68,52 @@ test("Java and Rust services classify as project resources with scoped compatibl
     assert.equal(isCompatibleAspireResourceType("Rust", "Container", "Axum"), true);
     assert.equal(isCompatibleAspireResourceType("Rust", "Executable", "Axum"), true);
     assert.equal(isCompatibleAspireResourceType("Rust", "Java", "Axum"), false);
+});
+
+test("reactive Java framework labels stay Java instead of matching React", () => {
+    const springBoot = ["spring boot", "java", "java app", "executable", "container"];
+    const quarkus = ["quarkus", "java", "java app", "executable", "container"];
+    for (const [framework, expected] of [
+        ["Spring Boot Reactive", springBoot],
+        ["Spring WebFlux (reactive)", springBoot],
+        ["Quarkus RESTEasy Reactive", quarkus],
+    ]) {
+        assert.equal(classifyServiceKind(framework), "java", framework);
+        assert.deepEqual([...compatibleAspireResourceTypes("Java", framework)], expected, framework);
+        assert.equal(isCompatibleAspireResourceType("Java", "Vite", framework), false, framework);
+        assert.equal(isCompatibleAspireResourceType("Java", "Node.js", framework), false, framework);
+    }
+
+    for (const type of [
+        "React",
+        "React + Vite",
+        "ReactJS",
+        "Preact",
+        "JavaScript",
+        "TypeScript",
+        "Node.js",
+        "Vite",
+        "Next.js",
+    ]) {
+        assert.equal(classifyServiceKind(type), "node", type);
+    }
+    const vite = ["vite", "vite spa", "node.js", "executable", "container"];
+    for (const [serviceType, framework] of [
+        ["JavaScript", "React"],
+        ["TypeScript", "React + Vite"],
+        ["JavaScript", "ReactJS"],
+        ["JavaScript", "SvelteKit"],
+    ]) {
+        assert.deepEqual([...compatibleAspireResourceTypes(serviceType, framework)], vite, framework);
+    }
+    assert.deepEqual(
+        [...compatibleAspireResourceTypes("TypeScript", "Next.js")],
+        ["next.js", "node.js", "executable", "container"],
+    );
+    assert.deepEqual(
+        [...compatibleAspireResourceTypes("TypeScript", "NestJS")],
+        ["node.js", "executable", "container"],
+    );
 });
 
 test(".NET evidence and unqualified .NET template labels still classify as .NET", () => {
