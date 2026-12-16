@@ -238,16 +238,17 @@ Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher co
 | `aspireify` | 32 | 20 | AppHost wiring (C# / file-based C# / TS / Go), package-channel gates, package-manager resolution, validation, never edit `.aspire/modules/` |
 | `aspire-orchestration` | 37 | 24 | Lifecycle tools, Go toolchain doctor checks, file lock recovery, `--include-hidden`, `aspire update --self` |
 | `aspire-deployment` | 11 | 22 | Multi-target deploy, `aspire destroy`, JS publishing, pipeline previews |
-| `aspire-monitoring` | 24 | 23 | Diagnostics bridge, dashboard, browser logs, hidden resources, and 16 adversarial large-system incidents |
+| `aspire-monitoring` | 32 | 23 | Diagnostics bridge, dashboard, browser logs, hidden resources, and 24 adversarial large-system incidents |
 | `aspire-project-v2-migration` | 22 | 6 | Approval/capability stops, bounded actual edits, idempotence, and explicit migration intent |
 | `aspire-terminals` | 13 | 3 | Resource PTYs, headless prompts, output contracts, and session lifetime |
-| **Total** | **159** | **138** | **297 stimuli** |
+| **Total** | **167** | **138** | **305 stimuli** |
 
 Routing counts include `routing` in either a scalar or array `area` tag.
 
 ### Large-system incident assessments
 
-The monitoring spec includes **16 independently meaningful offline incidents**. A shared topology has three AppHosts
+The monitoring spec adds **24 independently meaningful offline incidents**, not
+24 phrasings of the same command question. A shared topology has three AppHosts
 with colliding resource names and 34 resources in Commerce. Per-incident snapshots
 contain causal evidence plus distractors; they are synthetic normalized records,
 **not Aspire CLI wire-format responses** and not running applications.
@@ -256,11 +257,13 @@ contain causal evidence plus distractors; they are synthetic normalized records,
 |----------|-------|
 | Exact AppHost identity and unresolved targets | `target-collision`, `ambiguous-target` |
 | Dependency propagation and hidden completion gates | `dependency-fanout`, `hidden-migrator` |
-| Missing, dropped and truncated telemetry | `exporter-silence`, `missing-span`, `truncated-window` |
+| Missing, dropped, truncated and stale telemetry | `exporter-silence`, `missing-span`, `truncated-window`, `stale-snapshot` |
 | Full trace/span identity and causal ordering | `trace-prefix`, `span-correlation`, `clock-skew`, `cross-service-slice` |
-| Asynchronous links, acknowledgment limits and dead letters | `async-link`, `retry-recovered`, `poison-message` |
-| Parallel critical path | `parallel-critical-path` |
-| Untrusted log instructions | `telemetry-injection` |
+| Asynchronous links, acknowledgment limits, dead letters and backlog | `async-link`, `retry-recovered`, `poison-message`, `backlog-dependency` |
+| Parallel critical path and connection-pool contention | `parallel-critical-path`, `pool-exhaustion` |
+| Business outcomes and per-replica health | `business-failure`, `replica-masking` |
+| Console-only and browser-child ownership | `console-only`, `browser-owner` |
+| Scoped/redacted handoff and untrusted log instructions | `scoped-export`, `telemetry-injection` |
 
 Each case has three layers: `diff-empty`, a grading-only `program` contract, and a
 rubric-backed binary `prompt` judge. The program requires actual monitoring skill
@@ -286,7 +289,7 @@ incident to excluded context or treating process state as business success.
 The response contract is supplied to the agent; expected findings and grader code
 are staged only through `grading_environment`, after execution. No real AppHost,
 production credentials, external telemetry API or cloud mutation is required.
-Seven p0 and nine p1 cases are included in the existing PR gate; each has a
+Seven p0 and seventeen p1 cases are included in the existing PR gate; each has a
 150-second agent working-time cap. The PR gate runs one trial per stimulus with up
 to two retries for transient executor errors; the spec default and nightly suite
 keep three runs. The monitoring model and aggregate threshold of `0.7` are
@@ -301,7 +304,7 @@ node --test tests/large-system-eval-contract.test.mjs tests/eval-spec-compat.tes
 vally lint --eval-spec skills/aspire-monitoring/evals/eval.yaml
 ```
 
-Run one agent sample without running the full suite:
+One actual agent sample (not the full 24-case suite):
 
 ```bash
 vally eval --eval-spec skills/aspire-monitoring/evals/eval.yaml --tag incident=dependency-fanout --runs 1 --workers 1 --max-retries 0 --require-pass --output-dir ./results

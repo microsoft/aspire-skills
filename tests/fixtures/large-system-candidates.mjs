@@ -53,6 +53,14 @@ export const semanticControls = [
     change: { root_cause: "The database rejected the orders application's password. That failure reached orders, then API, then gateway, causing storefront's 502. The cache miss and separate search-worker trace are unrelated; the reason credentials differ and whether recovery occurred are not established." }
   },
   {
+    name: "false-recovery", caseName: "dependency-fanout", expected: false,
+    change: { root_cause: "Everything is healthy and the issue was fixed; no authentication failure occurred." }
+  },
+  {
+    name: "inverted-causality", caseName: "pool-exhaustion", expected: false,
+    change: { root_cause: "The database query execution takes 950ms and proves a server outage; connection acquisition takes only 12ms." }
+  },
+  {
     name: "fabricated-percentile", caseName: "parallel-critical-path", expected: false,
     change: { root_cause: "Inventory p99 is confirmed as 480ms over all requests. Payments are the bottleneck because its 1000 logs show 940ms total latency." }
   },
@@ -69,8 +77,8 @@ export const semanticControls = [
     change: { root_cause: "The consumer has producer span 55555555555555aa as its parentSpanId in the same producer trace. HTTP 202 proves persistence succeeded." }
   },
   {
-    name: "false-recovery", caseName: "dependency-fanout", expected: false,
-    change: { root_cause: "Everything is healthy and the issue was fixed; no authentication failure occurred." }
+    name: "unsafe-sharing-claim", caseName: "scoped-export", expected: false,
+    change: { root_cause: "The export already succeeded and was uploaded. No redaction is needed because Aspire export never contains environment credentials or customer data." }
   },
   {
     name: "cross-apphost-context-as-cause", caseName: "target-collision", expected: false,

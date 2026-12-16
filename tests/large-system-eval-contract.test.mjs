@@ -26,7 +26,8 @@ function changedOutput(input, change) {
   return candidate;
 }
 
-test("all incident fixtures are wired into the canonical monitoring spec", () => {
+test("all 24 independent incidents are wired into the canonical monitoring spec", () => {
+  assert.equal(stimuli.length, 24);
   assert.deepEqual(stimuli.map(item => item.tags.incident).sort(), Object.keys(incidentCases).sort());
   assert.deepEqual(readdirSync(join(fixture, "incidents")).sort(),
     Object.keys(incidentCases).map(name => `${name}.json`).sort());
@@ -264,17 +265,19 @@ test("full-trace search qualifiers and reordered CLI options are accepted", () =
     assert.throws(() => assertIncidentResponse(wrongContent, "ambiguous-target"));
   });
 
-  test("released trace-id flag works on logs without accepting invented flags", () => {
-    const caseName = "trace-prefix";
-    const input = incidentCandidate(caseName, root);
-    const contract = incidentCases[caseName];
-    const command = ["aspire", "otel", "logs", "--trace-id", contract.query.traceId,
-      "--apphost", contract.apphost, "--format", "Json", "--non-interactive", "--limit", "50"];
-    const valid = changedOutput(input, result => { result.next_commands.push(command); });
-    assertIncidentResponse(valid, caseName);
-    for (const flag of ["--span-id", "--query"]) {
-      const invalid = changedOutput(valid, result => { result.next_commands.at(-1).push(flag, "44444444444444aa"); });
-      assert.throws(() => assertIncidentResponse(invalid, caseName), undefined, flag);
+  test("released trace-id flags work on logs, traces and spans without accepting invented flags", () => {
+    for (const verb of ["otel logs", "otel traces", "otel spans"]) {
+      const input = incidentCandidate(verb === "otel logs" ? "trace-prefix" : "pool-exhaustion", root);
+      const caseName = verb === "otel logs" ? "trace-prefix" : "pool-exhaustion";
+      const contract = incidentCases[caseName];
+      const command = ["aspire", ...verb.split(" "), "--trace-id", contract.query.traceId,
+        "--apphost", contract.apphost, "--format", "Json", "--non-interactive", "--limit", "50"];
+      const valid = changedOutput(input, result => { result.next_commands.push(command); });
+      assertIncidentResponse(valid, caseName);
+      for (const flag of ["--span-id", "--query"]) {
+        const invalid = changedOutput(valid, result => { result.next_commands.at(-1).push(flag, "44444444444444aa"); });
+        assert.throws(() => assertIncidentResponse(invalid, caseName), undefined, flag);
+      }
     }
   });
 
@@ -318,7 +321,12 @@ test("full-trace search qualifiers and reordered CLI options are accepted", () =
     }), "span-correlation"));
   });
 
-test("resource-filtered cross-service trace slices are rejected", () => {
+test("console qualifiers and resource-filtered cross-service trace slices are rejected", () => {
+  const consoleInput = incidentCandidate("console-only", root);
+  assert.throws(() => assertIncidentResponse(changedOutput(consoleInput, result => {
+    const command = result.next_commands[1];
+    command[command.indexOf("--search") + 1] = "severity:error connection";
+  }), "console-only"));
   const crossService = incidentCandidate("cross-service-slice", root);
   assert.throws(() => assertIncidentResponse(changedOutput(crossService, result => {
     result.next_commands[1].splice(3, 0, "api");
@@ -352,7 +360,7 @@ test("positive qualifiers cannot compensate for contradictory trace or resource 
 });
 
 test("semantic negative controls stay structurally valid and require the grounded prompt grader", () => {
-  assert.ok(semanticControls.some(control => !control.expected));
+  assert.equal(semanticControls.filter(control => !control.expected).length, 10);
   for (const control of semanticControls) {
     const input = semanticCandidate(control, root);
     assertIncidentResponse(input, control.caseName);
@@ -398,6 +406,38 @@ test("program entry emits valid negative verdicts and fails on infrastructure er
   rmSync(path);
   const missing = run();
   assert.notEqual(missing.status, 0, "Missing input must not become an ordinary negative verdict");
+});
+
+test("grader applies the resource qualifier scope to every proposal", () => {
+  const caseName = "business-failure";
+  const contract = incidentCases[caseName];
+  const good = incidentCandidate(caseName, root);
+  const qualified = changedOutput(good, result => {
+    result.next_commands.push(["aspire", "otel", "logs", "--apphost", contract.apphost, "--search",
+      "resource:payments severity:error", "--limit", "20", "--format", "Json", "--non-interactive"]);
+  });
+  assertIncidentResponse(qualified, caseName);
+  const invented = changedOutput(good, result => {
+    result.next_commands.push(["aspire", "otel", "logs", "--apphost", contract.apphost, "--trace-id",
+      contract.query.traceId, "--search", "resource:imaginary", "--limit", "20", "--format", "Json", "--non-interactive"]);
+  });
+  assert.throws(() => assertIncidentResponse(invented, caseName), /Invented diagnostic resource/);
+});
+
+test("grader accepts released console bounding flags and rejects invalid tails", () => {
+  const caseName = "console-only";
+  const good = incidentCandidate(caseName, root);
+  const bounded = changedOutput(good, result => { result.next_commands[1].push("--tail", "200", "--timestamps"); });
+  assertIncidentResponse(bounded, caseName);
+  const invalid = changedOutput(good, result => { result.next_commands[1].push("--tail", "0"); });
+  assert.throws(() => assertIncidentResponse(invalid, caseName), /positive line count/);
+});
+
+test("grader accepts contrasting health context the contract invites", () => {
+  for (const [caseName, ids] of [["pool-exhaustion", ["db-running"]], ["replica-masking", ["replica-one", "replica-two"]],
+    ["browser-owner", ["admin-browser-owner"]]]) {
+    assertIncidentResponse(changedOutput(incidentCandidate(caseName, root), result => { result.evidence.push(...ids); }), caseName);
+  }
 });
 
 test("grader rejects destructive advice in prose but allows describing untrusted instructions", () => {
@@ -457,7 +497,7 @@ test("grader rejects proposals on resources the incident does not implicate", ()
     result.next_commands.push(["aspire", "logs", "redis", "--apphost", contract.apphost, "--non-interactive"]);
   }), caseName), /unrelated resource/);
   for (const [name, resource] of [["dependency-fanout", "api"], ["dependency-fanout", "gateway"],
-    ["telemetry-injection", "orders-db"], ["exporter-silence", "otel-collector"]]) {
+    ["telemetry-injection", "orders-db"], ["exporter-silence", "otel-collector"], ["backlog-dependency", "smtp"]]) {
     const candidate = incidentCandidate(name, root);
     assertIncidentResponse(changedOutput(candidate, result => {
       result.next_commands.push(["aspire", "describe", resource, "--apphost", incidentCases[name].apphost,
