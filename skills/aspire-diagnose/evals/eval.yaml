@@ -65,10 +65,20 @@ stimuli:
     tags: { priority: p1, area: routing }
     environment:
       skills:
+        - ../../aspire-deployment
+        - ../../aspire-init
         - ../../aspire-monitoring
+        - ../../aspire-orchestration
+        - ../../aspire-project-v2-migration
+        - ../../aspire-terminals
+        - ../../aspireify
     graders:
       - type: skill-invocation
         name: healthy-export-routes-to-monitoring
         config:
           required: [aspire-monitoring]
           disallowed: [aspire-diagnose]
+      - type: output-contains
+        name: recommends-resource-export
+        config:
+          substring: aspire export api

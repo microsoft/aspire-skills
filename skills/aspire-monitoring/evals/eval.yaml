@@ -315,7 +315,9 @@ stimuli:
     graders:
       - type: skill-invocation
         name: selects-diagnose-for-local-investigation
-        config: { required: [aspire-diagnose] }
+        config:
+          required: [aspire-diagnose]
+          disallowed: [aspire-monitoring]
       - type: prompt
         name: investigates-first
         config: { scoring: binary }
