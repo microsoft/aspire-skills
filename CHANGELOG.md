@@ -2,6 +2,85 @@
 
 All notable changes to the aspire-skills plugin will be documented in this file.
 
+## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
+
+### Added
+- Copilot can list and run AppHosts resource commands after you approve each
+  run. Command output stays in the canvas Output panel.
+
+### Changed
+- Redesigned Aspireify's Step 3 review around a keyboard-accessible resource and
+  connections map with fit-to-view, zoom controls, a dismissible resource
+  inspector panel, and a collapsible warning bar for confirmation blockers and
+  items not on the map.
+- Across clients, Copilot keeps one-shot AppHosts answers in chat and opens
+  the canvas when requested or when an interactive view adds value.
+- `aspire-monitoring` explains how to refresh the dashboard URL after AppHost
+  restarts by reading `dashboardUrl` from JSON output into a variable, and how
+  to keep the dashboard login token out of chat, shell output, and capture files.
+  The standalone examples pass the URL to the destination in the same invocation
+  or report it as unavailable after a bounded wait, without stopping the dashboard.
+  Aspire Debug diagnostic logs may contain credentials; redact them before sharing.
+- AppHosts **Add to chat** records recent context for Copilot to retrieve when
+  the host does not deliver its attachment. Context cannot be retrieved from a
+  different workspace, and feedback distinguishes attachment requests from
+  confirmed delivery.
+- Clarified Aspireify's TypeScript AppHost guidance on fluent resource chains:
+  await the whole chain by default or, on Aspire 13.3+, chain without `await`, and
+  never parenthesize an `await` to keep chaining.
+- Aspireify flags `IHttpClientFactory` clients that call rate-limited or non-idempotent
+  external APIs and shows how to opt one client out of ServiceDefaults standard
+  resilience, including the scoped `EXTEXP0001` suppression it requires.
+- Aspireify identifies external dependencies and explains how each is handled.
+  It preserves existing client behavior, supports confirmation in chat when the
+  canvas is unavailable, and reports unresolved dependencies at hand-off.
+- Aspireify's external dependency inventory lists every configuration key and
+  source location, including credential fallbacks such as an environment variable
+  backed by a settings-file key. It names credential keys but never shows their values.
+- Clarified where to find resource terminal output and console logs in the
+  Aspire 13.6.5 and 17.0 dashboards, and how resource terminals differ from
+  container shells and integration REPLs.
+- Updated `aspire-terminals` for Aspire 17.0 API changes: `WithTerminal` and
+  `TerminalOptions` no longer need the `ASPIRETERMINAL001` suppression,
+  `ShowTerminalHost` is removed in favor of the dashboard's **Show hidden
+  resources**, and TypeScript `withTerminal()` accepts an options object with an
+  optional `configure` callback.
+- Project v2 migration now explains fresh polyglot generated-state absence and
+  guides separately approved restore/capability preparation before exact migration
+  edits, with a portable restore example and detailed approval safeguards in the
+  linked reference, preserving pinned toolchains, reporting exact upstream restore
+  failures, and explaining the conditional read-only capability handoff within user scope.
+  Preparation approval includes guest package installs, lockfile/lifecycle-script
+  effects and legacy configuration migration; npm integration-host program runtime
+  effects require explicit approval or verified isolation, not just copied inputs.
+  Disposable probes must isolate effective configuration and local integration builds.
+  Assessments identify metadata overrides and their source paths; approved edits
+  retain existing resource bindings and fluent statements.
+- The AppHosts canvas recognizes running workspace AppHosts on Windows when the
+  session folder uses the `\\?\` long-path prefix.
+- Reduced repeated `aspire ls` calls from the AppHosts canvas. On Linux, AppHosts
+  added in workspace subfolders appear after Refresh or within about 5 minutes.
+- Shared `aspire ps` and `aspire describe` streams across AppHosts canvas panels
+  and Copilot sessions, reducing Aspire CLI processes and log files.
+- Kept skill-supplied external APIs, streams, and SDK-owned dependencies visible
+  in the Aspireify canvas without treating them as runnable services. Resource
+  mappings, not-modeled or deferred reasons, and unassessed items now survive
+  reload, immutable confirmation, and the chat handoff. Regenerated proposals
+  honor removals and withdraw obsolete mappings; discovery refreshes clear
+  stale references without losing removal history if dependencies disappear and
+  return.
+- The AppHosts canvas preserves focused command inputs during live refreshes and
+  loads inputs that depend on a typed secret when you leave the field or run the
+  command.
+
+- Documented the `ASPIRECSHARPAPPS001` and `ASPIRECERTIFICATES001` suppressions that
+  Aspireify's C# `AddCSharpApp` and `WithHttpsDeveloperCertificate` examples need. Without
+  them, a C# AppHost fails to build with these experimental-API diagnostics as errors.
+  The guidance is version-aware for Aspire 17.0: `AddCSharpApp` is obsolete there, new
+  .NET services use `AddDotnetProject` with an explicit `Aspire.Hosting.Dotnet` package
+  reference (the 17.0 SDK doesn't add it), existing apps are not migrated unprompted, and
+  `WithHttpsDeveloperCertificate` keeps its `ASPIRECERTIFICATES001` suppression.
+
 ## [0.0.6](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.6)
 
 ### Added
@@ -11,14 +90,29 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   wiring and deployment CI. Guidance for the first-party `Aspire.Hosting.Go`
   integration distinguishes preview packages from Aspire 13.4 and stable packages
   from Aspire 17.0.
+- Added `AddGoApp` private-module (`WithGoPrivate`) and Delve debugging
+  (`WithDelveServer`) guidance to Aspireify's Go authoring reference, and the AppHosts
+  canvas now recognizes `apphost.go` and labels its language as Go.
 
 ### Changed
+- Documented Aspire 17.0 agent setup, which registers the aspire-skills plugin instead of
+  copying skills, plus client reloads, automatic updates, and version pins. Project-local
+  skill overrides now apply to copies from Aspire 13.6 and earlier. On 17.0 and later,
+  skills treat copies as stale and point to `aspire doctor`.
+- Removed Community Toolkit guidance from Aspireify and orchestration. Go services use
+  the first-party `Aspire.Hosting.Go` integration (`AddGoApp`); resource wiring now
+  prefers first-party packages and falls back to raw executables or containers.
 - The Aspireify proposal canvas no longer opens when you ask to edit an AppHost
   that already declares resources. Connecting or wiring a resource, adding a single
   integration or API, running a one-off `aspire add`, and repairing the TypeScript
   toolchain now stay in chat. The canvas still opens to wire an unwired AppHost, or
   when you ask to aspireify, re-scan, or re-propose the whole resource graph.
 - AppHosts now reports an error when it cannot switch to the requested AppHost.
+- Redesigned the AppHosts canvas as a compact companion to the Aspire Dashboard,
+  with an **Output** panel for AppHost command output.
+- AppHosts no longer has a Relationships tab. The resource inspector now lists
+  **Depends on** and **Used by**, waiting resources name what they are waiting for,
+  and parameters appear in their own collapsible section without showing values.
 - Aspireify now prompts you in Copilot to approve the AppHost plan you reviewed.
   Starting over requires separate approval and preserves the previous review.
 - Aspireify marks the agent's findings and recommendations as unverified.
@@ -62,13 +156,6 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   authoring reference with Aspire's subnet-based `subnet.AddPrivateEndpoint(target)` API,
   including the `Aspire.Hosting.Azure.Network` package reference and `ASPIREAZURE003` opt-in.
   Aspireify's authoring rules now route private endpoint requests to that API instead of raw Bicep.
-- Documented the `ASPIRECSHARPAPPS001` and `ASPIRECERTIFICATES001` suppressions that
-  Aspireify's C# `AddCSharpApp` and `WithHttpsDeveloperCertificate` examples need. Without
-  them, a C# AppHost fails to build with these experimental-API diagnostics as errors.
-  The guidance is version-aware for Aspire 17.0: `AddCSharpApp` is obsolete there, new
-  .NET services use `AddDotnetProject` with an explicit `Aspire.Hosting.Dotnet` package
-  reference (the 17.0 SDK doesn't add it), existing apps are not migrated unprompted, and
-  `WithHttpsDeveloperCertificate` keeps its `ASPIRECERTIFICATES001` suppression.
 - Fixed the TypeScript deploy workflow reference and CI/CD setup snippet to install the
   Aspire CLI and run `aspire restore` before `npm run build`. The generated
   `.aspire/modules/` folder is gitignored, so on a clean checkout the build failed with

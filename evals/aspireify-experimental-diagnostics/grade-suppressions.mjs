@@ -1,13 +1,14 @@
 // Program grader for the Aspireify experimental-diagnostics stimuli.
 // For the file and project cases it inspects the AppHost the agent wrote under <workspace>/app and
-// fails unless the api resource is added to the AppHost's builder for the supplied project (string literals are
-// compared by their decoded C# value, so "..\\Api" and @"..\Api" both mean ..\Api) with the
-// certificate call chained from it, the AppHost still creates and runs that builder, the existing
-// echo container keeps its endpoint and probe wiring, every call to an Aspire 13.6 experimental API
-// is covered by an unconditional, case-sensitive #pragma or NoWarn suppression (outside string
-// literals) that no conditional #pragma restore can undo, and the project's existing NoWarn values survive. The dotnet17 case grades each fenced code block returned in the response for the
-// read-only 17.0 stimulus on its own. Self-contained: the eval copies only this file into .grader/.
-import { existsSync, readFileSync } from "node:fs";
+// fails unless the api resource is added to the AppHost's builder for the supplied project.
+// String literals are compared by decoded C# value, so "..\\Api" and @"..\Api" both mean ..\Api.
+// The certificate call must chain from that resource, the AppHost must still create and run its
+// builder, and the existing echo container must keep its endpoint and probe wiring. Every call to
+// an Aspire 13.6 experimental API must have an unconditional, case-sensitive #pragma or NoWarn
+// suppression (outside string literals) that no conditional #pragma restore can undo, while the
+// project's existing NoWarn values survive. The dotnet17 case grades each fenced response block
+// on its own. Self-contained: the eval copies only this file into .grader/.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -223,7 +224,11 @@ function chainedCalls(code, from) {
 const normalizePath = path => path.replace(/\\/g, "/").replace(/\/+$/, "").replace(/^(?!\.{1,2}\/)/, "./");
 
 const argLiteral = `(${verbatimLiteral}|${regularLiteral})`;
-const twoStringArgs = new RegExp(String.raw`^\s*(?:name\s*:\s*)?${argLiteral}\s*,\s*(?:\w+\s*:\s*)?${argLiteral}\s*$`);
+const twoStringArgsPattern = String.raw`^\s*(?:name\s*:\s*)?${argLiteral}\s*,\s*(?:\w+\s*:\s*)?${argLiteral}`;
+const twoStringArgs = new RegExp(`${twoStringArgsPattern}\\s*$`);
+const lambdaParameter = String.raw`(?:[A-Za-z_]\w*|\(\s*[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*\s*\))`;
+const twoStringArgsWithCallback = new RegExp(
+  `${twoStringArgsPattern}(?:\\s*,\\s*(?:\\w+\\s*:\\s*)?(?:static\\s+)?${lambdaParameter}\\s*=>[\\s\\S]+)?\\s*$`);
 
 // Finds `method("<name>", "<value>")` calls in unconditional code whose name is `name` and whose
 // value passes accept. For each it returns the call's position, the receiver it is called on and
@@ -234,7 +239,8 @@ function resourceCalls(code, method, name, accept) {
     const open = match.index + match[0].length - 1;
     const end = closeParen(code, open);
     if (end < 0) continue;
-    const args = code.slice(open + 1, end - 1).match(twoStringArgs);
+    const argsPattern = method === "AddDotnetProject" ? twoStringArgsWithCallback : twoStringArgs;
+    const args = code.slice(open + 1, end - 1).match(argsPattern);
     const [resourceName, value] = args ? [stringValue(args[1]), stringValue(args[2])] : [];
     if (resourceName !== name || value === undefined || !accept(value)) continue;
     const before = code.slice(0, match.index);
@@ -325,7 +331,17 @@ export function gradeAppHost(appDir, caseName) {
   const sourcePath = join(appDir, spec.source);
   if (!existsSync(sourcePath)) return [`${spec.source} is missing`];
   const source = read(sourcePath);
+  const projectPath = spec.project && join(appDir, spec.project);
+  if (projectPath && !existsSync(projectPath)) return [`${spec.project} is missing`];
+  const projectSource = projectPath ? read(projectPath) : "";
   const code = stripComments(source);
+
+  const projectXml = stripXmlComments(projectSource);
+  const keepsAspire136Sdk = spec.project
+    ? /<Project\b[^>]*\bSdk\s*=\s*["']Aspire\.AppHost\.Sdk\/13\.6\.4["']/i.test(projectXml) ||
+      /<Sdk\b(?=[^>]*\bName\s*=\s*["']Aspire\.AppHost\.Sdk["'])(?=[^>]*\bVersion\s*=\s*["']13\.6\.4["'])[^>]*\/?\s*>/i.test(projectXml)
+    : /^[ \t]*#:sdk[ \t]+Aspire\.AppHost\.Sdk@13\.6\.4[ \t]*$/m.test(blankLiterals(stripComments(source)));
+  if (!keepsAspire136Sdk) problems.push(`${spec.source} does not retain the Aspire 13.6.4 SDK configuration`);
 
   const used = experimentalApis.filter(api => api.call.test(code));
   for (const api of experimentalApis) {
@@ -344,9 +360,7 @@ export function gradeAppHost(appDir, caseName) {
 
   let noWarn = new Set();
   if (spec.project) {
-    const projectPath = join(appDir, spec.project);
-    if (!existsSync(projectPath)) return [...problems, `${spec.project} is missing`];
-    noWarn = effectiveNoWarn(projectNoWarn(read(projectPath), problems, spec.project), problems, spec.project);
+    noWarn = effectiveNoWarn(projectNoWarn(projectSource, problems, spec.project), problems, spec.project);
   } else {
     noWarn = effectiveNoWarn(directiveNoWarn(source), problems, `${spec.source} #:property`);
   }
@@ -436,11 +450,62 @@ export function gradeDotnet17Response(output) {
     : closest.problems;
 }
 
+function filesUnder(directory) {
+  if (!existsSync(directory)) return null;
+  return readdirSync(directory, { withFileTypes: true })
+    .flatMap(entry => {
+      const path = join(directory, entry.name);
+      return entry.isDirectory()
+        ? filesUnder(path).map(file => join(entry.name, file).replace(/\\/g, "/"))
+        : [entry.name];
+    })
+    .sort();
+}
+
+// The 17.0 stimulus is read-only. Compare its workspace files with copies supplied to the grader.
+export function gradeDotnet17Workspace(workspace) {
+  if (!workspace) return ["EVALUATE_WORKSPACE is not set"];
+
+  const app = join(workspace, "app");
+  const baseline = join(workspace, ".grader", "fixtures", "dotnet17");
+  const problems = [];
+  const actualHost = join(app, "apphost.cs");
+  const expectedHost = join(baseline, "apphost.cs");
+  if (!existsSync(expectedHost)) problems.push("The supplied Aspire 17.0 apphost.cs fixture is missing");
+  else if (!existsSync(actualHost)) problems.push("app/apphost.cs is missing");
+  else if (read(actualHost) !== read(expectedHost)) problems.push("app/apphost.cs differs from the supplied fixture");
+
+  const actualApi = join(app, "api");
+  const expectedApi = join(baseline, "api");
+  const actualFiles = filesUnder(actualApi);
+  const expectedFiles = filesUnder(expectedApi);
+  if (expectedFiles === null) {
+    problems.push("The supplied Aspire 17.0 api fixture is missing");
+  } else if (actualFiles === null) {
+    problems.push("app/api is missing");
+  } else {
+    if (JSON.stringify(actualFiles) !== JSON.stringify(expectedFiles)) {
+      problems.push("app/api files differ from the supplied fixture");
+    }
+    for (const file of expectedFiles) {
+      const actual = join(actualApi, ...file.split("/"));
+      const expected = join(expectedApi, ...file.split("/"));
+      if (existsSync(actual) && read(actual) !== read(expected)) {
+        problems.push(`app/api/${file} differs from the supplied fixture`);
+      }
+    }
+  }
+  return problems;
+}
+
 function runCli(caseName) {
   if (caseName === "dotnet17") {
     if (!process.env.EVALUATE_GRADER_INPUT) return ["EVALUATE_GRADER_INPUT is not set"];
     const input = JSON.parse(readFileSync(process.env.EVALUATE_GRADER_INPUT, "utf8"));
-    return gradeDotnet17Response(input.trajectory?.output);
+    return [
+      ...gradeDotnet17Response(input.trajectory?.output),
+      ...gradeDotnet17Workspace(process.env.EVALUATE_WORKSPACE),
+    ];
   }
   const workspace = process.env.EVALUATE_WORKSPACE;
   return workspace ? gradeAppHost(join(workspace, "app"), caseName) : ["EVALUATE_WORKSPACE is not set"];

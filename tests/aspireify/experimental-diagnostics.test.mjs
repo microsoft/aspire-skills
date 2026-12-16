@@ -45,7 +45,11 @@ test("Aspireify experimental C# API guidance is version-aware for Aspire 17.0", 
   assert.ok(section, "apphost-wiring.md is missing the experimental C# APIs section");
 
   assert.match(section, /In Aspire 13\.6, two C# APIs used below are experimental/);
-  assert.match(section, /`AddCSharpApp` is obsolete in 17\.0/);
+  assert.match(section, /Check the AppHost's Aspire version from its SDK or package\s+reference/);
+  assert.match(section, /Aspire 17\.0 and later/);
+  assert.match(section, /`Microsoft\.NET\.Sdk`/);
+  assert.match(section, /`Aspire\.Hosting\.AppHost` package reference/);
+  assert.match(section, /`AddCSharpApp` is obsolete starting in 17\.0/);
   assert.match(section, /`ASPIRECSHARPAPPS001` no longer applies/);
   assert.match(section, /aspire add Aspire\.Hosting\.Dotnet/);
   assert.match(section, /The 17\.0 SDK doesn't\s+reference `Aspire\.Hosting\.Dotnet` implicitly/);
@@ -147,6 +151,12 @@ test("Aspireify 17.0 AddDotnetProject eval fails a response that omits the packa
   };
 
   assert.ok(score(suppressed) >= threshold, `A correct response scores ${score(suppressed)} < ${threshold}`);
+  for (const callback of ["options => { }", "(options) => { }"]) {
+    const withOptions = suppressed.replace(
+      'AddDotnetProject("api", "./api")',
+      `AddDotnetProject("api", "./api", ${callback})`);
+    assert.deepEqual(gradeDotnet17Response(withOptions), [], `ProjectResourceOptions callback: ${callback}`);
+  }
   assert.deepEqual(gradeDotnet17Response(suppressed.replace(/17\.0\.0/g, "17.0.1-preview.1.25611.2")), []);
   assert.deepEqual(gradeDotnet17Response("```bash\naspire add Aspire.Hosting.Dotnet\n```\n\n" + suppressed), []);
   for (const path of [String.raw`".\\api"`, String.raw`@".\api\"`]) {
@@ -156,4 +166,10 @@ test("Aspireify 17.0 AddDotnetProject eval fails a response that omits the packa
   for (const [omitted, output] of Object.entries(failing)) {
     assert.ok(score(output) < threshold, `A response without ${omitted} still passes at ${score(output)} >= ${threshold}`);
   }
+
+  const readonlyFixtures = spec.grading_environment.files;
+  assert.ok(readonlyFixtures.some(f => f.src === "../../../evals/aspireify-experimental-diagnostics/file-based-17/apphost.cs" &&
+    f.dest === ".grader/fixtures/dotnet17/apphost.cs"), "the 17.0 AppHost baseline is not supplied to the grader");
+  assert.ok(readonlyFixtures.some(f => f.src === "../../../evals/aspireify-experimental-diagnostics/file-based/api" &&
+    f.dest === ".grader/fixtures/dotnet17/api"), "the 17.0 API baseline is not supplied to the grader");
 });

@@ -9,31 +9,36 @@ only interactive decision surface shown in the canvas.
 The canvas only:
 
 1. opens through `open_aspireify`;
-2. receives the detected AppHost style and discovered runnable services through
+2. receives the detected AppHost style, discovered runnable services, and optional
+   external dependency inventory through
    `load_discovery`, using the skill's existing stable ID, name, type, framework,
    HTTP exposure, path, inclusion, resource name, and Service Defaults fields;
 3. receives resources and connections through `set_proposal`, using the current
    `proposalGeneration` and the skill's existing resource and edge fields;
-4. explicitly maps source services to proposed Aspire resources and lists any
+4. explicitly maps discovered services and external dependencies to proposed Aspire resources and lists any
    discovered service without a proposal mapping in a compact "Not in the
    proposed graph" section, without adding it to the graph. Services the skill
    passes in `set_proposal`'s optional `serviceTreatments` show as **Not
    modeled** or **Deferred** with an agent-supplied reason (and, when deferred, what
-   remains unresolved); every other unmapped service shows as **Not assessed**;
-5. uses a compact mapping-first review for one or two resources and a role-grouped
-   overview with one focused inspector for larger plans;
+   remains unresolved); every other unmapped service shows as **Not assessed**.
+   External dependencies have equivalent accounting without becoming fake
+   runnable services or artificial graph nodes;
+5. shows a topology of the included resources with one dismissible resource
+   panel, closed until a resource is selected;
 6. lets the user add or remove plan resources, add their initial connections
-   atomically, rename or retype resources within their section, enable Service
+   atomically, rename or retype resources in the inspector, enable Service
    Defaults on any .NET project, and manage connections from each resource
    editor using constrained Aspire-aware resource-type selectors;
 7. tracks up to 50 saved proposal edits per AppHost so users can undo and redo
    resource and connection changes, reset all generated resource fields together,
    or reset an edited generated connection;
-8. identifies every invalid or duplicate resource name on its card, explains the
-   violated naming rule, and prevents invalid edits from being saved;
+8. identifies every invalid or duplicate resource name on the map and in the
+   inspector, explains the violated naming rule, and prevents invalid edits from
+   being saved;
 9. keeps unresolved implementation tradeoffs in chat rather than inventing new
    canvas data; and
 10. returns the confirmed choices, unmapped services (`notProposed`), plan,
+    external inventory, resource mappings, and decisions (`externalDependencies`),
     canonical `appHostPath` and `appHostIdentity`, `approvedRevision`, generation,
     and hash through `get_confirmation`.
 
@@ -65,8 +70,33 @@ Explicit UNC/network paths are rejected before filesystem access. Mapped drives,
 mounted shares, and local aliases to remote storage are not detected.
 
 Connections are directed: `from` references, waits for, or is a child of `to`.
-Each selected resource shows both outgoing and incoming relationships, while an
-expanded canonical list presents every connection once.
+The topology shows each resource once, draws references as solid arrows, waits
+as dashed arrows, and parent-child links as dotted lines without an arrow, while
+keeping parent-child nesting in the accessible list structure. Select a resource
+to open its details and edit its connections. The details open in a panel on the
+right of the map's frame, which narrows the map; on narrow screens the panel sits
+below the map inside the same frame. The frame grows to fit the panel at its
+natural height, so the map matches the panel and the panel does not scroll on its
+own. Selecting another resource switches the same panel; the close button or
+Escape dismisses it and returns focus to the resource.
+The map initially fits the entire graph
+and stays fitted as the panel opens, closes, or resizes. It keeps its natural
+row spacing so connections stay short, and sits centered on a dot-grid canvas
+that fills the frame. On narrow
+screens the map starts at 100% so names stay readable. Use the zoom controls or
+100% reset for closer inspection, and Fit to view to return to the whole graph.
+The compact map toolbar includes Add resource and zoom controls. Proposal
+guidance, the connection legend, keyboard shortcuts, and snapshot details show
+as tooltips on hover or keyboard focus; Escape hides an open tooltip.
+When something needs review, a warning bar above the map gives a short, generic
+summary. Selecting the bar expands grouped confirmation blockers, connections not
+on the map, and items not in the proposed graph, with Edit or Show actions.
+Rows for multiple or cyclic parents also offer Remove, and their Edit dialog keeps
+both endpoints so you can change the relationship to references or waits for.
+Unresolved issues cannot be dismissed.
+Connections to excluded resources are left out of the confirmed plan unless
+repaired, while connections to missing resources and multiple or cyclic parents
+block confirmation.
 
 The AppHost style is read-only in this surface. Loading only indicates that the
 generated proposal snapshot is being received. Scanning, clarification, proposal
@@ -84,6 +114,28 @@ and TypeScript toolchain repair stay in chat.
 
 It intentionally has no repository detector, scanner, proposal generator,
 AppHost editor, deployment controls, initialization flow, or validation workflow.
+
+## External dependencies
+
+The canvas tracks supplied external dependencies separately from runnable
+services, shows their resource mappings or **Not modeled**, **Deferred**, and
+**Not assessed** decisions, and preserves this accounting in immutable
+confirmation and chat handoff. It does not create resources or change
+configuration, authentication, health checks, or startup ordering. See
+[Send the canvas payload](../../skills/aspireify/references/scan-and-propose.md#send-the-canvas-payload)
+for the skill's handoff guidance.
+
+Excluded and removed resource mappings remain in "Not in the proposed graph"
+even when another resource for the same dependency is included.
+
+Regenerating a proposal honors removals even when a generated resource mapped to
+a user-added resource with a different ID. Replacing the resource list withdraws
+generated mappings no longer supplied, while preserving user-added resources and
+connections. Omitting the list preserves mappings. Replacing discovery detaches
+mappings for missing dependency IDs and clears their treatments. Removal records
+survive inventory gaps and reloads, so rediscovered dependencies do not restore
+deleted resources. Starting a new run with `startNewRun: true` clears that removal
+history.
 
 ## Shared canvas UI
 

@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
-import { cases, gradeAppHost } from "../../evals/aspireify-experimental-diagnostics/grade-suppressions.mjs";
+import {
+  cases,
+  gradeAppHost,
+  gradeDotnet17Workspace,
+} from "../../evals/aspireify-experimental-diagnostics/grade-suppressions.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const fixtures = join(repoRoot, "evals/aspireify-experimental-diagnostics");
@@ -16,6 +20,20 @@ function workspace(t, caseName) {
   const root = mkdtempSync(join(tmpdir(), "aspireify-experimental-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   cpSync(join(fixtures, caseName === "file" ? "file-based" : "project-based"), join(root, "app"), { recursive: true });
+  return root;
+}
+
+function dotnet17Workspace(t) {
+  const root = mkdtempSync(join(tmpdir(), "aspireify-dotnet17-readonly-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const app = join(root, "app");
+  const baseline = join(root, ".grader", "fixtures", "dotnet17");
+  mkdirSync(app, { recursive: true });
+  mkdirSync(baseline, { recursive: true });
+  cpSync(join(fixtures, "file-based-17", "apphost.cs"), join(app, "apphost.cs"));
+  cpSync(join(fixtures, "file-based", "api"), join(app, "api"), { recursive: true });
+  cpSync(join(fixtures, "file-based-17", "apphost.cs"), join(baseline, "apphost.cs"));
+  cpSync(join(fixtures, "file-based", "api"), join(baseline, "api"), { recursive: true });
   return root;
 }
 
@@ -41,6 +59,18 @@ test("grader rejects the unedited fixtures because they do not wire the API", t 
     const problems = grade(workspace(t, caseName), caseName);
     assert.ok(problems.some(p => p.includes("does not call AddCSharpApp")), problems.join("\n"));
   }
+});
+
+test("13.6 AppHost graders reject removal of the supplied Aspire SDK", t => {
+  const file = workspace(t, "file");
+  edit(file, "apphost.cs", wireApi("./api", both));
+  edit(file, "apphost.cs", source => source.replace("#:sdk Aspire.AppHost.Sdk@13.6.4\n", ""));
+  assert.match(grade(file, "file").join("\n"), /does not retain the Aspire 13\.6\.4 SDK configuration/);
+
+  const project = workspace(t, "project");
+  edit(project, "AppHost/AppHost.cs", wireApi("../Api", both));
+  edit(project, "AppHost/AppHost.csproj", source => source.replace(' Sdk="Aspire.AppHost.Sdk/13.6.4"', ""));
+  assert.match(grade(project, "project").join("\n"), /does not retain the Aspire 13\.6\.4 SDK configuration/);
 });
 
 test("file-based AppHost passes with the documented pragma after the #: directives", t => {
@@ -381,6 +411,18 @@ test("project-based AppHost fails when the existing NoWarn values are not preser
   const problems = grade(overwritten, "project").join("\n");
   assert.match(problems, /without \$\(NoWarn\)/);
   assert.match(problems, /dropped the existing ASPIREPROBES001/);
+});
+
+test("Aspire 17.0 read-only eval rejects edits to its supplied AppHost and API", t => {
+  const apphost = dotnet17Workspace(t);
+  assert.deepEqual(gradeDotnet17Workspace(apphost), []);
+  edit(apphost, "apphost.cs", source => `${source}\n// changed`);
+  assert.match(gradeDotnet17Workspace(apphost).join("\n"), /app\/apphost\.cs differs from the supplied fixture/);
+
+  const api = dotnet17Workspace(t);
+  assert.deepEqual(gradeDotnet17Workspace(api), []);
+  edit(api, "api/Program.cs", source => `${source}\n// changed`);
+  assert.match(gradeDotnet17Workspace(api).join("\n"), /app\/api\/Program\.cs differs from the supplied fixture/);
 });
 
 test("grader CLI reads EVALUATE_WORKSPACE and sets its exit code", t => {
