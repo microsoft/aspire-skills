@@ -141,7 +141,7 @@ The checker labels each evaluation with one or more outcomes, so a failed run sa
 
 | Outcome | Meaning | Cap |
 |---------|---------|-----|
-| `infrastructure` | An errored trial reports an unavailable model, `session.create` failure, authentication failure (401/403) or rate limit (429); an evaluation has a plan error or no successful trial; or a grader/judge reports `status: error`. | Never excused. Quality is not assessed for that evaluation. |
+| `infrastructure` | An errored trial reports an unavailable model, `session.create` failure, authentication failure (401/403) or rate limit (429); an evaluation has a plan error or no successful trial, or Vally did not pass it and recorded none of its trials; or a grader/judge reports `status: error`. | Never excused. Quality is not assessed for that evaluation. |
 | `execution errors` | Other errored trials, such as `Timeout after Nms waiting for session.idle`. | Excused up to the errored-trial cap below; excused trials pass with a `::warning::` annotation and `pass (warning)` outcome. |
 | `quality` | Only with `--check-quality`: a scored spec's Vally `overallScore` is below its `scoring.threshold`, or an unscored (all-graders-pass) safety spec has a completed trial that failed a grader. | None. |
 
@@ -470,7 +470,7 @@ Common failure modes to grep for:
 - **`skill-invocation` grader failed but the agent did invoke a skill** — the grader's `required: [...]` list is an exact match. If the agent picked a sibling skill (e.g. `aspire-orchestration` instead of `aspire`), that counts as a miss. Tune `required` to the set of acceptable skills, or switch to a `prompt` grader if "any of these N skills is fine" is the real intent.
 - **`output-contains` failed despite the substring being in the output** — vally's substring grader is case-sensitive by default. Either lowercase the expected substring or set `case_sensitive: false` in the grader config.
 - **`Timeout after Nms waiting for session.idle` while the agent is still doing useful work** — raise `defaults.timeout` or the per-stimulus timeout. Long-form authoring stimuli routinely need 90–120 s.
-- **`Timeout after Nms waiting for session.idle` after the last tool already completed** — treat it as a transient executor stall, not evidence that the stimulus needs a longer timeout. Reproduce the PR policy with `--runs 1 --max-retries 2`; repeated-run weekly plans intentionally remain non-retryable; the weekly errored-trial cap absorbs isolated stalls.
+- **`Timeout after Nms waiting for session.idle` after the last tool already completed** — treat it as a transient executor stall, not evidence that the stimulus needs a longer timeout. Reproduce the PR policy with `--runs 1 --max-retries 2`; repeated-run weekly plans intentionally remain non-retryable; the weekly errored-trial cap absorbs isolated stalls in scored specs with at least 20 trials. Unscored safety specs have a cap of 0, so a stall there still fails the weekly run.
 
 The read-only router suite uses a 180-second hard timeout and 150-second agent budget:
 225 successful historical router trials completed in under 90 seconds, so this leaves

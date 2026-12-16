@@ -7,6 +7,7 @@ import {
   analyzeEvalRecords,
   checkEvalRecords,
   checkEvalResults,
+  classifyTrialError,
   evalOutcome,
   formatSummaryMarkdown
 } from "../scripts/check-eval-results.mjs";
@@ -154,6 +155,15 @@ test("errored trials within the cap pass with a warning", () => {
   assert.equal(checkEvalRecords(data, "fixture", weekly), 60);
 });
 
+test("errored trials exactly at the cap pass with a warning", () => {
+  const data = weeklyRecords();
+  for (const index of [0, 3, 6]) erroredTrial(data[index]);
+  const result = evalResult(data, weekly);
+  assert.deepEqual(result.labels, []);
+  assert.equal(result.warnings.length, 1);
+  assert.equal(checkEvalRecords(data, "fixture", weekly), 60);
+});
+
 test("errored trials above the cap fail as execution errors", () => {
   const data = weeklyRecords();
   for (const index of [0, 3, 6, 9]) erroredTrial(data[index]);
@@ -210,6 +220,43 @@ test("a model outage is labeled infrastructure rather than quality", () => {
   const data = weeklyRecords({ score: 0 });
   for (const trial of data.slice(0, -1)) erroredTrial(trial, 'Request session.create failed with message: Model "m" is not available.');
   assert.deepEqual(evalResult(data, weekly).labels, ["infrastructure"]);
+});
+
+for (const [error, category] of [
+  ["session.create failed: ECONNRESET", "session creation failed"],
+  ["Request failed with status 401 Unauthorized", "authentication"],
+  ["403 Forbidden", "authentication"],
+  ["429 Too Many Requests", "rate limited"],
+  ["Rate limit exceeded", "rate limited"]
+]) {
+  test(`a ${category} error fails as infrastructure even within the cap: ${error}`, () => {
+    const { category: actual, infrastructure } = classifyTrialError(error);
+    assert.deepEqual({ actual, infrastructure }, { actual: category, infrastructure: true });
+    const data = weeklyRecords();
+    erroredTrial(data[0], error);
+    assert.deepEqual(evalResult(data, weekly).labels, ["infrastructure"]);
+  });
+}
+
+test("an unpassed evaluation without recorded trials fails as infrastructure", () => {
+  const data = weeklyRecords();
+  data.at(-1).evals.push({
+    name: "lost-eval",
+    evalFilePath: "/repo/skills/lost/evals/eval.yaml",
+    variant: "main",
+    model: "model",
+    passed: false,
+    scoringApplied: true,
+    stimuliRun: 0,
+    stimuliTotal: 4,
+    durationMs: 1
+  });
+  const lost = analyzeEvalRecords(data, "fixture", weekly).evals.find(result => result.name === "lost-eval");
+  assert.deepEqual(lost.labels, ["infrastructure"]);
+  assert.match(lost.details[0], /no trials recorded/);
+  assert.throws(() => checkEvalRecords(data, "fixture", weekly), /lost-eval \[infrastructure\]/);
+  data.at(-1).evals[1].passed = true;
+  assert.equal(checkEvalRecords(data, "fixture", weekly), 60, "an evaluation with nothing planned still passes");
 });
 
 test("an evaluation without a successful trial fails as infrastructure", () => {

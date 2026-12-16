@@ -186,8 +186,7 @@ export function analyzeEvalRecords(records, source, options = {}) {
       stimulus: trial.stimulus,
       totalTrials,
       indices: new Set(),
-      successful: 0,
-      erroredCategories: []
+      successful: 0
     };
     assert.equal(group.evalName, trial.evalName, `${context}: inconsistent eval name`);
     assert.equal(group.totalTrials, totalTrials, `${context}: inconsistent totalTrials`);
@@ -199,9 +198,7 @@ export function analyzeEvalRecords(records, source, options = {}) {
     assert.ok(evaluation, `${source}: ${group.stimulus}: missing evaluation summary`);
     evaluation.trials++;
     if (trial.status === "error") {
-      const classification = classifyTrialError(trial.error);
-      evaluation.errored.push(classification);
-      group.erroredCategories.push(classification);
+      evaluation.errored.push(classifyTrialError(trial.error));
     } else {
       group.successful++;
       if (graderErrors > 0) evaluation.graderErrorTrials++;
@@ -248,6 +245,12 @@ export function analyzeEvalRecords(records, source, options = {}) {
     if (total > 0 && errored.length === total) {
       labels.add(OUTCOMES.infrastructure);
       details.push("no trial completed successfully");
+    }
+    // Vally passes an evaluation with nothing planned, so an unpassed evaluation
+    // without any recorded trial means its trials were lost.
+    if (total === 0 && evalSummary.passed !== true) {
+      labels.add(OUTCOMES.infrastructure);
+      details.push("no trials recorded");
     }
     if (evaluation.graderErrorTrials) {
       labels.add(OUTCOMES.infrastructure);
