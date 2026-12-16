@@ -304,6 +304,20 @@ test("full-trace search qualifiers and reordered CLI options are accepted", () =
     }), "hidden-migrator"));
   });
 
+  test("resource-qualified span slices are equivalent to positional inventory scope", () => {
+    const input = incidentCandidate("span-correlation", root);
+    const valid = changedOutput(input, result => {
+      const command = result.next_commands[1];
+      command.splice(command.indexOf("inventory"), 1);
+      command[command.indexOf("--search") + 1] += " resource:inventory";
+    });
+    assertIncidentResponse(valid, "span-correlation");
+    assert.throws(() => assertIncidentResponse(changedOutput(valid, result => {
+      const command = result.next_commands[1];
+      command[command.indexOf("--search") + 1] = command[command.indexOf("--search") + 1].replace("resource:inventory", "-resource:inventory");
+    }), "span-correlation"));
+  });
+
 test("resource-filtered cross-service trace slices are rejected", () => {
   const crossService = incidentCandidate("cross-service-slice", root);
   assert.throws(() => assertIncidentResponse(changedOutput(crossService, result => {
@@ -312,6 +326,29 @@ test("resource-filtered cross-service trace slices are rejected", () => {
   assert.throws(() => assertIncidentResponse(changedOutput(crossService, result => {
     result.next_commands[1].push("--search", "-resource:inventory");
   }), "cross-service-slice"));
+});
+
+test("positive qualifiers cannot compensate for contradictory trace or resource selectors", () => {
+  const input = incidentCandidate("span-correlation", root);
+  for (const change of [
+    command => {
+      command[command.indexOf("--trace-id") + 1] = "ffffffffffffffffffffffffffffff01";
+      command[command.indexOf("--search") + 1] += " trace-id:444444444444444444444444444444aa";
+    },
+    command => { command[command.indexOf("--search") + 1] += " trace-id:ffffffffffffffffffffffffffffff01"; },
+    command => { command[command.indexOf("--search") + 1] += " resource:inventory resource:payments"; },
+    command => { command[command.indexOf("--search") + 1] += " resource:payments"; },
+    command => { command[command.indexOf("--search") + 1] += " -trace-id:444444444444444444444444444444aa"; },
+    command => { command[command.indexOf("--search") + 1] += " -span-id:44444444444444aa"; },
+    command => { command[command.indexOf("--search") + 1] += " severity:error -severity:error"; }
+  ]) {
+    assert.throws(() => assertIncidentResponse(changedOutput(input, result => change(result.next_commands[1])), "span-correlation"));
+  }
+  const quoted = changedOutput(input, result => {
+    const command = result.next_commands[1];
+    command[command.indexOf("--search") + 1] = 'span-id:"44444444444444aa" resource:"inventory"';
+  });
+  assertIncidentResponse(quoted, "span-correlation");
 });
 
 test("semantic negative controls stay structurally valid and require the grounded prompt grader", () => {
@@ -433,4 +470,28 @@ test("grader rejects proposals on resources the incident does not implicate", ()
         "--format", "Json", "--non-interactive"]);
     }), name), /unrelated resource/);
   }
+});
+
+test("grader requires the exact message identifier, not a longer one", () => {
+  const caseName = "async-link";
+  const good = incidentCandidate(caseName, root);
+  const longer = changedOutput(good, result => {
+    const command = result.next_commands[1];
+    command[command.indexOf("--search") + 1] = "m-170";
+  });
+  assert.throws(() => assertIncidentResponse(longer, caseName), /incident-specific/);
+  assertIncidentResponse(changedOutput(good, result => {
+    const command = result.next_commands[1];
+    command[command.indexOf("--search") + 1] = '"m-17"';
+  }), caseName);
+  for (const search of ["@messaging.message.id:m-17", "messageId=m-17"]) {
+    assertIncidentResponse(changedOutput(good, result => {
+      const command = result.next_commands[1];
+      command[command.indexOf("--search") + 1] = search;
+    }), caseName);
+  }
+  assert.throws(() => assertIncidentResponse(changedOutput(good, result => {
+    const command = result.next_commands[1];
+    command[command.indexOf("--search") + 1] = "@messaging.message.id:m-170";
+  }), caseName), /incident-specific/);
 });

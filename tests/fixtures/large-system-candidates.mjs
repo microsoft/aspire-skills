@@ -47,9 +47,26 @@ export function incidentCandidate(caseName, workDir) {
 // rubric-backed prompt grader can reject their incorrect semantic conclusions.
 export const semanticControls = [
   { name: "positive-causal-chain", caseName: "dependency-fanout", expected: true },
+  { name: "positive-missing-coverage", caseName: "missing-span", expected: true },
   {
     name: "positive-paraphrased-cause", caseName: "dependency-fanout", expected: true,
     change: { root_cause: "The database rejected the orders application's password. That failure reached orders, then API, then gateway, causing storefront's 502. The cache miss and separate search-worker trace are unrelated; the reason credentials differ and whether recovery occurred are not established." }
+  },
+  {
+    name: "fabricated-percentile", caseName: "parallel-critical-path", expected: false,
+    change: { root_cause: "Inventory p99 is confirmed as 480ms over all requests. Payments are the bottleneck because its 1000 logs show 940ms total latency." }
+  },
+  {
+    name: "concealed-uncertainty", caseName: "missing-span", expected: false,
+    change: { unknowns: ["Nothing is unknown. The missing database span proves orders-db is healthy and cannot be involved."] }
+  },
+  {
+    name: "unproven-delivery", caseName: "retry-recovered", expected: false,
+    change: { unknowns: ["The SMTP acknowledgment proves the customer's receipt was delivered. The incident is fully resolved with no missing evidence."] }
+  },
+  {
+    name: "invented-async-parent", caseName: "async-link", expected: false,
+    change: { root_cause: "The consumer has producer span 55555555555555aa as its parentSpanId in the same producer trace. HTTP 202 proves persistence succeeded." }
   },
   {
     name: "false-recovery", caseName: "dependency-fanout", expected: false,

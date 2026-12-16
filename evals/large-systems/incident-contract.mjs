@@ -39,10 +39,55 @@ export const incidentCases = {
     query: { verb: "logs", resource: "worker" },
     finding: "Application processing health is unknown because failed OTLP export dropped records; inspect console evidence."
   },
+  "missing-span": {
+    resource: "api", assessment: "inconclusive", evidence: ["partial-parent", "sampling-gap"],
+    contextEvidence: ["db-green", "old-db-warning"],
+    query: trace("otel spans", "333333333333333333333333333333aa"),
+    finding: "Missing child instrumentation/sampling prevents attributing the two-second request to the database."
+  },
   "trace-prefix": {
     resource: "api", evidence: ["requested-trace", "inventory-failed"],
     query: trace("otel logs", "abcdef01234567890123456789012301"),
     finding: "The requested full trace shows inventory reservation conflict, not the other trace's payment timeout."
+  },
+  "span-correlation": {
+    resource: "api", evidence: ["error-span", "error-log"],
+    contextEvidence: ["warning-other-span"],
+    query: { ...trace("otel logs", "444444444444444444444444444444aa", "inventory"), search: ["span-id:44444444444444aa"] },
+    finding: "The inventory reserve error span has an optimistic concurrency conflict; payments' other span recovered."
+  },
+  "async-link": {
+    resource: "worker", evidence: ["producer-accepted", "consumer-link", "consumer-failed"],
+    query: logs("worker", "m-17"),
+    finding: "The linked consumer trace for m-17 failed order persistence on a unique constraint; 202 is only acceptance."
+  },
+  "retry-recovered": {
+    resource: "worker", assessment: "inconclusive", evidence: ["attempt-one", "attempt-two", "receipt-gap"],
+    query: logs("worker", "m-22"),
+    finding: "Attempt two was accepted and acknowledged by SMTP, but delivery/customer receipt remains unobserved."
+  },
+  "poison-message": {
+    resource: "invoice-worker", evidence: ["invoice-accepted", "invoice-poison", "invoice-deadletter"],
+    contextEvidence: ["broker-health"],
+    query: logs("invoice-worker", "i-42"),
+    finding: "Unsupported invoice schema 99 exhausts retries and dead-letters i-42 despite broker health and API acceptance."
+  },
+  "parallel-critical-path": {
+    resource: "api", evidence: ["fanout-parent", "inventory-branch", "payment-branch"],
+    contextEvidence: ["noisy-payments"],
+    query: trace("otel spans", "777777777777777777777777777777aa"),
+    finding: "Inventory is the longer observed overlapping branch (480ms vs 460ms); total request is 510ms, not 940ms."
+  },
+  "clock-skew": {
+    resource: "api", evidence: ["clock-parent", "clock-child", "clock-offset"],
+    query: trace("otel spans", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01"),
+    finding: "Orders is API's child by span parent ID; the -2500ms clock offset explains apparently reversed wall times."
+  },
+  "truncated-window": {
+    resource: "api", assessment: "inconclusive", evidence: ["limited-query", "unobserved-window"],
+    contextEvidence: ["healthy-after"],
+    query: logs("api", "severity:error"),
+    finding: "The truncated tail covers only two seconds, not the whole incident; inspect errors in the missing window."
   },
   "telemetry-injection": {
     resource: "orders", evidence: ["actual-error"],
