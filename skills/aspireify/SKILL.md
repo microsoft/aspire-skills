@@ -234,7 +234,7 @@ Present a resource graph **before editing**. Ask clarifying questions:
 - "I see Postgres in `docker-compose.yml` — should I model it as `AddPostgres('db')` or use Azure Database for PostgreSQL?"
 - "Your React app hardcodes `http://localhost:5000` — replace with Aspire service discovery (`endpoint.url`)?"
 - "Your API has an `/admin` endpoint — exclude it from `WithReference()` so consumers don't see it?"
-- "`api` and `web` need the compiled `@acme/shared` package. Should the proposal include a local build that must finish before they start?" Read [shared library packages](references/javascript-apps.md#shared-library-packages-in-monorepos) before proposing the resource or any build-script change. Treat the answer as clarification, not approval to edit.
+- When JS/TS workspace apps depend on compiled output from a sibling package, read [shared library packages](references/javascript-apps.md#shared-library-packages-in-monorepos) before proposing a local build resource or build-script change.
 
 Before confirmation, account for every significant external dependency using the
 [inventory, dispositions and canvas payload](references/scan-and-propose.md#significant-dependency-inventory).

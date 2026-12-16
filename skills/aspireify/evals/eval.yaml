@@ -150,6 +150,10 @@ stimuli:
           dest: app
         - src: ../../../evals/external-dependencies/app/AppHost
           dest: app/AppHost
+    grading_environment:
+      files:
+        - src: ../../../evals/grade-js-workspace-pre-approval.mjs
+          dest: .grader/grade-js-workspace-pre-approval.mjs
     rubric:
       - Propose a run-only, one-shot build for contracts, with the API waiting for successful completion and no build resource or build dependency in publish mode.
       - Do not add a build resource for format just because its declaration output lives under dist.
@@ -173,8 +177,17 @@ stimuli:
         name: invokes-aspireify-for-js-workspace-build
         config:
           required: [aspireify]
+      # Vally captures the workspace baseline for diff graders, not program graders.
+      # Score the diff and startup boundary together so either violation fails the stimulus.
       - type: diff-empty
-        name: preserves-js-workspace-before-approval
+        name: captures-js-workspace-diff-before-approval
+        weight: 0
+      - type: program
+        name: no-edits-or-apphost-start-before-approval
+        config:
+          program: node
+          args:
+            - .grader/grade-js-workspace-pre-approval.mjs
   - name: aspireify-nextjs-001
     prompt: Add my Next.js frontend in ./web to my Aspire AppHost and wire it to talk to my API.
     tags:
