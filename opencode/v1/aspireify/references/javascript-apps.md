@@ -52,32 +52,9 @@ When the framework supports reading the port from an env var or Aspire already h
 
 ## Yarn/pnpm workspace monorepos
 
-In monorepos that use **yarn workspaces** or **pnpm workspaces**, all workspace packages share a single root-level `node_modules/` directory (hoisted or symlinked). This creates two specific problems with `.withYarn()` / `.withPnpm()`:
+Install dependencies once at the workspace root with the repository's package manager before starting the AppHost. Per-resource installers can repeat the root install and contend for files (`EPERM` on Windows).
 
-1. **Concurrent install conflicts (Windows)**: `.withYarn()` runs `yarn install` before each resource starts. When multiple resources start concurrently, each triggers a root-level `yarn install` that tries to write to the shared `node_modules/`. On Windows, this causes `EPERM: operation not permitted` errors when one resource's running process (e.g., `esbuild.exe`) holds a file lock while another `yarn install` tries to overwrite it.
-
-2. **Redundant installs**: In a properly set up workspace, `yarn` at the root installs everything for all workspaces. Running `yarn install` per-resource is redundant and slow.
-
-**The fix: don't use `.withYarn()` on individual workspace resources.** Instead, ensure dependencies are installed once at the root before starting:
-
-```typescript
-// ❌ WRONG for workspace monorepos — concurrent installs cause file locking errors
-const app = await builder.addViteApp("app", "./packages/frontend")
-    .withYarn();  // triggers yarn install at startup → EPERM on Windows
-
-const api = await builder.addNodeApp("api", "./packages/api", "src/index.ts")
-    .withYarn();  // second concurrent yarn install → file lock conflict
-
-// ✅ CORRECT for workspace monorepos — deps already installed at root
-const app = await builder.addViteApp("app", "./packages/frontend");
-
-const api = await builder.addNodeApp("api", "./packages/api", "src/index.ts")
-    .withRunScript("start:dev");
-```
-
-Tell the user: *"This is a yarn workspace monorepo — I'll skip `.withYarn()` on individual resources since dependencies are shared at the root. Make sure to run `yarn` at the root before `aspire start`."*
-
-**This only applies to workspace monorepos with shared `node_modules`.** For standalone apps or apps with independent `node_modules` directories, `.withYarn()` / `.withPnpm()` is correct and should be used — it ensures deps are installed before the resource starts.
+Keep the package manager explicit on workspace resources that run package scripts, but disable their installers: `.withYarn({ install: false })` or `.withPnpm({ install: false })` in TypeScript, `.WithYarn(install: false)` or `.WithPnpm(install: false)` in C#. For npm, use `.withNpm({ install: false })` or `.WithNpm(install: false)`. Omitting the wrapper on `AddJavaScriptApp` or `AddViteApp` falls back to npm, not the workspace's package manager. Keep automatic installs for standalone apps with independent dependencies.
 
 ## Shared library packages in monorepos
 
@@ -85,22 +62,27 @@ Many JS/TS workspaces (npm or yarn `workspaces`, `pnpm-workspace.yaml`) link a s
 
 In the proposal, describe the one-shot build, its run-mode scope, which consumers wait for successful completion, and any `package.json` change. The canvas uses the generic `waitFor` edge kind: state `WaitForCompletion` explicitly in the build resource's `detail` so the graph does not imply the AppHost should use ordinary `WaitFor`. Discussing the build is not permission to edit. Wait for the proposal confirmation (canvas, or explicit chat confirmation when the canvas host is unavailable) and apply only the approved wiring and script changes.
 
-Once confirmed, wire a run-mode build resource that runs the shared package's `build` script and make every consumer `waitForCompletion` on it:
+After confirmation, wire the run-only build and make each consumer wait for it. These examples assume an npm workspace: run `npm install` once at the workspace root before `aspire start`. For pnpm or Yarn, use that manager's root install and [matching wrappers with installs disabled](#yarnpnpm-workspace-monorepos) on the consumers and build resource.
 
 ```typescript
 const isRunMode = await builder.executionContext().isRunMode();
 
 const api = await builder
     .addJavaScriptApp("api", "../services/api", { runScriptName: "dev" })
+    .withNpm({ install: false })
     .withHttpEndpoint({ name: "http", env: "PORT" });
 
 const web = await builder
     .addViteApp("web", "../apps/web")
+    .withNpm({ install: false })
     .withReference(api)
     .waitFor(api);
 
 if (isRunMode) {
-    const shared = await builder.addJavaScriptApp("shared-build", "../packages/shared", { runScriptName: "build" });
+    const shared = await builder
+        .addJavaScriptApp("shared-build", "../packages/shared", { runScriptName: "build" })
+        .withNpm({ install: false });
+
     await api.waitForCompletion(shared);
     await web.waitForCompletion(shared);
 }
@@ -108,15 +90,19 @@ if (isRunMode) {
 
 ```csharp
 var api = builder.AddJavaScriptApp("api", "../services/api", "dev")
+    .WithNpm(install: false)
     .WithHttpEndpoint(env: "PORT");
 
 var web = builder.AddViteApp("web", "../apps/web")
+    .WithNpm(install: false)
     .WithReference(api)
     .WaitFor(api);
 
 if (builder.ExecutionContext.IsRunMode)
 {
-    var shared = builder.AddJavaScriptApp("shared-build", "../packages/shared", "build");
+    var shared = builder.AddJavaScriptApp("shared-build", "../packages/shared", "build")
+        .WithNpm(install: false);
+
     api.WaitForCompletion(shared);
     web.WaitForCompletion(shared);
 }

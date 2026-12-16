@@ -1,0 +1,92 @@
+name: 🐞 Bug report
+description: A skill or canvas gave wrong guidance, did the wrong thing, or failed
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This tracker is for bugs in the aspire-skills skills and canvas extensions. Report bugs in Aspire itself (CLI, dashboard, hosting, integrations) in [microsoft/aspire](https://github.com/microsoft/aspire/issues).
+
+        If you believe you have found a security issue, do NOT open an issue. Report it via [MSRC](https://msrc.microsoft.com/create-report) or see [SECURITY.md](https://github.com/microsoft/aspire-skills/blob/main/SECURITY.md) (no-login email fallback: `secure@microsoft.com`).
+
+        Do not paste secrets, dashboard tokens, connection strings, or private application data. Redact them from transcripts and logs.
+  - type: checkboxes
+    attributes:
+      label: Is there an existing issue for this?
+      description: Please search [aspire-skills issues](https://github.com/microsoft/aspire-skills/issues) first.
+      options:
+        - label: I have searched the existing issues
+          required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected area
+      description: Pick the best match. Mention the specific skill or canvas in the description if you know it.
+      multiple: true
+      options:
+        - Skills
+        - Canvas
+        - Plugin install or packaging
+        - Other / Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: What did the agent or canvas do, and what was wrong with it?
+    validations:
+      required: true
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior
+      description: What should the agent or canvas have done instead?
+    validations:
+      required: false
+  - type: textarea
+    id: prompt
+    attributes:
+      label: Prompt and transcript excerpt
+      description: |
+        The prompt you gave and the relevant part of the agent's response. A short, redacted excerpt is more useful than a full log.
+    validations:
+      required: false
+  - type: textarea
+    id: repro-steps
+    attributes:
+      label: Steps to reproduce
+      description: |
+        A minimal project or a description of the project shape (AppHost language, resource types) is enough. Please don't attach `.zip` files or private repositories.
+    validations:
+      required: false
+  - type: input
+    id: agent
+    attributes:
+      label: Agent host and version
+      placeholder: GitHub Copilot app 1.0.x, Copilot CLI, VS Code, Claude Code, Cursor, Gemini CLI, ...
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: aspire-skills version
+      description: The installed plugin version, if you know it.
+      placeholder: 0.x.y
+    validations:
+      required: false
+  - type: textarea
+    id: aspire-doctor-output
+    attributes:
+      label: Aspire doctor output
+      description: Run `aspire doctor` and paste the output here. If your Aspire CLI version is not included (or `aspire doctor` is unavailable), also include `aspire --version`.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Anything else?
+      description: OS, model, screenshots, or links that help explain the problem.
+    validations:
+      required: false

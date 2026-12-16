@@ -205,7 +205,7 @@ test("proposal template consistently models the worker and external dispositions
     const dispositions = template.split("DEPENDENCY DISPOSITIONS")[1].split("QUESTIONS BEFORE I EDIT")[0];
     assert.match(dispositions, /externalDependencyId=catalog/);
     for (const name of ["events", "storage"]) {
-        const entry = dispositions.split(`  - ${name}:`)[1].split("\n  - ")[0];
+        const entry = dispositions.split(new RegExp(`\\n  - ${name}[:\\n]`))[1].split("\n  - ")[0];
         assert.ok(entry.includes("not-modeled"), `${name} must retain configuration/SDK ownership`);
     }
     assert.doesNotMatch(dispositions, /Worker\/|[Dd]efer/);
@@ -323,4 +323,20 @@ test("external modeling evals use generic read-only source evidence and focused 
         assert.ok(worker.includes(evidence), `Missing fixture evidence: ${evidence}`);
     }
     assert.doesNotMatch(worker, /endpoint_url\s*=|\/health/);
+});
+
+// Agents redacted credentials by dropping the key, so the inventory must name every key and fallback.
+test("external key inventory is exhaustive and redacts credentials by withholding values", () => {
+    assert.match(scan, /key inventory is exhaustive in both the canvas payload and the chat fallback/);
+    assert.match(scan, /each fallback source/);
+    assert.match(scan, /Omitting a credential key is\s+not redaction/);
+    const example = scan.split("DEPENDENCY DISPOSITIONS")[1]?.split("QUESTIONS BEFORE I EDIT")[0];
+    assert.ok(example, "scan-and-propose.md must keep its chat proposal example");
+    assert.match(example, /falling back to\s+\S+\s+\(value withheld\)/);
+    assert.match(example, /certificate/i);
+    for (const label of ["Purpose", "Configuration keys", "Source", "Lifecycle owner", "Endpoint selection"]) {
+        assert.equal(example.match(new RegExp(`^\\s+${label}:`, "gm"))?.length, 3, `every example dependency states ${label}`);
+    }
+    assert.match(scan, /Label each dependency with\s+the canvas fields/);
+    assert.match(skill, /including credential keys and each fallback source/);
 });
