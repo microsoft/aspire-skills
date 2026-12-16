@@ -101,6 +101,106 @@ test("all actions reject conflicting targets but accept equivalent canonical spe
     assert.deepEqual(await action("get_confirmation", {}, "target-match"), confirmed);
 });
 
+test("browser snapshots retain endpoint IDs before duplicate names can be confirmed", async (t) => {
+    const h = await setup(t, "endpoint-ids");
+    const before = await h.review();
+    await action("set_proposal", {
+        appHostPath: h.appHostPath,
+        proposalGeneration: before.proposalGeneration,
+        resources: [
+            { id: "api", name: "api", type: "Node.js", serviceId: "api" },
+            { id: "cache-a", name: "cache", type: "Container" },
+            { id: "cache-b", name: "cache", type: "Container" },
+        ],
+        edges: [{ id: "api-cache", from: "api", to: "cache-a", kind: "reference" }],
+    }, "endpoint-ids");
+    const snapshot = await h.review();
+    assert.equal(snapshot.proposal.edges[0].fromId, "api");
+    assert.equal(snapshot.proposal.edges[0].toId, "cache-a");
+    assert.equal(snapshot.proposal.edges[0].to, "cache");
+    assert.ok(snapshot.validation.issues.length > 0);
+
+    const addAmbiguous = await h.post("/api/proposal/edge/add", snapshot, {
+        from: "api", to: "cache", kind: "waitFor",
+    });
+    assert.equal(addAmbiguous.status, 409);
+    const addPayload = await addAmbiguous.json();
+    assert.equal(addPayload.ok, false);
+    assert.match(addPayload.error, /More than one resource is named "cache".*unique name/);
+
+    const updateAmbiguous = await h.post("/api/proposal/edge", snapshot, {
+        id: "api-cache", from: "api", to: "cache", kind: "waitFor",
+    });
+    assert.equal(updateAmbiguous.status, 409);
+    const updatePayload = await updateAmbiguous.json();
+    assert.equal(updatePayload.ok, false);
+    assert.match(updatePayload.error, /More than one resource is named "cache".*unique name/);
+});
+
+test("browser snapshots keep unset endpoint IDs empty on legacy name-only edges", async (t) => {
+    const appHostPath = join(workspacePath, "legacy-edge-ids", "AppHost");
+    const identity = await resolveAppHostIdentity(appHostPath);
+    const store = new DurableSnapshotStore(workspacePath);
+    await store.save(identity.domainId, {
+        appHostPath: identity.appHostPath,
+        apphostStyle: "typescript",
+        revision: 2,
+        proposalLoaded: true,
+        proposalGeneration: 1,
+        services: [],
+        proposal: {
+            generatedAt: "2026-01-01T00:00:00.000Z",
+            resources: [
+                { id: "api", name: "api", type: "Node.js", include: true },
+                { id: "db", name: "db", type: "Container", include: true },
+            ],
+            edges: [{ id: "legacy-edge", from: "api", to: "db", kind: "reference" }],
+        },
+    });
+    const opened = await canvas.open({ instanceId: "legacy-edge-ids", input: { appHostPath } });
+    t.after(() => canvas.onClose({ instanceId: "legacy-edge-ids" }));
+    const url = new URL(opened.url);
+    const headers = { "x-aspireify-token": url.searchParams.get("token") };
+    const snapshot = await (await fetch(new URL("/api/snapshot", url), { headers })).json();
+    assert.equal(snapshot.proposal.edges.length, 1);
+    assert.equal(snapshot.proposal.edges[0].from, "api");
+    assert.equal(snapshot.proposal.edges[0].to, "db");
+    assert.equal(snapshot.proposal.edges[0].fromId, undefined);
+    assert.equal(snapshot.proposal.edges[0].toId, undefined);
+});
+
+test("multiple parents and parent cycles block confirmation instead of reaching the AppHost", async (t) => {
+    const h = await setup(t, "parent-blockers");
+    const resources = ["api", "pg", "sql", "a", "b"].map((id) => ({ id, name: id, type: "Container" }));
+    for (const [edges, pattern, flagged] of [
+        [[
+            { id: "api-pg", from: "api", to: "pg", kind: "parent" },
+            { id: "api-sql", from: "api", to: "sql", kind: "parent" },
+        ], /Resource "api": Has more than one parent \("pg", "sql"\)/, ["api"]],
+        [[
+            { id: "a-b", from: "a", to: "b", kind: "parent" },
+            { id: "b-a", from: "b", to: "a", kind: "parent" },
+        ], /Parent connections form a cycle: "(a|b)" → "(a|b)" → "(a|b)"/, ["a", "b"]],
+    ]) {
+        const before = await h.review();
+        await action("set_proposal", {
+            appHostPath: h.appHostPath, proposalGeneration: before.proposalGeneration, resources, edges,
+        }, "parent-blockers");
+        const snapshot = await h.review();
+        assert.ok(snapshot.validation.issues.some((issue) => pattern.test(issue)), snapshot.validation.issues.join("\n"));
+        assert.deepEqual(Object.keys(snapshot.validation.resourceIssues).sort(), flagged);
+        assert.notEqual((await h.post("/api/confirm", snapshot)).status, 200);
+    }
+    const before = await h.review();
+    await action("set_proposal", {
+        appHostPath: h.appHostPath, proposalGeneration: before.proposalGeneration, resources,
+        edges: [{ id: "api-pg", from: "api", to: "pg", kind: "parent" }],
+    }, "parent-blockers");
+    const valid = await h.review();
+    assert.deepEqual(valid.validation.issues, []);
+    assert.equal((await h.post("/api/confirm", valid)).status, 200);
+});
+
 test("renderer tokens and claimed approval fields cannot replace the host's user decision", async (t) => {
     const unconfirmed = await setup(t, "host-required-confirm");
     const confirmed = await setup(t, "host-required-restart");

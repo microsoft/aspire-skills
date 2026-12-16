@@ -81,8 +81,8 @@ or command shapes; C#, TypeScript, and Go AppHost APIs differ.
 
 ### Account for configuration without forcing migration
 
-Scan configuration sources and setup scripts; report key names and source locations,
-never secret values or authenticated URLs. Propose resources, parameters, or retained
+Scan configuration sources and setup scripts; report every key name and source location,
+including credential keys and each fallback source, never secret values or authenticated URLs. Propose resources, parameters, or retained
 configuration based on the consumer's contract, not automatic migration. A URL parameter
 is configuration, not a service resource. Preserve SDK-owned authentication, endpoint
 discovery, protected transports, retries and recovery. Never delete `.env` files or
@@ -226,7 +226,8 @@ runnable projects, compose infrastructure, configuration consumers and endpoints
 Check Java build files and wrappers, executable JARs, and Rust Cargo manifests for
 evidence of runnable services, not just libraries or workspace roots.
 Include significant HTTPS APIs, WebSocket streams and SDK-selected dependencies.
-Record purpose, configuration key/source (no secret values), lifecycle ownership
+Record purpose, consuming symbol, every configuration key and source, including credential fallbacks
+(values withheld), lifecycle ownership
 and explicit versus dynamic endpoint selection using the reference's inventory fields.
 
 ### 2. Propose
@@ -331,6 +332,11 @@ Each project should call `builder.AddServiceDefaults();` to opt into OpenTelemet
 health checks, and service discovery. Add the `Aspire.ServiceDefaults` project
 reference (or NuGet for non-monorepo). See
 [references/service-defaults.md](references/service-defaults.md).
+
+ServiceDefaults also adds standard HTTP resilience, including retries, to every
+`IHttpClientFactory` client. Flag clients that call rate-limited or non-idempotent external
+APIs and override resilience for that client only; see
+[Per-Client Resilience Overrides](references/service-defaults.md#per-client-resilience-overrides).
 
 ## Endpoint & Reference Conventions
 

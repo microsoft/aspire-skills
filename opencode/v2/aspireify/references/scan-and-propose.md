@@ -40,10 +40,10 @@ For each significant external dependency, use only these
 | `name` | Human-readable dependency name |
 | `type` | Discovered dependency kind, such as HTTPS API, WebSocket stream, or SDK-selected storage |
 | `purpose` | Feature and consumers |
-| `configurationKeys` | Array of configuration key names, including environment or credential-provider keys, never values |
-| `source` | File/line or setup-document locations supporting the inventory |
+| `configurationKeys` | Array of every configuration key name the dependency reads, including credential keys and each fallback source (an environment variable and a settings-file key are separate entries), never values |
+| `source` | Consuming file and symbol (function, class, or method) plus configuration file/line or setup-document locations supporting the inventory |
 | `lifecycleOwner` | Separately operated or provider-managed, with client/SDK ownership of authentication, transport and recovery |
-| `endpointSelection` | Explicit configured address versus dynamic SDK selection, with selection inputs such as region or account |
+| `endpointSelection` | Explicit configured address versus dynamic SDK selection, with selection inputs such as region or account; say plainly when no URL is configured |
 
 `id`, `name`, and `type` are required strings. The remaining fields are optional
 strings except `configurationKeys`. Keep evidence in `source`, not an invented
@@ -52,6 +52,17 @@ the treatment's `unresolved` field, not the discovery payload.
 Never copy secret values, connection strings, tokens, or authenticated URLs into
 the inventory, proposal, chat, or canvas. Do not invent a stable URL for an
 SDK-selected endpoint or infer a health endpoint from an API URL.
+
+The key inventory is exhaustive in both the canvas payload and the chat fallback.
+For each dependency, name the consuming symbol (for example, `upload_report()` in
+`worker/storage.py`) and state its endpoint selection, then list every key it
+reads (endpoint, region, credential, certificate or transport, and retry settings)
+with its source location. When code
+falls back from one source to another, such as an environment variable then a
+settings-file key, list each source in precedence order. Redact credentials by
+naming the key and location and withholding the value (for example,
+`apiToken` in `settings.json:3`, value withheld). Omitting a credential key is
+not redaction; it hides evidence the user needs to confirm the proposal.
 
 A local-process-only AppHost can be correct. It is not permission to silently omit
 remote dependencies: explain the inventory and exclusions, and clarify material
@@ -67,8 +78,8 @@ rationale, not a separate status.
 
 | Disposition (rationale) | Canvas treatment | Evidence-backed rationale to present |
 |-------------------------|------------------|--------------------------------------|
-| **Proposed resource** | `externalDependencyId` mapping | Name the concrete benefit: descriptive-only dashboard visibility, a consumer that understands discovery, deliberate endpoint wiring, or meaningful opt-in diagnostics. State what ownership and behavior remain unchanged. |
-| **Retained configuration/SDK ownership** | `not-modeled`; `reason` names what keeps ownership | Explain why existing configuration or SDK-selected endpoints/authentication/transport/recovery are more accurate; an optional URL parameter is still configuration, not a service. |
+| **Proposed resource** | `externalDependencyId` mapping | Name the concrete benefit: descriptive-only dashboard visibility, a consumer that understands discovery, deliberate endpoint wiring, or meaningful opt-in diagnostics. State what ownership and behavior remain unchanged, and that a descriptive-only entry does not prove availability or health. |
+| **Retained configuration/SDK ownership** | `not-modeled`; `reason` names what keeps ownership | Explain why existing configuration or SDK-selected endpoints/authentication/transport/recovery are more accurate, citing the concrete evidence (for example, the region, CA bundle, and retry settings the client reads); an optional URL parameter is still configuration, not a service. |
 | **Outside the agreed scope** | `not-modeled`; `reason` names the agreed scope boundary | Cite the scope decision from chat that excludes it (for example, a separately owned feature or environment). |
 | **Agreed deferred investigation** | `deferred`; `reason` plus `unresolved` (the missing evidence or open question) | State the missing evidence, the question to resolve, and the user's agreement to defer. |
 | (none supplied) | `not-assessed` | Shown by the canvas when no mapping or treatment exists. The canvas still allows confirmation; a confirmed `not-assessed` item is unassessed, not approved. |
@@ -87,6 +98,11 @@ Keep this accounting separate from the runnable resource graph:
 
 - If the canvas host is unavailable, present the same external inventory, resource
   mappings, treatments, reasons, and unresolved questions with the proposal in chat.
+  Label each dependency with the canvas fields (Purpose, Configuration keys,
+  Source with the consuming symbol, Lifecycle owner, Endpoint selection), add
+  Preserved behavior (authentication, transport and certificates, retries,
+  recovery), then give its disposition. Do not drop a field because it seems
+  obvious, and give out-of-scope or not-modeled dependencies the full inventory too.
   Obtain explicit user confirmation before implementation; do not fabricate a
   `get_confirmation` result or bypass an available canvas's approval boundary.
 - Send discovered external APIs, WebSocket streams, and SDK-selected endpoints through
@@ -233,18 +249,39 @@ PROPOSED RESOURCE GRAPH
   - web (Next.js) → references api; waits for api; WithBrowserLogs
   - catalog (ExternalService) → descriptive-only, with no references, checks or waits
 
-DEPENDENCY DISPOSITIONS (evidence locations, never secret values)
-  - catalog: product lookup for api. Catalog:BaseUrl in Api/appsettings.json is
-    consumed in Api/CatalogClient.cs. Explicit HTTPS, provider-operated.
+DEPENDENCY DISPOSITIONS (every key and source location, never secret values)
+  - catalog
+    Purpose: product lookup for api
+    Configuration keys: Catalog:BaseUrl; CATALOG_API_KEY, falling back to
+      Catalog:ApiKey (value withheld)
+    Source: CatalogClient.GetItemsAsync in Api/CatalogClient.cs, which reads
+      CATALOG_API_KEY at line 18; Catalog:BaseUrl and Catalog:ApiKey at
+      Api/appsettings.json:4-5
+    Lifecycle owner: provider-operated
+    Endpoint selection: explicit configured HTTPS address
+    Preserved behavior: API key auth and client retries stay in CatalogClient
     Proposed resource: externalDependencyId=catalog maps to catalog ExternalService
-    for descriptive-only visibility. Existing configuration and the authenticated
-    client remain unchanged, with no checks or waits.
-  - events: updates for worker. EVENTS_URL in setup docs is consumed in worker/stream.py.
-    Explicit WSS, provider-operated. not-modeled: retain configuration and SDK
-    auth/reconnect, with no HTTP health check or startup gate.
-  - storage: archival for worker. STORAGE_REGION in setup docs is used by the SDK
-    factory in worker/storage.py. Provider-managed, SDK-selected endpoint.
-    not-modeled: retain SDK endpoint selection, authentication, TLS and retries.
+      for descriptive-only visibility, with no references, checks or waits.
+  - events
+    Purpose: updates for worker
+    Configuration keys: EVENTS_URL; EVENTS_TOKEN (value withheld)
+    Source: subscribe() in worker/stream.py:9-12 reads both keys; EVENTS_URL is
+      documented in docs/setup.md
+    Lifecycle owner: provider-operated
+    Endpoint selection: explicit configured WSS address
+    Preserved behavior: token auth and SDK reconnect
+    not-modeled: retain configuration and SDK recovery, with no HTTP health check
+      or startup gate.
+  - storage
+    Purpose: archival for worker
+    Configuration keys: STORAGE_REGION; STORAGE_TLS_CERT_FILE (certificate path)
+    Source: upload_report() in worker/storage.py:7-11 reads both keys; both are
+      documented in docs/setup.md
+    Lifecycle owner: provider-managed
+    Endpoint selection: dynamic; no URL is configured, and the SDK selects the
+      regional endpoint from STORAGE_REGION
+    Preserved behavior: SDK authentication, the certificate file, and SDK retries
+    not-modeled: retain SDK endpoint selection, authentication, transport and retries.
 
 QUESTIONS BEFORE I EDIT
   1. Replace appsettings Postgres connection string with Aspire service discovery? [Y/n]
