@@ -311,9 +311,39 @@ vally eval --eval-spec skills/aspire-monitoring/evals/eval.yaml --tag incident=d
 node scripts/check-eval-results.mjs ./results .
 ```
 
-The offline tests show that some deliberately wrong conclusions still satisfy
-the structural checks. They do not establish that a model judge rejects those
-conclusions.
+Semantic grader qualification is separately opt-in and makes **thirteen judge calls**:
+three positive controls (including a paraphrase) and ten deliberately wrong answers with otherwise valid
+IDs/commands/reads. It uses Vally's existing `PromptGrader` and Copilot judge
+client, not a new evaluation engine:
+
+```bash
+# Use the @microsoft/vally module installed alongside the pinned Vally CLI.
+node evals/large-systems/check-semantic-controls.mjs /path/to/node_modules/@microsoft/vally/dist/index.js
+```
+
+Set the existing Copilot runtime/authentication environment as documented below.
+On Windows, supply a Windows module path. `npm test` never runs these model calls.
+The runner also exercises the program grader through Vally's actual disposable
+workspace pipeline for every control, including the otherwise structurally valid
+semantic negatives.
+The runner exits nonzero for incorrect positive/negative verdicts or judge
+infrastructure errors. The structural tests explicitly demonstrate that semantic
+counterexamples pass the structural layer and therefore need the independent judge;
+they do **not** claim offline proof that a model judge rejects them.
+
+To replay captured CI structural results, download the redacted artifact and
+provide its `results.jsonl` and the exact evaluated commit:
+
+```bash
+node evals/large-systems/replay-ci.mjs /path/to/results.jsonl <40-character-head-sha>
+```
+
+This hydrates the saved workspace diffs and reads original fixture bytes from
+that Git commit, then reproduces workspace relocation without modifying captured
+events. It requires exactly one successful captured trial per incident, compares
+each replayed structural verdict with the recorded `large-<case>-contract` program
+verdict, and exits nonzero on any disagreement. It is not an agent run or a
+semantic-judge rerun.
 
 For local model-backed qualification, verify the recorded skill activation
 path/content actually belongs to the evaluated canonical skill. An app-hosted
