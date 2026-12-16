@@ -2,19 +2,19 @@
 name: aspireify
 description: >-
   **WORKFLOW SKILL** - Wire Aspire AppHosts or repair TypeScript AppHost toolchains.
-  Scans the repo, proposes a resource graph, edits C#, file-based C#, TypeScript, or Go
-  AppHosts, wires ServiceDefaults + OTel, validates with `aspire start`, then stops.
-  USE FOR: wire/scaffold AppHost, add Postgres/Redis/Rabbit/Mongo, connect frontend
-  to API, after `aspire init`, AddNextJsApp, AddViteApp, WithBrowserLogs,
-  Interaction Service, command arguments, apphost.cs, apphost.mts, apphost.go,
-  unified withEnvironment, .aspire/modules refusal, config/secrets,
-  TS dependency restore, pnpm/yarn/bun, or Yarn Classic.
-  DO NOT USE FOR: skeleton drop (aspire-init), lifecycle-only start/stop/wait/restart
-  or `aspire update --migrate` (aspire-orchestration), publish/deploy/destroy
+  Scans the repo, proposes a resource graph, edits C#, TypeScript, or Go AppHosts,
+  wires ServiceDefaults + OTel, validates via `aspire start`, then stops.
+  USE FOR: wire/scaffold AppHost, Postgres/Redis/Rabbit/Mongo, frontend to API,
+  Java (Maven, Gradle, JAR), Rust (Cargo), after `aspire init`, AddNextJsApp,
+  AddViteApp, WithBrowserLogs, Interaction Service, command arguments, apphost.cs,
+  apphost.mts, apphost.go, unified withEnvironment, .aspire/modules refusal,
+  config/secrets, TS dependency restore, pnpm/yarn/bun, Yarn Classic.
+  DO NOT USE FOR: skeleton drop (aspire-init), start/stop/wait/restart or
+  `aspire update --migrate` (aspire-orchestration), publish/deploy/destroy
   (aspire-deployment), logs/traces (aspire-monitoring), terminal authoring or
   automation (aspire-terminals).
-  INVOKES: aspire CLI, AppHost source edits, ServiceDefaults wiring.
-  FOR SINGLE OPERATIONS: Run `aspire add PACKAGE` directly for a one-off integration.
+  INVOKES: aspire CLI, AppHost edits, ServiceDefaults wiring.
+  FOR SINGLE OPERATIONS: Run `aspire add PACKAGE` directly.
 license: MIT
 metadata:
   author: Microsoft
@@ -223,6 +223,8 @@ For the detailed, upstream-parity workflow, load these references before editing
 
 Use the [scan checklist](references/scan-and-propose.md#scan-checklist) to find
 runnable projects, compose infrastructure, configuration consumers and endpoints.
+Check Java build files and wrappers, executable JARs, and Rust Cargo manifests for
+evidence of runnable services, not just libraries or workspace roots.
 Include significant HTTPS APIs, WebSocket streams and SDK-selected dependencies.
 Record purpose, consuming symbol, every configuration key and source, including credential fallbacks
 (values withheld), lifecycle ownership
@@ -300,6 +302,7 @@ not prove a dependency is active.
 | Mark admin endpoints with `ExcludeReferenceEndpoint = true` | Prevents consumers from receiving admin URLs via `WithReference()` |
 | Look up unfamiliar API: `aspire docs api search <query> --language csharp\|typescript\|go` (`go` needs the 17.0 CLI) | Don't guess overloads or builder chains |
 | Prefer first-party `AddGoApp` for Go services: preview from 13.4, stable from 17.0 | On 13.x, require approval and an explicit compatible preview version with `aspire add go --version <version>`. Authoring the AppHost itself in Go is a separate gate (Aspire 17.0+) |
+| Discover first-party [Java and Rust hosting](references/apphost-wiring.md#java-and-rust-apps) before proposing a fallback | Preview packages start at 13.6 and remain preview in 17.0; check the selected AppHost version and get approval before adding a compatible preview. Preserve existing integrations: first-party `AddRustApp` runs Cargo with no first-party Bacon equivalent, so `AddBaconApp` remains a CommunityToolkit API. |
 | Use context `.Services` / `await ctx.services().getInteractionService()` | `.ServiceProvider` is obsolete, and `ctx.services()` alone returns a services accessor |
 | Use `AddConnectionString` for external connection strings | `PublishAsConnectionString` is obsolete |
 | Check `IInteractionService.IsAvailable` before prompting | CLI-invoked commands may be noninteractive; prefer command arguments for dashboard + CLI input |

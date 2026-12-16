@@ -1305,6 +1305,59 @@ test("editing a connection that an update removed reports it instead of opening 
     assert.equal(renderer.requests.length, 0);
 });
 
+test("Java and Rust resources group under applications even without HTTP and appear in Add resource", async () => {
+    const renderer = await createRenderer(review(targetA, 4, {
+        services: [
+            {
+                id: "svc-java",
+                name: "Billing worker",
+                type: "Java",
+                framework: "Spring Boot",
+                exposesHttp: false,
+                path: "services/billing",
+            },
+            {
+                id: "svc-rust",
+                name: "Indexer",
+                type: "Rust",
+                framework: "Tokio",
+                exposesHttp: false,
+                path: "services/indexer",
+            },
+        ],
+        proposal: {
+            generatedAt: "2026-01-01T00:00:00.000Z",
+            resources: [
+                { id: "res-java", name: "billing", type: "Java app", serviceId: "svc-java", include: true },
+                { id: "res-rust", name: "indexer", type: "Rust app", serviceId: "svc-rust", include: true },
+                { id: "res-java-added", name: "manual-java", type: "Java", include: true },
+                { id: "res-rust-added", name: "manual-rust", type: "Rust", include: true },
+            ],
+            edges: [],
+        },
+    }));
+
+    for (const id of ["res-java", "res-rust", "res-java-added", "res-rust-added"]) {
+        assert.equal(
+            renderer.evaluate(`resourceRole(snapshot.proposal.resources.find((r) => r.id === "${id}"))`),
+            "applications",
+            id,
+        );
+        assert.equal(
+            renderer.evaluate(`resourceKind(snapshot.proposal.resources.find((r) => r.id === "${id}"))`),
+            "project",
+            id,
+        );
+    }
+
+    const html = await readFile(
+        new URL("../../extensions/aspireify/ui/index.html", import.meta.url),
+        "utf8",
+    );
+    assert.match(html, /<option value="Java" data-group="applications">Java<\/option>/);
+    assert.match(html, /<option value="Rust" data-group="applications">Rust<\/option>/);
+});
+
 test("Escape dismisses a focused tooltip and falls through to a hovered tooltip when the focused one is dismissed or hidden", async () => {
     const renderer = await createRenderer(graphReview(["api", "db"], []), { renderPlan: true });
     const keyboardTip = renderer.node("topology-help").parentElement;

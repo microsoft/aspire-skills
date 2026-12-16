@@ -2542,7 +2542,7 @@ const SERVICE_SCHEMA = {
         type: {
             type: "string",
             description:
-                "Precise discovered service type label, such as .NET project, Vite SPA, Next.js, Python, or Docker Compose service.",
+                "Precise discovered service type label, such as .NET project, Vite SPA, Next.js, Python, Java, Rust, or Docker Compose service.",
         },
         framework: { type: "string" },
         exposesHttp: { type: "boolean" },
@@ -2907,7 +2907,7 @@ const aspireifyCanvas = createCanvas({
                                 type: {
                                     type: "string",
                                     description:
-                                        "Precise Aspire resource type label, such as .NET project, Vite SPA, Next.js, Postgres, Redis, or Container.",
+                                        "Precise Aspire resource type label, such as .NET project, Vite SPA, Next.js, Python, Java, Rust, Postgres, Redis, or Container.",
                                 },
                                 serviceId: {
                                     type: "string",
