@@ -5,11 +5,12 @@ description: >-
   USE FOR: WithTerminal, withTerminal, TerminalService, TerminalLaunchOptions,
   docked terminals, terminal prompts, PromptTerminalAsync, TerminalPlacement,
   AspireTerminalKey, WithRepl, withRepl, aspire terminal ps/attach/tape play,
-  VHS tapes for Aspire, or terminal screen/input automation.
+  VHS tapes for Aspire, terminal screen/input automation, or navigating between
+  the dashboard Terminal and Console logs views for an interactive resource.
   DO NOT USE FOR: generic shell commands, ordinary AppHost resource wiring
-  (aspireify), start/stop/wait (aspire-orchestration), logs/traces or browser
-  telemetry (aspire-monitoring), deployment (aspire-deployment), or nonterminal
-  Interaction Service prompts (aspireify).
+  (aspireify), start/stop/wait (aspire-orchestration), retrieving or investigating
+  console logs, traces, or browser telemetry (aspire-monitoring), deployment
+  (aspire-deployment), or nonterminal Interaction Service prompts (aspireify).
   INVOKES: Aspire docs/API lookup, AppHost edits, Aspire terminal CLI;
   aspire-orchestration for lifecycle validation.
   FOR SINGLE OPERATIONS: Choose the terminal owner and lifetime first, then read
@@ -17,7 +18,7 @@ description: >-
 license: MIT
 metadata:
   author: Microsoft
-  version: "0.0.5"
+  version: "0.0.7"
 ---
 
 # Aspire Terminals
@@ -32,7 +33,8 @@ Before answering **or** editing, open the reference for the requested surface,
 including for read-only questions. This overview is not enough to write correct
 terminal code or tape syntax.
 
-- Resource PTYs or REPLs: read [resource terminals](references/resource-terminals.md).
+- Resource PTYs, dashboard Terminal/Console logs navigation, or REPLs: read
+  [resource terminals](references/resource-terminals.md).
 - Dock, prompts, cancellation or headless tools: read
   [AppHost terminals](references/apphost-terminals.md).
 - Any tape question: read [tapes](references/tapes.md) and
@@ -77,17 +79,25 @@ recommend, including headless alternatives:
    If docs lag a preview, inspect that exact package's public API/source. A newer
    CLI alone does not add hosting APIs to an older AppHost.
 3. `WithTerminal`/parameterless TS `withTerminal` exist in Aspire 13.5.
-   `TerminalService`, terminal prompts, headless automation, tape playback and the
-   six integration REPLs below are in the inspected **13.6 development source**.
+   `TerminalService`, terminal prompts, headless automation and tape playback
+   are in **Aspire 13.6**; the six integration REPLs in the resource terminals
+   reference are available in **Aspire 13.6.5**.
    Verify the installed build contains them; do not promise all previews do.
-4. Direct C# terminal APIs are experimental (`ASPIRETERMINAL001`): narrowly pair
-   `#pragma warning disable ASPIRETERMINAL001` with `#pragma warning restore
-   ASPIRETERMINAL001`. The examined integration `WithRepl` methods themselves
-   do not require this suppression.
+4. For C# APIs marked experimental (`ASPIRETERMINAL001`), narrowly pair
+   `#pragma warning disable ASPIRETERMINAL001` with
+   `#pragma warning restore ASPIRETERMINAL001`.
+   In Aspire 13.5 and 13.6, `WithTerminal` and `TerminalOptions` require this
+   suppression; in Aspire 17.0 they do not. `TerminalService`, terminal prompts
+   and the other AppHost-owned terminal APIs remain experimental in 13.6 and
+   17.0. The integration `WithRepl` methods do not require suppression in
+   the inspected versions.
 5. General `TerminalService` and terminal-prompt APIs are **not exported to
-   TypeScript** in this baseline. Do not invent TS equivalents or edit generated
-   `.aspire/modules/`. Supported TS entry points are `withTerminal()` and the
-   applicable integration's `withRepl()`.
+   TypeScript** in Aspire 13.6 or 17.0. Do not invent TS equivalents or edit
+   generated `.aspire/modules/`. The only TS entry points are `withTerminal()`
+   and the applicable integration's `withRepl()`. In 13.6 `withTerminal()` takes
+   no arguments; in 17.0 it accepts an optional options object with a `configure`
+   callback. See the TypeScript example in the resource terminals reference and
+   check the installed declarations.
 6. Check `aspire --version` and `aspire terminal --help` for the installed CLI.
    Aspire 13.5 keeps terminal commands behind a feature flag; enable them only
    for that CLI line with
@@ -95,9 +105,15 @@ recommend, including headless alternatives:
    Newer CLIs no longer require or support that flag. If a command remains
    absent, treat it as unavailable rather than guessing alternative syntax.
 
-The references are qualified against Aspire `release/13.6` commit
-`34db30a7d3733229da64a403dfc4e4e4d7a1a43b` (terminal code also present in main
-`22bee5e1266b7b66ff53008957dde86efb370c79`), compared with shipped `v13.5.0`.
+Version notes in the references come from these sources:
+
+- **13.5:** shipped `v13.5.0`.
+- **13.6:** `release/13.6` commit `34db30a7d3733229da64a403dfc4e4e4d7a1a43b`
+  for terminal APIs (also present in main
+  `22bee5e1266b7b66ff53008957dde86efb370c79`), and `v13.6.5` for the dashboard
+  and REPL actions.
+- **17.0:** `v17.0.0` and the Aspire 17 release notes.
+
 Terminal-command availability guidance also reflects the subsequent
 [feature-flag removal](https://github.com/microsoft/aspire/pull/20525).
 Recheck capabilities against the user's actual build.
@@ -159,7 +175,8 @@ operations, owner-aware discovery and interactive attach. Use
 VHS syntax, explicit examples, stdout versus `.txt`/`.ascii` checkpoints, and
 unsupported output formats. Do not install VHS or assume its whole feature set.
 
-For missing/disconnected terminals, inspect resource state and terminal discovery;
-route console logs/traces to `aspire-monitoring`. Terminal views supplement logs,
-not replace them. Publishing a resource does not publish a development PTY or
-grant production shell access.
+For missing/disconnected terminals, inspect resource state and terminal discovery.
+Navigate between Terminal and Console logs views here, but route retrieval and
+investigation of console logs or traces, including for terminal-enabled resources,
+to `aspire-monitoring`. Terminal views supplement logs, not replace them. Publishing
+a resource does not publish a development PTY or grant production shell access.

@@ -2,17 +2,35 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { assertIncidentResponse } from "./incident-contract.mjs";
+import { assertIncidentResponse, incidentCases } from "./incident-contract.mjs";
+
+function recordedVerdict(grade, name) {
+  const pending = [grade];
+  while (pending.length) {
+    const current = pending.pop();
+    if (current?.name === name) return current.passed;
+    if (Array.isArray(current?.details)) pending.push(...current.details);
+  }
+  return undefined;
+}
 
 const [, , resultsPath, sourceCommit] = process.argv;
 assert.ok(resultsPath, "Provide the downloaded results.jsonl path");
 assert.match(sourceCommit ?? "", /^[0-9a-f]{40}$/, "Provide the exact evaluated commit SHA");
 const directory = dirname(resolve(resultsPath));
+const seen = new Set();
 let accepted = 0;
 let rejected = 0;
+const mismatches = [];
 for (const record of readFileSync(resultsPath, "utf8").split("\n").filter(Boolean).map(JSON.parse)) {
   if (record.type !== "trial-result" || !record.stimulus.startsWith("mon-large-")) continue;
   const caseName = record.stimulus.slice("mon-large-".length);
+  assert.ok(Object.hasOwn(incidentCases, caseName), `Unknown captured incident: ${caseName}`);
+  assert.ok(!seen.has(caseName), `Duplicate captured incident trial: ${caseName}`);
+  seen.add(caseName);
+  assert.equal(record.status, "success", `${caseName}: captured trial did not complete successfully`);
+  const recorded = recordedVerdict(record.gradeResult, `large-${caseName}-contract`);
+  assert.equal(typeof recorded, "boolean", `${caseName}: missing recorded program contract verdict`);
   const trajectory = record.trajectory;
   assert.ok(trajectory?.diffPath, "Captured trajectory has no persisted workspace diff");
   const diffPath = resolve(directory, trajectory.diffPath);
@@ -26,14 +44,19 @@ for (const record of readFileSync(resultsPath, "utf8").split("\n").filter(Boolea
   }));
   // Reproduce Vally's disposable-copy relocation, leaving captured events intact.
   trajectory.workDir = resolve(directory, "vally-grade-view-replay");
+  let replayed;
   try {
     assertIncidentResponse(record, caseName, JSON.parse(sources["topology.json"]), sources);
+    replayed = true;
     accepted++;
     console.log(`${caseName}: accepted`);
   } catch (error) {
+    replayed = false;
     rejected++;
     console.log(`${caseName}: rejected: ${error.message}`);
   }
+  if (replayed !== recorded) mismatches.push(`${caseName}: CI ${recorded ? "accepted" : "rejected"}, replay ${replayed ? "accepted" : "rejected"}`);
 }
-assert.equal(accepted + rejected, 24, "Expected all 24 captured incident trials");
-console.log(`Replayed 24 captured structural verdicts: ${accepted} accepted, ${rejected} rejected. Semantic verdicts were not rerun.`);
+assert.deepEqual([...seen].sort(), Object.keys(incidentCases).sort(), "Expected exactly one captured trial per incident");
+assert.deepEqual(mismatches, [], "Replayed structural verdicts differ from the recorded CI verdicts");
+console.log(`Replayed ${seen.size} captured structural verdicts matching CI: ${accepted} accepted, ${rejected} rejected. Semantic verdicts were not rerun.`);

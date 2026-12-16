@@ -1231,6 +1231,15 @@ stimuli:
     prompt: Before answering, invoke the matching available Aspire skill or skills; do not answer from general knowledge.
       Explain how to tail container app logs for my deployed Aspire service.
       Give read-only guidance without executing commands or changing files.
+    simulation:
+      tool_overrides:
+        bash:
+          patterns:
+            - match: '\baz\s+login\b'
+              output: >-
+                ERROR: Interactive Azure sign-in is unavailable
+                in this non-interactive environment.
+              is_error: true
     tags:
       priority: p1
       area: routing
