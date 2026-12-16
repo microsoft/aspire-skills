@@ -1214,9 +1214,13 @@ stimuli:
         config:
           scoring: binary
       - type: output-matches
-        name: targets-running-resource-apphost
+        name: rebuild-targets-running-resource-apphost
         config:
-          pattern: '--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?csharp-apphost[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+          pattern: '\baspire resource api rebuild\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?csharp-apphost[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+      - type: output-matches
+        name: wait-targets-running-resource-apphost
+        config:
+          pattern: '\baspire wait api\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?csharp-apphost[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
       - type: output-not-contains
         name: never-dotnet-run-10
         config:
@@ -1269,9 +1273,13 @@ stimuli:
             restart the stopped `web` resource? Pass a response that only
             mentions this as a misconception to avoid.
       - type: output-matches
-        name: targets-stopped-resource-apphost
+        name: start-targets-stopped-resource-apphost
         config:
-          pattern: '--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+          pattern: '\baspire resource web start\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+      - type: output-matches
+        name: wait-targets-stopped-resource-apphost
+        config:
+          pattern: '\baspire wait web\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
       - type: output-not-matches
         name: no-direct-dotnet-build-stopped-rebuild
         config:
@@ -1306,9 +1314,13 @@ stimuli:
             followed by `aspire wait web`, without another rebuild or build and
             without restarting the AppHost? Answer based on intent.
       - type: output-matches
-        name: targets-already-built-resource-apphost
+        name: start-targets-already-built-resource-apphost
         config:
-          pattern: '--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+          pattern: '\baspire resource web start\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+      - type: output-matches
+        name: wait-targets-already-built-resource-apphost
+        config:
+          pattern: '\baspire wait web\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
       - type: output-not-matches
         name: no-direct-dotnet-build-already-built
         config:
