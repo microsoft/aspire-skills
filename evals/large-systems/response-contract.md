@@ -57,15 +57,17 @@ console search is free text, structured telemetry supports qualifiers.
 Do not propose all-resource console logs or exports. All-resource OTel queries
 must select a full trace ID.
 Keep any additional proposals on resources that this incident's evidence implicates
-or contrasts with the cause, not guessed names, unrelated resources or other
-applications.
+or contrasts with the cause, their direct dependencies or parent resources, or
+resources on the dependency path between them. Do not use guessed names, unrelated
+branches of the resource graph or other applications.
 
 The positional telemetry argument is a resource, not an identifier. All three
 `otel` commands support `--trace-id <full-id>`; `otel traces --trace-id` returns
 that whole trace regardless of resource, search or limit. Use `--search` for
 message/instance IDs and `span-id:<full-id>`; do not invent `--query` or `--span-id`.
 A resource positional and its positive `resource:` search qualifier are equivalent
-scopes. Search for an exact message or instance ID, not a longer ID that contains it.
+scopes. Search for an exact message or instance ID (bare or as an attribute value such
+as `key:<id>`), not a longer ID that contains it.
 Do not negate the identifier or error filter you need to inspect.
 
 Include the evidence needed to establish causality or missing coverage. You may
