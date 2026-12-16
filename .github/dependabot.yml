@@ -7,6 +7,9 @@ updates:
     # https://github.github.com/gh-aw/reference/dependabot/#compiler-managed-gh-aw-actions-ignore-rule
     ignore:
       - dependency-name: "github/gh-aw-actions/*" # Managed by gh aw compile. Version-locked to the gh-aw compiler; do not bump.
+    # Compiled gh-aw workflows pin actions from the compiler; hand edits fail the drift check in test.yml.
+    exclude-paths:
+      - ".github/workflows/*.lock.yml"
     groups:
       github-actions:
         patterns: ["*"]
