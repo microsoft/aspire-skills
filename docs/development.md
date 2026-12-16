@@ -28,7 +28,9 @@ than being treated as absence.
 The compiler runs in a disposable clone of committed `HEAD`, so `--purge`
 cannot overwrite local edits. Like `catalog:check`, it checks the committed
 tree, not staged, unstaged, or untracked edits; commit intended source and
-generated changes before checking parity. The temporary compiler clone and
+generated changes before checking parity. The clone sets
+`core.autocrlf=false` locally, so a global `core.autocrlf=true` cannot report
+false drift; your Git config is not changed. The temporary compiler clone and
 Windows placeholder worktree are removed afterward.
 
 This is a local reproduction, not the three-OS CI matrix. It does not install

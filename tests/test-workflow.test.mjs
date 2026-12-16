@@ -202,3 +202,34 @@ test("workflow drift is checked in a real clone while committed and local files 
   assert.equal(repo.run(["status", "--porcelain"]), before);
   assert.ok(!existsSync(checkout));
 });
+
+test("workflow drift check ignores a contributor's global core.autocrlf=true", t => {
+  const root = mkdtempSync(join(tmpdir(), "ci-local-autocrlf-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const repoDir = join(root, "repo");
+  const globalConfig = join(root, "gitconfig");
+  writeFileSync(globalConfig, "[core]\n\tautocrlf = true\n");
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: globalConfig };
+  const lockFile = join(".github", "workflows", "test.lock.yml");
+  const content = "name: test\non: push\n";
+  execute("git", ["init", "--quiet", repoDir]);
+  mkdirSync(join(repoDir, ".github", "workflows"), { recursive: true });
+  writeFileSync(join(repoDir, lockFile), content);
+  const git = args => execute("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+    { cwd: repoDir, env, stdio: "pipe" });
+  git(["-c", "core.autocrlf=false", "add", "--all"]);
+  git(["commit", "--quiet", "-m", "Initial lockfile"]);
+  let checkout;
+  const run = (command, args, options) => {
+    if (command === "gh" && args[1] === "--version") return `gh aw version ${compilerVersion}`;
+    if (command === "gh") {
+      checkout = options.cwd;
+      // The compiler regenerates identical LF content.
+      writeFileSync(join(checkout, lockFile), content);
+      return "";
+    }
+    return execute(command, args, { ...options, env });
+  };
+  checkWorkflows(repoDir, run, () => {}, installed);
+  assert.ok(!existsSync(checkout));
+});

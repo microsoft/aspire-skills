@@ -62,7 +62,10 @@ export function checkWorkflows(root, run = execute, log = console.log, spawn = s
   const checkout = join(temporary, "checkout");
   try {
     // Compile only the committed tree, like catalog:check, never the working copy.
-    run("git", ["clone", "--quiet", "--no-hardlinks", "--no-checkout", root, checkout], { cwd: root });
+    // Pin line endings in the clone so a contributor's core.autocrlf cannot cause false drift.
+    run("git", [
+      "clone", "--quiet", "--no-hardlinks", "--no-checkout", "--config", "core.autocrlf=false", root, checkout
+    ], { cwd: root });
     const head = run("git", ["rev-parse", "HEAD"], { cwd: root, stdio: "pipe" }).trim();
     run("git", ["-c", `core.symlinks=${process.platform !== "win32"}`, "checkout", "--quiet", "--detach", head], { cwd: checkout });
     run("gh", compileArgs, { cwd: checkout });
