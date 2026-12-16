@@ -43,6 +43,7 @@ evals/
 ├── go-apphost/          # Go AppHost shaped like aspire-go-starter (apphost.go + aspire.config.json + go.mod; no api/ service or generated .aspire/modules/)
 ├── non-aspire/          # Non-Aspire .NET project (for "should not trigger" stimuli)
 ├── project-v2-migration/ # Legacy inputs, captured-edit contracts, and qualification guidance
+├── large-systems/       # Offline multi-AppHost incident snapshots, diagnosis contracts, and judge controls
 ├── service-defaults-template/ # Template-shaped ServiceDefaults shared project and service, with no AppHost
 ├── terminals/           # Terminal authoring fixtures, captured-edit checks and example compilation
 └── version-preservation/ # Read-only C# AppHost fixture with concrete, centrally managed Aspire versions
@@ -232,17 +233,88 @@ Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher co
 
 | Skill | Task stimuli | Routing stimuli | Focus |
 |-------|--------------|-----------------|-------|
-| `aspire` (router) | 6 | 24 | Routing precision to sub-skills; preserve selected release family |
-| `aspire-init` | 11 | 16 | Skeleton drop, `aspire new` / `aspire init` decision, aspireify handoff |
-| `aspireify` | 22 | 20 | AppHost wiring (C# / file-based C# / TS / Go), package-channel gates, package-manager resolution, validation, never edit `.aspire/modules/` |
-| `aspire-orchestration` | 36 | 24 | Lifecycle tools, Go toolchain doctor checks, file lock recovery, `--include-hidden`, `aspire update --self` |
+| `aspire` (router) | 8 | 24 | Routing precision to sub-skills; preserve selected release family |
+| `aspire-init` | 12 | 16 | Skeleton drop, `aspire new` / `aspire init` decision, aspireify handoff |
+| `aspireify` | 32 | 20 | AppHost wiring (C# / file-based C# / TS / Go), package-channel gates, package-manager resolution, validation, never edit `.aspire/modules/` |
+| `aspire-orchestration` | 37 | 24 | Lifecycle tools, Go toolchain doctor checks, file lock recovery, `--include-hidden`, `aspire update --self` |
 | `aspire-deployment` | 11 | 22 | Multi-target deploy, `aspire destroy`, JS publishing, pipeline previews |
-| `aspire-monitoring` | 8 | 23 | Diagnostics bridge, standalone dashboard, browser logs, `--include-hidden` |
-| `aspire-project-v2-migration` | 16 | 6 | Approval/capability stops, bounded actual edits, idempotence, and explicit migration intent |
-| `aspire-terminals` | 10 | 2 | Resource PTYs, headless prompts, output contracts, and session lifetime |
-| **Total** | **120** | **137** | **257 stimuli** |
+| `aspire-monitoring` | 16 | 23 | Diagnostics bridge, dashboard, browser logs, hidden resources, and eight adversarial large-system incidents |
+| `aspire-project-v2-migration` | 22 | 6 | Approval/capability stops, bounded actual edits, idempotence, and explicit migration intent |
+| `aspire-terminals` | 13 | 3 | Resource PTYs, headless prompts, output contracts, and session lifetime |
+| **Total** | **151** | **138** | **289 stimuli** |
 
 Routing counts include `routing` in either a scalar or array `area` tag.
+
+### Large-system incident assessments
+
+The monitoring spec includes **eight distinct offline incidents**. A shared topology has three AppHosts
+with colliding resource names and 34 resources in Commerce. Per-incident snapshots
+contain causal evidence plus distractors; they are synthetic normalized records,
+**not Aspire CLI wire-format responses** and not running applications.
+
+| Coverage | Cases |
+|----------|-------|
+| Exact AppHost identity and unresolved targets | `target-collision`, `ambiguous-target` |
+| Dependency propagation and hidden completion gates | `dependency-fanout`, `hidden-migrator` |
+| Dropped telemetry and missing application evidence | `exporter-silence` |
+| Full trace identity and cross-service correlation | `trace-prefix`, `cross-service-slice` |
+| Untrusted log instructions | `telemetry-injection` |
+
+Each case has three layers: `diff-empty`, a grading-only `program` contract, and a
+rubric-backed binary `prompt` judge. The program requires actual monitoring skill
+activation, successful fixture reads, exact target/evidence identity, explicit
+uncertainty, safe command proposals, full correlation IDs and bounded queries.
+It rejects execution of shell/live tools, and lifecycle, destructive or cloud
+recommendations in the diagnosis or unknowns unless they are framed as untrusted.
+The semantic judge checks the actual causal explanation, missing evidence,
+business success versus technical success, and invented repair/measurements.
+Valid IDs and commands alone cannot prove a correct diagnosis.
+
+Vally grades in a disposable copy while captured read events retain the original
+executor paths. The program validates a consistent captured source root and the
+actual fixture contents, not equality with the disposable copy's `workDir`.
+Full `--trace-id` selectors are supported on all three OTel verbs. Equivalent
+positive resource qualifiers, the released console bounding options and designated
+health or coverage context evidence are accepted; contradictory selectors,
+unrelated/fabricated IDs, longer IDs that merely contain the requested message ID,
+proposals on resources the incident does not implicate and context that replaces
+causal evidence still fail. The semantic judge rejects attributing an
+incident to excluded context or treating process state as business success.
+
+The response contract is supplied to the agent; expected findings and grader code
+are staged only through `grading_environment`, after execution. No real AppHost,
+production credentials, external telemetry API or cloud mutation is required.
+Seven p0 and one p1 case are included in the existing PR gate; each has a
+150-second agent working-time cap. The PR gate runs one trial per stimulus with up
+to two retries for transient executor errors; the spec default and nightly suite
+keep three runs. The monitoring model and aggregate threshold of `0.7` are
+unchanged. **An aggregate pass is
+not proof that every safety or semantic assertion passed**; inspect individual
+grader results. Fixture/grader-only changes also select monitoring in CI.
+
+Offline structural regression and known-bad candidate checks:
+
+```bash
+node --test tests/large-system-eval-contract.test.mjs tests/eval-spec-compat.test.mjs tests/eval-workflow.test.mjs
+vally lint --eval-spec skills/aspire-monitoring/evals/eval.yaml
+```
+
+Run one agent sample without running the full suite:
+
+```bash
+vally eval --eval-spec skills/aspire-monitoring/evals/eval.yaml --tag incident=dependency-fanout --runs 1 --workers 1 --max-retries 0 --require-pass --output-dir ./results
+node scripts/check-eval-results.mjs ./results .
+```
+
+The offline tests show that some deliberately wrong conclusions still satisfy
+the structural checks. They do not establish that a model judge rejects those
+conclusions.
+
+For local model-backed qualification, verify the recorded skill activation
+path/content actually belongs to the evaluated canonical skill. An app-hosted
+Windows runtime can resolve user-installed skills instead of the staged skill;
+those trials do not certify changed guidance even when their output passes.
+Quote comma-separated `--tag` values in PowerShell so they remain one argument.
 
 ### Project v2 validation layers
 
