@@ -66,7 +66,7 @@ Eval-level `environment.skills` is **union-merged** into every stimulus, so you 
 **Hybrid loading convention used here:**
 
 - **Capability specs** load the skill under test **plus its transitive in-repo dependencies** (whatever its `SKILL.md` `INVOKES:`). E.g. `aspireify` loads `aspireify` + `aspire-orchestration` because it validates wiring by running `aspire start`.
-- **Migration and terminal routing stimuli** load all **seven skills** so specialists compete with real siblings. Legacy capability specs retain narrower sets, including the terminal specialist where a handoff is supported.
+- **Migration and terminal routing stimuli** load multiple skills so specialists compete with real siblings. Legacy capability specs retain narrower sets, including the terminal specialist where a handoff is supported.
 
 Terminal evaluations combine read-only decisions with actual C# dock/prompt/headless
 and resource edits. Their program grader inspects the captured diff and edited
@@ -228,6 +228,7 @@ Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher co
 | `aspire-orchestration` | 38 | 24 | Lifecycle tools, Go toolchain doctor checks, file lock recovery, whole-app `aspire wait --all`, `--include-hidden`, `aspire update --self` |
 | `aspire-deployment` | 11 | 22 | Multi-target deploy, `aspire destroy`, JS publishing, pipeline previews |
 | `aspire-monitoring` | 6 | 22 | Local diagnosis, telemetry export, deployed telemetry, standalone dashboard, browser logs |
+| `aspire-diagnose` | 2 | 1 | Bounded trace diagnosis, read-only dependency confirmation, and the healthy-export boundary with monitoring |
 | `aspire-project-v2-migration` | 16 | 6 | Approval/capability stops, bounded actual edits, idempotence, and explicit migration intent |
 | `aspire-terminals` | 10 | 2 | Resource PTYs, headless prompts, output contracts, and session lifetime |
 

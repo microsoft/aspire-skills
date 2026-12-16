@@ -2,11 +2,12 @@
 name: aspire-monitoring
 description: >-
   **ANALYSIS SKILL** - Observe and troubleshoot running Aspire apps.
-  USE FOR: slow or failing requests, console logs (`aspire logs`), `aspire otel` logs/traces/spans,
+  USE FOR: console logs (`aspire logs`), `aspire otel` logs/traces/spans,
   metrics, OTLP configuration or export (`aspire export`), the standalone dashboard
   (`aspire dashboard run`), browser telemetry and DevTunnel URLs, or deployed logs
   (App Insights, AKS, Azure Container Apps, or Docker Compose).
-  DO NOT USE FOR: start/stop/wait or standalone resource state and endpoint
+  DO NOT USE FOR: root-causing a slow, failing, hung, or unhealthy running local
+  app (aspire-diagnose), start/stop/wait or standalone resource state and endpoint
   inspection (aspire-orchestration), deploy/publish/destroy (aspire-deployment),
   AppHost code edits such as `WithBrowserLogs` (aspireify), Azure provisioning
   (azure-prepare), or terminal authoring, input, tapes or navigating between

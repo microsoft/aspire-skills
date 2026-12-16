@@ -4,6 +4,11 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 
 ## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
 
+### Added
+- Added `aspire-diagnose` for slow, failing, or unhealthy running local apps:
+  inspect a bounded trace sample, confirm at PostgreSQL or Redis, and verify
+  fixes on fresh traffic.
+
 ### Changed
 - `aspire-orchestration` waits for several resources in one call
   (`aspire wait api cache`) or for the whole app (`aspire wait --all`) on Aspire
