@@ -12,13 +12,15 @@ Before writing AppHost code for an unfamiliar resource type or integration, **al
 
 #### Tier 1: First-party Aspire hosting packages (always prefer)
 
-Packages named `Aspire.Hosting.*` — maintained by the Aspire team and ship with every release. Examples:
+Packages named `Aspire.Hosting.*` are maintained by the Aspire team. Check availability and stability for the selected AppHost release. Examples:
 
 | Package | Unlocks |
 |---------|---------|
 | `Aspire.Hosting.Python` | `AddPythonApp()`, `AddUvicornApp()` |
 | `Aspire.Hosting.JavaScript` | `AddJavaScriptApp()`, `AddNodeApp()`, `AddViteApp()`, `.WithYarn()`, `.WithPnpm()` |
 | `Aspire.Hosting.Go` | `AddGoApp()`, `.WithModTidy()` |
+| `Aspire.Hosting.Java` | `AddSpringBootApp()`, `AddQuarkusApp()`, `AddJavaApp()`, `AddJavaContainer()` |
+| `Aspire.Hosting.Rust` | `AddRustApp()`, `WithCargoFeatures()`, `WithCargoArgs()` |
 | `Aspire.Hosting.PostgreSQL` | `AddPostgres()`, `AddDatabase()` |
 | `Aspire.Hosting.Redis` | `AddRedis()` |
 
@@ -26,7 +28,10 @@ Packages named `Aspire.Hosting.*` — maintained by the Aspire team and ship wit
 
 #### Tier 2: Raw fallbacks (last resort)
 
-`AddExecutable()`, `AddDockerfile()`, `AddContainer()` — use only when no Tier 1 package exists for the technology, or when the user's setup is too custom for a typed integration.
+`AddExecutable()`, `AddDockerfile()`, `AddContainer()` — use when no compatible
+Tier 1 integration is available or approved, or when the setup is too custom for
+a typed integration. Preserve existing working integrations unless the user
+explicitly approves a migration.
 
 ### How to discover available packages
 
@@ -111,7 +116,54 @@ aspire add go
 
 After adding, run `aspire restore` (TypeScript or Go) or `dotnet restore` (C#) to update available APIs, then check what methods are now available.
 
-**Always prefer a typed integration over raw `AddExecutable`/`AddContainer`.** Typed integrations handle working directories, port injection, health checks, and dashboard integration automatically.
+Prefer a compatible, approved typed integration over raw `AddExecutable`/`AddContainer`.
+Check which parts of working directories, port injection, health checks, and
+dashboard integration the package manages.
+
+### Java and Rust apps
+
+`Aspire.Hosting.Java` and `Aspire.Hosting.Rust` first shipped as preview packages in
+Aspire 13.6 and remain preview in 17.0. Before suggesting a fallback, search
+`aspire integration search java` or `aspire integration search rust` for the
+target AppHost. Use `--apphost` if supported for channel-aware discovery, and
+check the AppHost's selected Aspire version and configured package sources for a
+compatible package. The installed CLI version and the package version in current
+online examples need not match the AppHost.
+
+When discovery finds a compatible first-party preview package for the target
+AppHost, recommend it as the primary option in the proposal with its exact
+compatible version for user approval; a default `"channel": "stable"` setting in
+`aspire.config.json` does not by itself rule out proposing an explicit preview
+package version. Once approved, add it with
+`aspire add java --version <compatible-preview-version>` or
+`aspire add rust --version <compatible-preview-version>` against the selected
+AppHost, then restore and check its actual API. Don't upgrade the AppHost or switch
+its channel to obtain a package. Fall back to keeping working wiring or proposing a
+compatible raw fallback for a new resource only when no compatible first-party
+package exists (such as on an older AppHost) or the user declines preview packages
+or requires stable-only packages.
+
+- **Java:** Use `AddSpringBootApp` or `AddQuarkusApp` when the framework is known,
+  or `AddJavaApp` for plain Java. Use the project's Maven or Gradle build evidence
+  and wrapper, not a hard-coded global tool; use `WithWrapperPath` only when the
+  wrapper path needs an override. For a prebuilt executable JAR, C# uses
+  `AddJavaApp("worker", "../worker", "target/worker.jar")`; TypeScript uses
+  `await builder.addJavaAppWithJar("worker", "../worker", "target/worker.jar", [])`.
+  The JAR path is relative to the app directory. See the [Java AppHost guide](https://aspire.dev/integrations/frameworks/java/java-host/)
+  for build/run overrides and container images. Keep a working Toolkit Java
+  integration unless migration is approved; the two packages expose overlapping APIs.
+- **Rust:** Use `AddRustApp("worker", "../worker")` or
+  `await builder.addRustApp("worker", "../worker")`. Select a workspace member or
+  binary with `WithCargoPackage` / `WithCargoBinTarget` when needed. Use
+  `WithCargoArgs("--no-default-features")` in C# or
+  `await worker.withCargoArgs(["--no-default-features"])` in TypeScript for Cargo
+  flags. Pass arguments for the running program to `WithArgs` / `withArgs`
+  without the `--` separator; Aspire inserts it. The C# Cargo callback overloads
+  aren't exported to TypeScript. For custom build/runtime images, keep the Cargo
+  target, libc/ABI, and build-image linker compatible with the runtime image.
+  Preserve existing `AddBaconApp` wiring: Bacon is Toolkit-only, not an option of
+  first-party `AddRustApp`. See the [Rust AppHost guide](https://aspire.dev/integrations/frameworks/rust/rust-host/)
+  for publishing and the explicit migration/coexistence options.
 
 ## Service communication: `WithReference` vs `WithEnvironment`
 
