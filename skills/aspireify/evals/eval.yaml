@@ -36,9 +36,10 @@ grading_environment:
   files:
     - src: ../../../evals/aspireify-experimental-diagnostics/grade-suppressions.mjs
       dest: .grader/grade-suppressions.mjs
-    - src: ../../../evals/aspireify-experimental-diagnostics/file-based-17/apphost.cs
+    # Keep baseline sources separate from stimulus inputs for grader isolation.
+    - src: ../../../evals/aspireify-experimental-diagnostics/baselines/dotnet17/apphost.cs
       dest: .grader/fixtures/dotnet17/apphost.cs
-    - src: ../../../evals/aspireify-experimental-diagnostics/file-based/api
+    - src: ../../../evals/aspireify-experimental-diagnostics/baselines/dotnet17/api
       dest: .grader/fixtures/dotnet17/api
 stimuli:
   - name: aspireify-ts-fluent-resources-001

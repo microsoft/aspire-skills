@@ -168,8 +168,29 @@ test("Aspireify 17.0 AddDotnetProject eval fails a response that omits the packa
   }
 
   const readonlyFixtures = spec.grading_environment.files;
-  assert.ok(readonlyFixtures.some(f => f.src === "../../../evals/aspireify-experimental-diagnostics/file-based-17/apphost.cs" &&
+  assert.ok(readonlyFixtures.some(f => f.src === "../../../evals/aspireify-experimental-diagnostics/baselines/dotnet17/apphost.cs" &&
     f.dest === ".grader/fixtures/dotnet17/apphost.cs"), "the 17.0 AppHost baseline is not supplied to the grader");
-  assert.ok(readonlyFixtures.some(f => f.src === "../../../evals/aspireify-experimental-diagnostics/file-based/api" &&
+  assert.ok(readonlyFixtures.some(f => f.src === "../../../evals/aspireify-experimental-diagnostics/baselines/dotnet17/api" &&
     f.dest === ".grader/fixtures/dotnet17/api"), "the 17.0 API baseline is not supplied to the grader");
+
+  const stimulusSources = new Set(spec.stimuli.flatMap(s => s.environment?.files?.map(f => f.src) ?? []));
+  for (const file of readonlyFixtures) {
+    assert.ok(!stimulusSources.has(file.src), `Grader source ${file.src} is also agent-visible`);
+  }
+
+  const fixtureRoot = new URL("../../evals/aspireify-experimental-diagnostics/", import.meta.url);
+  assert.equal(
+    readFileSync(new URL("baselines/dotnet17/apphost.cs", fixtureRoot), "utf8"),
+    readFileSync(new URL("file-based-17/apphost.cs", fixtureRoot), "utf8"),
+    "the 17.0 AppHost baseline differs from its stimulus fixture");
+  const baselineApi = new URL("baselines/dotnet17/api/", fixtureRoot);
+  const stimulusApi = new URL("file-based/api/", fixtureRoot);
+  assert.deepEqual(readdirSync(baselineApi).sort(), readdirSync(stimulusApi).sort(),
+    "the 17.0 API baseline file set differs from its stimulus fixture");
+  for (const file of readdirSync(baselineApi)) {
+    assert.equal(
+      readFileSync(new URL(file, baselineApi), "utf8"),
+      readFileSync(new URL(file, stimulusApi), "utf8"),
+      `the 17.0 API baseline differs from its stimulus fixture: ${file}`);
+  }
 });
