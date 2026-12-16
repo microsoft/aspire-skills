@@ -40,6 +40,17 @@ test("Final Results always runs after every check", () => {
   assert.deepEqual(new Set(results.needs), new Set(Object.keys(ci.jobs).filter(job => job !== "results")));
 });
 
+test("Final Results checks the result of every job it needs", () => {
+  const required = new Set([...gate.run.matchAll(/^\s*require "[^"]+" \S+ "\$(\w+)"$/gm)].map(match => match[1]));
+  for (const job of ci.jobs.results.needs) {
+    const resultVars = Object.entries(gate.env)
+      .filter(([, value]) => value === `\${{ needs.${job}.result }}`)
+      .map(([key]) => key);
+    assert.equal(resultVars.length, 1, `${job} result must be passed to the gate exactly once`);
+    assert.ok(required.has(resultVars[0]), `${job} result must be checked with require`);
+  }
+});
+
 test("CI detects which checks each event needs", async t => {
   const cwd = mkdtempSync(join(tmpdir(), "ci-workflow-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
@@ -79,24 +90,24 @@ test("CI detects which checks each event needs", async t => {
     await t.test(`PR changing ${path}`, () => {
       const result = pullRequest(path);
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.output, ["run_tests=true", `run_skill_lint=${runSkillLint}`]);
+      assert.deepEqual(result.output, [`run_skill_lint=${runSkillLint}`]);
       if (!runSkillLint) assert.match(result.stdout, /::notice::.*skipping Skill Lint/);
     });
   }
 
-  for (const [ref, runTests] of [["refs/heads/dev", true], ["refs/heads/main", true], ["refs/heads/release/1.2.3", false]]) {
+  for (const ref of ["refs/heads/dev", "refs/heads/main", "refs/heads/release/1.2.3"]) {
     await t.test(`push to ${ref}`, () => {
       const result = detect({ EVENT_NAME: "push", GITHUB_REF: ref });
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.output, [`run_tests=${runTests}`, "run_skill_lint=true"]);
-      assert.equal(/::notice::.*skipping tests/.test(result.stdout), !runTests);
+      assert.deepEqual(result.output, ["run_skill_lint=true"]);
+      assert.doesNotMatch(result.stdout, /::notice::/);
     });
   }
 
   await t.test("merge group", () => {
     const result = detect({ EVENT_NAME: "merge_group", GITHUB_REF: "refs/heads/gh-readonly-queue/dev/pr-1" });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.output, ["run_tests=true", "run_skill_lint=true"]);
+    assert.deepEqual(result.output, ["run_skill_lint=true"]);
   });
 
   await t.test("invalid PR comparison fails", () => {
@@ -117,21 +128,21 @@ test("CI detects which checks each event needs", async t => {
 test("Final Results passes only when every needed check succeeded", async t => {
   const passing = {
     CHANGES_RESULT: "success", CATALOGS_RESULT: "success",
-    RUN_TESTS: "true", TESTS_RESULT: "success",
+    TESTS_RESULT: "success",
     RUN_SKILL_LINT: "false", SKILL_LINT_RESULT: "skipped"
   };
   for (const [name, overrides, expected] of [
     ["all needed checks succeed", {}, 0],
     ["skill lint ran and passed", { RUN_SKILL_LINT: "true", SKILL_LINT_RESULT: "success" }, 0],
-    ["tests not needed and skipped", { RUN_TESTS: "false", TESTS_RESULT: "skipped" }, 0],
     ["skill lint needed but failed", { RUN_SKILL_LINT: "true", SKILL_LINT_RESULT: "failure" }, 1],
     ["skill lint needed but skipped", { RUN_SKILL_LINT: "true", SKILL_LINT_RESULT: "skipped" }, 1],
     ["tests failed", { TESTS_RESULT: "failure" }, 1],
     ["tests cancelled", { TESTS_RESULT: "cancelled" }, 1],
+    ["tests skipped", { TESTS_RESULT: "skipped" }, 1],
     ["catalogs failed", { CATALOGS_RESULT: "failure" }, 1],
-    ["detection failed with no outputs", { CHANGES_RESULT: "failure", RUN_TESTS: "", TESTS_RESULT: "skipped", RUN_SKILL_LINT: "" }, 1],
-    ["detection succeeded without outputs", { RUN_TESTS: "", TESTS_RESULT: "skipped" }, 1],
-    ["unneeded check failed", { RUN_TESTS: "false", TESTS_RESULT: "failure" }, 1],
+    ["detection failed with no outputs", { CHANGES_RESULT: "failure", RUN_SKILL_LINT: "" }, 1],
+    ["detection succeeded without outputs", { RUN_SKILL_LINT: "" }, 1],
+    ["unneeded check failed", { RUN_SKILL_LINT: "false", SKILL_LINT_RESULT: "failure" }, 1],
     ["unneeded check cancelled", { RUN_SKILL_LINT: "false", SKILL_LINT_RESULT: "cancelled" }, 1]
   ]) {
     await t.test(name, () => {

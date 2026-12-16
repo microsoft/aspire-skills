@@ -2,8 +2,8 @@ name: CI
 
 on:
   # Like microsoft/aspire, run only for PRs into protected branches and skip
-  # `edited`. A PR retargeted from another branch has no CI run, so its
-  # required check stays pending until the next push, rather than passing.
+  # `edited`. Retargeting a PR doesn't itself queue a run. Its required check
+  # may already have a result from an earlier run, or may wait for a new push.
   pull_request:
     branches:
       - main
@@ -30,7 +30,6 @@ jobs:
     name: Detect required checks
     runs-on: ubuntu-latest
     outputs:
-      run_tests: ${{ steps.detect.outputs.run_tests }}
       run_skill_lint: ${{ steps.detect.outputs.run_skill_lint }}
     steps:
       - name: Checkout
@@ -48,44 +47,29 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          run_tests=true
           run_skill_lint=true
-          case "$EVENT_NAME" in
-            pull_request)
-              range="${BASE_SHA:?Missing pull request base SHA}...${HEAD_SHA:?Missing pull request head SHA}"
-              status=0
-              git diff --quiet --no-renames "$range" -- \
-                ':(glob)**/SKILL.md' ':(glob)**/*.yaml' '.vally.yaml' \
-                '.github/workflows/ci.yml' '.github/workflows/skill-lint.yml' || status=$?
-              case "$status" in
-                0)
-                  run_skill_lint=false
-                  echo "::notice::No skill, eval-spec, or CI workflow changes; skipping Skill Lint."
-                  ;;
-                1) ;;
-                *)
-                  echo "::error::Could not compare the pull request base and head."
-                  exit "$status"
-                  ;;
-              esac
-              ;;
-            push)
-              case "$GITHUB_REF" in
-                refs/heads/main|refs/heads/dev) ;;
-                *)
-                  run_tests=false
-                  echo "::notice::Release-branch pushes rely on their PR checks; skipping tests."
-                  ;;
-              esac
-              ;;
-          esac
-          echo "run_tests=$run_tests" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = pull_request ]; then
+            range="${BASE_SHA:?Missing pull request base SHA}...${HEAD_SHA:?Missing pull request head SHA}"
+            status=0
+            git diff --quiet --no-renames "$range" -- \
+              ':(glob)**/SKILL.md' ':(glob)**/*.yaml' '.vally.yaml' \
+              '.github/workflows/ci.yml' '.github/workflows/skill-lint.yml' || status=$?
+            case "$status" in
+              0)
+                run_skill_lint=false
+                echo "::notice::No skill, eval-spec, or CI workflow changes; skipping Skill Lint."
+                ;;
+              1) ;;
+              *)
+                echo "::error::Could not compare the pull request base and head."
+                exit "$status"
+                ;;
+            esac
+          fi
           echo "run_skill_lint=$run_skill_lint" >> "$GITHUB_OUTPUT"
 
   tests:
     name: Tests
-    needs: changes
-    if: needs.changes.outputs.run_tests == 'true'
     uses: ./.github/workflows/test.yml
 
   catalogs:
@@ -110,7 +94,6 @@ jobs:
         shell: bash
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
-          RUN_TESTS: ${{ needs.changes.outputs.run_tests }}
           TESTS_RESULT: ${{ needs.tests.result }}
           CATALOGS_RESULT: ${{ needs.catalogs.result }}
           RUN_SKILL_LINT: ${{ needs.changes.outputs.run_skill_lint }}
@@ -129,6 +112,6 @@ jobs:
           }
           require "Detect required checks" true "$CHANGES_RESULT"
           require "OpenCode catalogs" true "$CATALOGS_RESULT"
-          require "Tests" "$RUN_TESTS" "$TESTS_RESULT"
+          require "Tests" true "$TESTS_RESULT"
           require "Skill Lint" "$RUN_SKILL_LINT" "$SKILL_LINT_RESULT"
           exit "$status"

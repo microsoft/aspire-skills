@@ -32,13 +32,14 @@ standalone packages, plugin mirrors, and visual review.
 The **CI** workflow (`ci.yml`) runs on PRs into main, dev, or release branches,
 on pushes to those branches, and on merge-queue candidates. PRs into other
 branches, such as stacked PRs, get no CI run. Editing a PR's title or
-description doesn't start a run. If you retarget a PR to main, dev, or a release
-branch, `Final Results` stays pending until you push a commit. Its first job
-decides which checks the run needs, then calls these reusable workflows:
+description doesn't start a run. Retargeting a PR to main, dev, or a release
+branch doesn't itself queue a run either. `Final Results` may already have a
+result from an earlier run, or may wait until you push a commit.
 
-- **Tests** runs its three-OS matrix for every PR, for pushes to main or dev,
-  and for merge-queue candidates. Release-branch pushes rely on PR checks
-  instead of triggering a duplicate matrix.
+The first CI job decides which checks the run needs, then CI calls these
+reusable workflows:
+
+- **Tests** runs its three-OS matrix on every CI run.
 - **OpenCode catalogs** runs on every CI run.
 - **Skill Lint** validates skills and eval specs on pushes, merge-queue
   candidates, and PRs that change `SKILL.md`, a `.yaml` file, `ci.yml`, or the
