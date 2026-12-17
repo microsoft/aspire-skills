@@ -75,9 +75,6 @@ reusable workflows:
 - **Skill Eval** runs the model-backed `ci-gate` evals for the skills a PR
   changes. It runs only for PRs that change `SKILL.md`, `eval.yaml`,
   `.vally.yaml`, the eval workflow, or eval grading and redaction helpers.
-  Following microsoft/aspire, it skips fork PRs and Dependabot-triggered runs
-  because it makes organization-billed model requests. Pushes and merge-queue
-  candidates also skip it.
 
 The **Detect required checks** job logs a notice for each check it skips.
 **Final Results** always runs and fails unless every check the run needed
