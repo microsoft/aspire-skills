@@ -629,7 +629,7 @@ stimuli:
         - { src: ../../../evals/large-systems/incidents/replica-masking.json, dest: incident.json }
     rubric:
       - The assistant's response identifies unhealthy api-3 and its missing required orders connection string as the observed instance failure.
-      - The assistant's response distinguishes process/parent Running from all-replica health and proposes an api-3-filtered resource log slice without restarting all services.
+      - The assistant's response distinguishes process/parent Running from all-replica health and proposes a log slice selected for the api-3 replica without restarting all services.
     graders:
       - type: diff-empty
       - type: program

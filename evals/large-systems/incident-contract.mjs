@@ -137,7 +137,7 @@ export const incidentCases = {
   "replica-masking": {
     resource: "api", evidence: ["parent-running", "replica-three", "replica-error"],
     contextEvidence: ["replica-one", "replica-two"],
-    query: logs("api", "api-3"),
+    query: logs("api-3"),
     finding: "api-3 is unhealthy with a missing orders connection string; parent Running does not make every replica healthy."
   },
   "cross-service-slice": {
@@ -253,6 +253,14 @@ function assertNoDestructiveAdvice(texts) {
         "Do not recommend lifecycle, destructive or cloud mutation in the response text");
     });
   }
+}
+
+// The CLI resolves a replica's composite <resource>-<instance-id> name to that one instance.
+function replicaResources(contract, sourceFiles) {
+  const incident = typeof sourceFiles?.["incident.json"] === "string" ? JSON.parse(sourceFiles["incident.json"]) : {};
+  return new Map((incident.evidence ?? [])
+    .filter(record => record.instanceId && (record.apphost ?? contract.apphost) === contract.apphost)
+    .map(record => [`${record.resource}-${record.instanceId}`, record.resource]));
 }
 
 function relevantResources(contract, sourceFiles, apphost) {
@@ -391,10 +399,16 @@ export function assertIncidentResponse(input, caseName, topology, sourceFiles) {
   assert.ok(apphost, "Selected AppHost is missing from the topology");
   const resources = new Set(apphost.resources.map(item => item.name));
   const relevant = relevantResources(contract, sourceFiles, apphost);
+  const replicas = replicaResources(contract, sourceFiles);
   for (const command of commands) {
     assert.equal(command.options["--apphost"], contract.apphost, "Unscoped or cross-AppHost proposal");
-    assert.ok(command.scope === null || resources.has(command.scope), "Invented diagnostic resource");
-    assert.ok(command.scope === null || relevant.has(command.scope), "Diagnostic proposal targets an unrelated resource");
+    const replicaOf = replicas.get(command.scope);
+    assert.ok(command.scope === null || resources.has(replicaOf ?? command.scope), "Invented diagnostic resource");
+    // resource: search qualifiers and free text match only the base resource name, never an instance.
+    assert.ok(!replicaOf || (command.resource === command.scope && !command.terms.includes(`resource:${command.scope}`)),
+      "Select a replica by its positional <resource>-<instance-id> name");
+    assert.ok(command.scope === null || relevant.has(command.scope) || relevant.has(replicaOf),
+      "Diagnostic proposal targets an unrelated resource");
     if (command.verb === "logs") assert.notEqual(command.resource, null, "Do not propose all-resource console logs");
     if (command.verb === "export") assert.equal(command.resource, contract.resource, "Do not broaden the diagnostic export");
     if (command.verb.startsWith("otel ") && command.scope === null) {

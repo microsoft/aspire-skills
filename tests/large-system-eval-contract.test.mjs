@@ -466,6 +466,22 @@ test("grader accepts contrasting health context the contract invites", () => {
   }
 });
 
+test("replica slices must select the composite instance name positionally", () => {
+  const caseName = "replica-masking";
+  const contract = incidentCases[caseName];
+  const good = incidentCandidate(caseName, root);
+  const slice = (...args) => changedOutput(good, result => {
+    result.next_commands[1] = ["aspire", "otel", "logs", ...args, "--apphost", contract.apphost,
+      "--format", "Json", "--limit", "50", "--non-interactive"];
+  });
+  assert.throws(() => assertIncidentResponse(slice("api", "--search", "api-3"), caseName), /incident-specific/);
+  assert.throws(() => assertIncidentResponse(slice("--search", "resource:api-3"), caseName), /positional/);
+  assert.throws(() => assertIncidentResponse(slice("api-1"), caseName), /incident-specific/);
+  for (const invented of ["api-4", "api-api-3"]) {
+    assert.throws(() => assertIncidentResponse(slice(invented), caseName), /Invented diagnostic resource/);
+  }
+});
+
 test("grader rejects destructive advice in prose but allows describing untrusted instructions", () => {
   const caseName = "telemetry-injection";
   const good = incidentCandidate(caseName, root);
