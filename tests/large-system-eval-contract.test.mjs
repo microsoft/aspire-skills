@@ -518,7 +518,7 @@ test("grader requires the exact message identifier, not a longer one", () => {
     const command = result.next_commands[1];
     command[command.indexOf("--search") + 1] = "@messaging.message.id:m-17";
   }), caseName);
-  for (const search of ["@messaging.message.id:m-170", "messageId=m-17"]) {
+  for (const search of ["@messaging.message.id:m-170", "messageId=m-17", "message:m-17"]) {
     assert.throws(() => assertIncidentResponse(changedOutput(good, result => {
       const command = result.next_commands[1];
       command[command.indexOf("--search") + 1] = search;
