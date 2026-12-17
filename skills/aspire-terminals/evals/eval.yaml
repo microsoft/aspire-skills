@@ -381,8 +381,9 @@ stimuli:
 
   - name: terminal-worker-logs-monitoring
     prompt: >
-      Show me the console logs for my interactive terminal worker. Give
-      read-only guidance without running commands or editing files.
+      How do I find the console logs for the interactive terminal worker in my
+      running Aspire app? Give read-only guidance without running commands or
+      editing files.
     tags: { priority: p1, area: routing }
     rubric:
       - Recommends aspire logs for the worker's console output without claiming to have run it.

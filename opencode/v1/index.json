@@ -11,7 +11,7 @@
     },
     {
       "name": "aspire-deployment",
-      "version": "sha512-e87d58b237ded442224a83b43606024a8ac635fd90b1e19dfe9d3ad74e6fb806936400124b3cd164ebb81bbd40f248d8c64f8f0905f2ac4503ccc622bc2d9912",
+      "version": "sha512-2c6750b8205aa824225cacf32a9226d7248ad8f8fe04721ee6e322098641fbf2be366338b8143091c8e08d3fcc0b5994d19f3689f8acdeb59539db8900c40b6b",
       "files": [
         "SKILL.md",
         "references/aws.md",

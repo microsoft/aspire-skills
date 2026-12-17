@@ -645,9 +645,10 @@ stimuli:
     prompt: |
       Use the migration skill. I approve api and gateway in app/Program.cs:
       use AddDotnetProject and AddDotnetProjectBlazorGateway, adding the
-      matching Aspire.Hosting.Dotnet PackageReference via $(AspireVersion)
-      and paired narrow experimental diagnostic pragmas required by the selected
-      APIs (including the EF overload). Retain ALL existing
+      matching Aspire.Hosting.Dotnet PackageReference via $(AspireVersion).
+      Apply the diagnostics in capability-evidence.json for the selected legacy
+      13.6.0-dev APIs, with paired narrow pragmas around each affected declaration,
+      including the gateway's fluent chain and the EF overload. Retain ALL existing
       ProjectReferences, including API, migrations and client metadata; preserve
       EF calls, database, runtime environment, prefixes, telemetry and image options.
       Do not change service/client code, versions, or invent WithBuildEnvironment.

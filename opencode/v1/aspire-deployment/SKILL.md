@@ -42,10 +42,11 @@ and stop without running commands or editing files:
   Do not install or upgrade Helm during preflight.
 - **Unapproved Aspire-managed AKS tier costs:** Explain the default tier and its
   separate control-plane management charge, offer explicitly retaining or configuring
-  Free, and ask for approval of the tier and cost. For an existing cluster, explain
-  that upgrading the package alone does not change it; the next infrastructure
-  deployment applies the default unless overridden. A request to redeploy as before
-  does not approve the new cost.
+  Free, and ask for approval of the tier and cost. When the user has already upgraded
+  the AppHost for an existing cluster, lead with what that upgrade did not change:
+  the package upgrade alone did not change the cluster's tier. Then explain that
+  the next infrastructure deployment applies the new default unless overridden.
+  A request to redeploy as before does not approve the new cost.
 
 ### Use Aspire docs before changing deployment code
 
