@@ -573,4 +573,11 @@ test("captured CI replay requires each incident once and matching recorded verdi
   const mismatch = run(flipped);
   assert.notEqual(mismatch.status, 0);
   assert.match(mismatch.stderr, /differ from the recorded CI verdicts/);
+  const errored = structuredClone(records);
+  errored[0].trajectory.output = "not json";
+  errored[0].gradeResult.passed = false;
+  Object.assign(errored[0].gradeResult.details[0], { status: "error", passed: false });
+  const infrastructure = run(errored);
+  assert.notEqual(infrastructure.status, 0);
+  assert.match(infrastructure.stderr, /grading infrastructure error/);
 });

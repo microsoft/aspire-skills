@@ -4,11 +4,11 @@ import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { assertIncidentResponse, incidentCases } from "./incident-contract.mjs";
 
-function recordedVerdict(grade, name) {
+function recordedGrade(grade, name) {
   const pending = [grade];
   while (pending.length) {
     const current = pending.pop();
-    if (current?.name === name) return current.passed;
+    if (current?.name === name) return current;
     if (Array.isArray(current?.details)) pending.push(...current.details);
   }
   return undefined;
@@ -29,8 +29,11 @@ for (const record of readFileSync(resultsPath, "utf8").split("\n").filter(Boolea
   assert.ok(!seen.has(caseName), `Duplicate captured incident trial: ${caseName}`);
   seen.add(caseName);
   assert.equal(record.status, "success", `${caseName}: captured trial did not complete successfully`);
-  const recorded = recordedVerdict(record.gradeResult, `large-${caseName}-contract`);
-  assert.equal(typeof recorded, "boolean", `${caseName}: missing recorded program contract verdict`);
+  const grade = recordedGrade(record.gradeResult, `large-${caseName}-contract`);
+  assert.ok(grade, `${caseName}: missing recorded program contract verdict`);
+  assert.notEqual(grade.status, "error", `${caseName}: recorded program contract grading infrastructure error`);
+  assert.equal(typeof grade.passed, "boolean", `${caseName}: missing recorded program contract verdict`);
+  const recorded = grade.passed;
   const trajectory = record.trajectory;
   assert.ok(trajectory?.diffPath, "Captured trajectory has no persisted workspace diff");
   const diffPath = resolve(directory, trajectory.diffPath);

@@ -342,8 +342,8 @@ This hydrates the saved workspace diffs and reads original fixture bytes from
 that Git commit, then reproduces workspace relocation without modifying captured
 events. It requires exactly one successful captured trial per incident, compares
 each replayed structural verdict with the recorded `large-<case>-contract` program
-verdict, and exits nonzero on any disagreement. It is not an agent run or a
-semantic-judge rerun.
+verdict, and exits nonzero on any disagreement or errored recorded grade. It is
+not an agent run or a semantic-judge rerun.
 
 For local model-backed qualification, verify the recorded skill activation
 path/content actually belongs to the evaluated canonical skill. An app-hosted
