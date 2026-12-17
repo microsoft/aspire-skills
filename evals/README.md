@@ -333,7 +333,7 @@ The repo ships four GitHub Actions workflows that drive `vally` automatically:
 | Workflow | Trigger | Command |
 |----------|---------|---------|
 | [`skill-lint.yml`](../.github/workflows/skill-lint.yml) | Called from [`ci.yml`](../.github/workflows/ci.yml) on pushes and PRs that change `SKILL.md` / `*.yaml` / `.vally.yaml` / `ci.yml` / `skill-lint.yml` | `vally lint skills` + per-spec `vally lint --eval-spec <spec>` |
-| [`skill-eval.yml`](../.github/workflows/skill-eval.yml) | Called by `ci.yml` on pushes and same-repository PRs that change `SKILL.md` / `eval.yaml` / `.vally.yaml` / eval helpers; evaluates only changed skills; gated by `Final Results` | `vally eval -e <changed-spec> [...] --tag priority=p0,p1 --runs 1 --max-retries 2 --output-dir ./results` |
+| [`skill-eval.yml`](../.github/workflows/skill-eval.yml) | Called by `ci.yml` on pushes and same-repository PRs that change `SKILL.md` / `eval.yaml` / `.vally.yaml` / eval helpers; evaluates each changed skill in its own job; gated by `Final Results` | `vally eval -e <skill-spec> [...] --tag priority=p0,p1 --runs 1 --max-retries 2 --output-dir ./results/<skill>` |
 | [`skill-eval-nightly.yml`](../.github/workflows/skill-eval-nightly.yml) | `cron: "0 6 * * 0"` (Sun 06:00 UTC) + `workflow_dispatch` | `vally eval --suite nightly --output-dir ./results` |
 | [`skill-experiment.yml`](../.github/workflows/skill-experiment.yml) | `cron: "0 6 * * 6"` (Sat 06:00 UTC) + `workflow_dispatch` | `vally experiment run skill-lift.experiment.yaml --output-dir ./results` — informational baseline (skills vs no-skills), never gates |
 

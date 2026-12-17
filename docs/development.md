@@ -75,8 +75,9 @@ reusable workflows:
   change `SKILL.md`, a `.yaml` file, `ci.yml`, or the lint workflow.
 - **Skill Eval** runs the model-backed `ci-gate` evals on pushes and on PRs
   that change `SKILL.md`, `eval.yaml`, `.vally.yaml`, the eval workflow, or
-  eval grading and redaction helpers. Each run evaluates only the skills its
-  changes touch.
+  eval grading and redaction helpers. Each skill the change touches gets its
+  own job and check, such as `Skill Eval / aspire-init`, so "Re-run failed
+  jobs" retries only the skills that failed.
 
 The **Detect required checks** job logs a notice for each check it skips.
 **Final Results** always runs and fails unless every check the run needed

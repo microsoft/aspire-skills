@@ -12,16 +12,12 @@ const readWorkflow = name => readFileSync(join(repoRoot, ".github", "workflows",
 const workflows = ["skill-eval.yml", "skill-eval-nightly.yml", "skill-experiment.yml"];
 const publishCondition = "if: ${{ !cancelled() && steps.redact.outcome == 'success' }}";
 const infrastructureConditions = {
-  "skill-eval.yml": "${{ !cancelled() && (steps.changed.outputs.run_full == 'true' || steps.changed.outputs.has_specs == 'true') }}",
+  "skill-eval.yml": "${{ !cancelled() && (steps.evals.outcome == 'success' || steps.evals.outcome == 'failure') }}",
   "skill-eval-nightly.yml": "${{ !cancelled() && (steps.evals.outcome == 'success' || steps.evals.outcome == 'failure') }}"
 };
 const evalDetection = () => parse(readWorkflow("ci.yml")).jobs.changes.steps.find(step => step.id === "detect").run;
 const infrastructureCommands = {
-  "skill-eval.yml": [
-    'expected_runs="${{ steps.changed.outputs.expected_runs }}"',
-    'read -r -a expected_run_args <<< "$expected_runs"',
-    'node scripts/check-eval-results.mjs ./results "${expected_run_args[@]}"'
-  ].join("\n"),
+  "skill-eval.yml": 'node scripts/check-eval-results.mjs ./results "${{ matrix.skill }}"',
   "skill-eval-nightly.yml": "node scripts/check-eval-results.mjs ./results ."
 };
 
@@ -87,7 +83,7 @@ function guardRecords(verdict) {
 
 function infrastructureCommand(name, expectedRuns = "router") {
   return getStepRun(readWorkflow(name), "Check evaluation infrastructure")
-    .replaceAll("${{ steps.changed.outputs.expected_runs }}", expectedRuns);
+    .replaceAll("${{ matrix.skill }}", expectedRuns);
 }
 
 for (const name of workflows) {
@@ -146,7 +142,7 @@ test("PR evaluations allow Dependabot authors but exclude forks and Dependabot a
   const workflow = readWorkflow("skill-eval.yml");
   assert.deepEqual(Object.keys(parse(workflow).on), ["workflow_call"]);
   assert.equal(parse(workflow).jobs.eval.if,
-    "(github.event_name != 'pull_request' ||\n  github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name) &&\ngithub.actor != 'dependabot[bot]'");
+    "needs.select.outputs.has_specs == 'true' && (github.event_name != 'pull_request' ||\n  github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name) &&\ngithub.actor != 'dependabot[bot]'");
   assert.doesNotMatch(workflow, /^\s*(pull_request_target|workflow_run):/m);
   assert.match(workflow, /gh api --paginate \\\r?\n\s+"repos\/\$\{\{ github\.repository \}\}\/pulls\/\$\{\{ github\.event\.pull_request\.number \}\}\/files\?per_page=100"/);
   assert.doesNotMatch(workflow, /gh pr diff/);
@@ -179,9 +175,9 @@ test("gated evaluations fail closed while the comparative baseline remains infor
 
 test("PR evals use retry-eligible single trials while nightly preserves spec sampling", () => {
   const gate = readWorkflow("skill-eval.yml");
-  assert.equal(gate.match(/--runs 1/g)?.length, 2);
-  assert.equal(gate.match(/--max-retries 2/g)?.length, 2);
-  assert.equal(gate.match(/--workers 1/g)?.length, 2);
+  assert.equal(gate.match(/--runs 1/g)?.length, 1);
+  assert.equal(gate.match(/--max-retries 2/g)?.length, 1);
+  assert.equal(gate.match(/--workers 1/g)?.length, 1);
   assert.match(gate, /Vally disables per-stimulus retries for multi-trial plans/);
 
   const nightly = readWorkflow("skill-eval-nightly.yml");
@@ -231,7 +227,7 @@ for (const [name, condition] of Object.entries(infrastructureConditions)) {
   }
 }
 
-test("skill-eval.yml: guard requires every expected scoped run", t => {
+test("skill-eval.yml: guard requires the matrix skill's run", t => {
   const root = mkdtempSync(join(tmpdir(), "aspire-ci-expected-runs-"));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
   mkdirSync(join(root, "scripts"));
@@ -242,7 +238,7 @@ test("skill-eval.yml: guard requires every expected scoped run", t => {
   writeFileSync(join(directory, "results.jsonl"),
     guardRecords("valid").map(record => JSON.stringify(record)).join("\n"));
 
-  const result = runBash(infrastructureCommand("skill-eval.yml", "router migration"), root);
+  const result = runBash(infrastructureCommand("skill-eval.yml", "migration"), root);
   assert.ifError(result.error);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Missing expected evaluation run: migration/);
@@ -291,7 +287,7 @@ function runChangedSpecSelection(t, changedPaths, specs) {
 for (const changedPath of [".github/workflows/skill-eval.yml", "scripts/check-eval-results.mjs", "evals/grade-routing-entry.mjs"]) {
   test(`${changedPath}: an eval-infrastructure-only PR selects the router smoke evaluation`, t => {
     assert.equal(runChangedSpecSelection(t, [changedPath], ["aspire/evals/eval.yaml"]),
-      "run_full=false\nhas_specs=true\nmatched=aspire\nexpected_runs=aspire\n");
+      "has_specs=true\nskills=[\"aspire\"]\n");
   });
 }
 
@@ -299,19 +295,19 @@ test("routing helper changes add the router smoke eval to another changed skill"
   assert.equal(runChangedSpecSelection(t,
     ["evals/grade-routing-entry.mjs", "skills/aspire-init/SKILL.md"],
     ["aspire/evals/eval.yaml", "aspire-init/evals/eval.yaml"]),
-  "run_full=false\nhas_specs=true\nmatched=aspire-init aspire\nexpected_runs=aspire-init aspire\n");
+  "has_specs=true\nskills=[\"aspire-init\",\"aspire\"]\n");
 });
 
 test("routing helper changes de-duplicate an explicitly changed router spec", t => {
   assert.equal(runChangedSpecSelection(t,
     ["evals/grade-routing-entry.mjs", "skills/aspire/SKILL.md"],
     ["aspire/evals/eval.yaml"]),
-  "run_full=false\nhas_specs=true\nmatched=aspire\nexpected_runs=aspire\n");
+  "has_specs=true\nskills=[\"aspire\"]\n");
 });
 
 test("an ordinary skill-only change selects only that skill", t => {
   assert.equal(runChangedSpecSelection(t, ["skills/aspire-init/SKILL.md"], ["aspire-init/evals/eval.yaml"]),
-    "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
+    "has_specs=true\nskills=[\"aspire-init\"]\n");
 });
 
 for (const path of ["evals/grade-external-handoff.mjs", "evals/external-dependencies-python/worker.py",
@@ -320,7 +316,7 @@ for (const path of ["evals/grade-external-handoff.mjs", "evals/external-dependen
     const detection = evalDetection();
     assert.ok(detection.includes(`'${path}'`) || detection.includes(`'${dirname(path).replaceAll("\\", "/")}'`));
     assert.equal(runChangedSpecSelection(t, [path], ["aspireify/evals/external-safety/eval.yaml"]),
-      "run_full=false\nhas_specs=true\nmatched=aspireify\nexpected_runs=aspireify\n");
+      "has_specs=true\nskills=[\"aspireify\"]\n");
   });
 }
 
@@ -328,20 +324,20 @@ test("external helper changes de-duplicate an explicitly changed aspireify spec"
   assert.equal(runChangedSpecSelection(t,
     ["evals/grade-external-handoff.mjs", "skills/aspireify/SKILL.md"],
     ["aspireify/evals/external-safety/eval.yaml"]),
-  "run_full=false\nhas_specs=true\nmatched=aspireify\nexpected_runs=aspireify\n");
+  "has_specs=true\nskills=[\"aspireify\"]\n");
 });
 
 test("a nested-only eval selects its owning skill", t => {
   assert.equal(runChangedSpecSelection(t, ["skills/aspireify/evals/safety/eval.yaml"],
     ["aspireify/evals/safety/eval.yaml"]),
-  "run_full=false\nhas_specs=true\nmatched=aspireify\nexpected_runs=aspireify\n");
+  "has_specs=true\nskills=[\"aspireify\"]\n");
 });
 
 test("root and nested eval changes select the owning skill once", t => {
   assert.equal(runChangedSpecSelection(t,
     ["skills/aspireify/evals/eval.yaml", "skills/aspireify/evals/safety/eval.yaml"],
     ["aspireify/evals/eval.yaml", "aspireify/evals/safety/eval.yaml"]),
-  "run_full=false\nhas_specs=true\nmatched=aspireify\nexpected_runs=aspireify\n");
+  "has_specs=true\nskills=[\"aspireify\"]\n");
 });
 
 for (const [name, failingSpec, expectedStatus] of [
@@ -357,8 +353,7 @@ for (const [name, failingSpec, expectedStatus] of [
       mkdirSync(dirname(join(root, spec)), { recursive: true });
       writeFileSync(join(root, spec), "");
     }
-    const script = getStepRun(readWorkflow("skill-eval.yml"), "Run CI gate evals")
-      .replaceAll("${{ steps.changed.outputs.matched }}", "aspireify");
+    const script = getStepRun(readWorkflow("skill-eval.yml"), "Run CI gate evals");
     const result = runBash(`
 vally() {
   printf 'argument:%s\\n' "$@"
@@ -367,7 +362,7 @@ vally() {
   done
   return 0
 }
-${script}`, root);
+${script}`, root, { SKILL: "aspireify" });
     assert.ifError(result.error);
     assert.equal(result.status, expectedStatus, result.stderr);
     const args = [...result.stdout.matchAll(/^argument:(.*)$/gm)].map(match => match[1]);
@@ -380,9 +375,8 @@ ${script}`, root);
 test("scoped PR execution rejects missing specs rather than running the full suite", t => {
   const root = mkdtempSync(join(tmpdir(), "aspire-ci-missing-specs-"));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
-  const script = getStepRun(readWorkflow("skill-eval.yml"), "Run CI gate evals")
-    .replaceAll("${{ steps.changed.outputs.matched }}", "aspireify");
-  const result = runBash(`vally() { echo "unexpected-eval"; }\n${script}`, root);
+  const script = getStepRun(readWorkflow("skill-eval.yml"), "Run CI gate evals");
+  const result = runBash(`vally() { echo "unexpected-eval"; }\n${script}`, root, { SKILL: "aspireify" });
   assert.ifError(result.error);
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /no match/);
@@ -416,7 +410,7 @@ test("a PR whose diff exceeds GitHub's 20,000-line limit still selects its chang
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(output, "utf8").replaceAll("\r\n", "\n"),
-    "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
+    "has_specs=true\nskills=[\"aspire-init\"]\n");
 });
 
 test("pushes evaluate only the skills their diff changes", async t => {
@@ -455,27 +449,41 @@ test("pushes evaluate only the skills their diff changes", async t => {
   };
   await t.test("push", () => {
     assert.equal(select({ EVENT_NAME: "push", PUSH_BASE_SHA: base, PUSH_HEAD_SHA: head }),
-      "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
+      "has_specs=true\nskills=[\"aspire-init\"]\n");
   });
-  await t.test("push creating a branch runs the full suite", () => {
+  await t.test("push creating a branch selects every skill with eval specs", () => {
     assert.equal(select({ EVENT_NAME: "push", PUSH_BASE_SHA: "0".repeat(40), PUSH_HEAD_SHA: head }),
-      "run_full=true\nhas_specs=false\nexpected_runs=.\n");
+      "has_specs=true\nskills=[\"aspire\",\"aspire-init\"]\n");
   });
 });
 
-test("a global eval config change selects one full-suite expected run", t => {
-  const root = mkdtempSync(join(tmpdir(), "aspire-ci-full-selection-"));
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
-  const output = join(root, "outputs");
-  const script = getStepRun(readWorkflow("skill-eval.yml"), "Determine changed skill eval specs")
-    .replaceAll("${{ github.event.pull_request.number }}", "65")
-    .replaceAll("${{ github.repository }}", "microsoft/aspire-skills");
-  const result = runBash(`gh() { printf '%s\\n' '.vally.yaml'; }\n${script}`, root,
-    { GITHUB_OUTPUT: output.replaceAll("\\", "/"), EVENT_NAME: "pull_request" });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(output, "utf8").replaceAll("\r\n", "\n"),
-    "run_full=true\nhas_specs=false\nexpected_runs=.\n");
+test("a global eval config change selects every skill with eval specs", t => {
+  assert.equal(runChangedSpecSelection(t, [".vally.yaml"],
+    ["aspire/evals/eval.yaml", "aspireify/evals/safety/eval.yaml", "no-evals/SKILL.md"]),
+  "has_specs=true\nskills=[\"aspire\",\"aspireify\"]\n");
+});
+
+test("a change with no eval-relevant skills selects nothing", t => {
+  assert.equal(runChangedSpecSelection(t, ["skills/no-evals/SKILL.md"], ["no-evals/SKILL.md"]),
+    "has_specs=false\nskills=[]\n");
+});
+
+test("per-skill jobs apply the ci-gate suite filter from .vally.yaml", () => {
+  const filter = parse(readFileSync(join(repoRoot, ".vally.yaml"), "utf8")).suites["ci-gate"].filter;
+  assert.deepEqual(Object.keys(filter), ["priority"]);
+  const script = getStepRun(readWorkflow("skill-eval.yml"), "Run CI gate evals");
+  assert.ok(script.includes(`--tag priority=${filter.priority.join(",")}`));
+  assert.doesNotMatch(script, /--suite/);
+});
+
+test("Skill Eval runs one job per selected skill, named after the skill", () => {
+  const { select, eval: evaluate } = parse(readWorkflow("skill-eval.yml")).jobs;
+  assert.equal(select.outputs.skills, "${{ steps.changed.outputs.skills }}");
+  assert.equal(evaluate.needs, "select");
+  assert.equal(evaluate.name, "${{ matrix.skill }}");
+  assert.equal(evaluate.strategy["fail-fast"], false);
+  assert.equal(evaluate.strategy.matrix.skill, "${{ fromJSON(needs.select.outputs.skills) }}");
+  assert.equal(select.permissions, undefined);
 });
 
 test("skill lint uses the evaluation workflows' pinned Vally version", () => {
