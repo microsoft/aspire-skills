@@ -49,7 +49,8 @@ test("monitoring guidance teaches the captured failure modes without fixture ans
   assert.match(reference, /All three commands support `--trace-id`/);
   assert.match(reference, /Do not invent `--query` or `--span-id`/);
   assert.match(reference, /span-id:<full-span-id>/);
-  assert.match(reference, /<replica-name>/);
+  assert.match(reference, /<api-resource>-<instance-id>/);
+  assert.match(reference, /`--search` does not match instance IDs/);
   assert.match(reference, /<message-id>/);
   assert.doesNotMatch(reference, /\bm-17\b|\bapi-3\b/);
   assert.doesNotMatch(skill, /mon-large-|incident\.json|SQLSTATE 28P01/);
