@@ -57,12 +57,26 @@ synchronization step is needed.
 See [Shared canvas UI](canvas-ui.md) for token ownership, typography, icons,
 standalone packages, plugin mirrors, and visual review.
 
-The **Tests** workflow runs its three-OS matrix on PRs targeting main, dev, or
-release branches, and on pushes to main or dev. Release-branch pushes rely on PR
-checks instead of triggering a duplicate matrix.
+The **CI** workflow (`ci.yml`) runs on PRs into main, dev, or release branches,
+on pushes to those branches, and on merge-queue candidates. PRs into other
+branches, such as stacked PRs, get no CI run. Editing a PR's title or
+description doesn't start a run. Retargeting a PR to main, dev, or a release
+branch doesn't itself queue a run either. `Final Results` may already have a
+result from an earlier run, or may wait until you push a commit.
 
-The **OpenCode catalog check** runs on every PR, including stacked PRs, on
-main/dev/release pushes, and on merge-queue candidates.
+The first CI job decides which checks the run needs, then CI calls these
+reusable workflows:
+
+- **Tests** runs its three-OS matrix on every CI run.
+- **OpenCode catalogs** runs on every CI run.
+- **Skill Lint** validates skills and eval specs on pushes, merge-queue
+  candidates, and PRs that change `SKILL.md`, a `.yaml` file, `ci.yml`, or the
+  lint workflow.
+
+The **Detect required checks** job logs a notice for each check it skips.
+**Final Results** always runs and fails unless every check the run needed
+succeeded. Branch rulesets require only `Final Results`, so gating a new check
+means adding it to `ci.yml` and to `Final Results`, not to the ruleset.
 
 The **Release branch check** fails any PR into main unless its head is a
 `release/<version>` branch in this repository.

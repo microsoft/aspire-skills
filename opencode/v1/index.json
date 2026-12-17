@@ -36,7 +36,7 @@
     },
     {
       "name": "aspire-monitoring",
-      "version": "sha512-116e07512637d69dcd27388a4e69fc496d36b130816ffa9970e8223136b0babbc48dbf043eb76a727524869fb41b3872f66514a50302f00328f230bd0777bae0",
+      "version": "sha512-79d0b483551154c0d640fb9b03d8dd256c0b9ebfe91a00253305bd9146f9a2fb54d6687cb9a4441b4dac3328f5aad0b1f69f2b70907ae8813ef728d3ff9ea1b0",
       "files": [
         "SKILL.md",
         "references/diagnostics-bridge.md",
