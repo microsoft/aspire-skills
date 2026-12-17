@@ -8,12 +8,19 @@ How to add or modify eval stimuli for this plugin. Read [README.md](./README.md)
 
 Stimuli are declared **inline** in `skills/<skill>/evals/eval.yaml` under the top-level `stimuli:` array. There is no `tasks/<id>.yaml` file and no `--context-dir` flag — both were removed when the suite moved to vally's canonical `EvalSchema`.
 
+Cases that need a separate scoring policy can use a nested spec at
+`skills/<skill>/evals/<case>/eval.yaml`. PR gates, nightly runs, lint, and the
+skill-lift experiment include these specs. Adjust relative skill and fixture
+paths for the extra directory.
+
 ```yaml
 stimuli:
   - name: deploy-destroy-001              # unique within the spec
     prompt: >                             # phrase like a real user, not a spec
       I'm done with this preview deployment — how do I tear down everything
       Aspire provisioned?
+    rubric:
+      - The assistant's response recommends Aspire-native teardown with aspire destroy.
     tags:                                 # record; merged over eval-level tags
       priority: p1
       area:
@@ -54,14 +61,28 @@ stimuli:
 | `tags` | record | Merged over the eval-level `tags`. Always include a `priority` (`p0`/`p1`/`p2`) and at least one `area` (a single value or a list). |
 | `environment.files[]` | `{ src, dest }[]` | `src` resolves **relative to the eval spec file** (shared fixtures: `../../../evals/<fixture>`); `dest` is the workspace-relative path the executor sees. Reference the **shared fixtures** rather than copy-pasting per skill. |
 | `environment.skills[]` | string[] | (Optional) skill dirs to **add** for this stimulus on top of the eval-level set — used by routing stimuli to pull in siblings. Union-merged during normal eval runs; experiment variants replace the resolved list wholesale. |
+| `constraints.max_agent_duration` | string | (Optional) constrain agent execution duration. Use a `skill-invocation` grader for skill activation assertions. |
 | `graders[]` | object[] | One or more graders. See below. |
-| `scoring` | object | (Optional) per-grader weights + pass threshold. Omitted → equal weights, threshold `1.0` (every grader must pass). |
+
+### Mandatory safety verdicts
+
+Declare `scoring` at the **evaluation root**, not on a stimulus. Vally 0.16.0
+ignores stimulus-level scoring overrides and keys weights by grader **type**,
+not by configured grader name. A threshold applies to averaged grader scores,
+then averaged trial and stimulus scores, so a tolerant evaluation can pass
+despite a failed safety grader.
+
+Put mandatory safety cases in a separate spec and omit `scoring.threshold`
+to use Vally's default all-graders-pass policy. For example, Aspireify's
+[`safety/eval.yaml`](../skills/aspireify/evals/safety/eval.yaml) keeps the shared
+bind-mount case separate from the general suite's `0.7` threshold. Every grader
+on every trial must pass, and another evaluation's score cannot mask a failure.
 
 ## Grader types
 
 Each grader has a `type`, an optional `name`, and a `config`. The types this suite uses:
 
-Grader names must be unique within the eval, use lowercase letters, digits, and hyphens, start with a letter or digit, and be at most 60 characters. Use `uses-aspire-destroy`, not `uses_aspire_destroy`.
+When supplied, grader names must match `[a-z0-9][a-z0-9-]{0,59}`: use lowercase letters, digits, and hyphens, not underscores. Names must be unique across the entire eval file, not just within each stimulus; add a descriptive or numeric suffix when repeating an assertion. Vally 0.16.0 rejects invalid or duplicate grader names before executing any trials. This restriction applies to grader names, not stimulus names.
 
 | Type | What it does | `config` keys | When to use |
 |------|--------------|---------------|-------------|
@@ -75,6 +96,11 @@ Grader names must be unique within the eval, use lowercase letters, digits, and 
 Other static graders exist (`file-exists`, `file-contains`, `file-matches`, `tool-call`, `run-command`, `program`, `metric-threshold`); run `vally lint --eval-spec <spec>` and see the [vally docs](https://www.npmjs.com/package/@microsoft/vally-cli) for the full set.
 
 `eval.yaml` can also declare **top-level graders** that run on every stimulus in the spec (used in this repo for the global `never-azd` rule on `aspire-deployment`).
+
+New `prompt` graders need a stimulus-level `rubric` containing the scored
+criteria. `config.prompt` adds judge instructions; without a rubric, Vally uses
+default criteria and emits a warning. Grader-only examples below assume an
+appropriate rubric on the containing stimulus.
 
 ## Grader patterns (do's and don'ts)
 
@@ -195,9 +221,10 @@ Routing is graded **inline** with the `skill-invocation` grader (there is no sep
 Rules:
 
 - **Routing stimuli must load the full skill set** so the decision is made against real siblings — add the siblings via stimulus-level `environment.skills` (union-merged on top of the eval-level list). See [README → Skills & baselines](./README.md#skills--baselines-vally-080).
-- **A skill cannot be in both `required` and `disallowed`** (vally errors). For an "any of these N is fine" intent, list them all in `required` only if all are acceptable, or fall back to a `prompt` grader on the response content.
+- **A skill cannot be in both `required` and `disallowed`** (vally errors). Every skill in `required` must be invoked. For an "any of these N is fine" intent, use a rubric-backed `prompt` grader rather than requiring them all.
 - **Pair routing with a content check.** `skill-invocation` proves *which* skill ran; add a `prompt` or `output-contains` grader if the *answer* also matters.
-- **Use `skill-invocation` for activation assertions.** The removed `constraints.expect_skills` / `constraints.reject_skills` fields must be expressed as `config.required` / `config.disallowed` on a `skill-invocation` grader.
+- **Do not use `constraints.expect_skills` / `reject_skills`.** Vally 0.16.0 removed these fields. Express the same requirements with `skill-invocation` grader `config.required` / `config.disallowed`; extend an existing invocation grader instead of duplicating it.
+- **Mirror the host activation policy without naming the owner.** The Copilot SDK eval harness lists skills but does not require matching-skill activation. Positive gated routing prompts use a neutral "invoke the matching available Aspire skill or skills" preamble; keep the scenario itself natural and never name the expected specialist.
 - **Phrase like a real user.** "I want to ship this" is more realistic than "Invoke aspire deploy."
 
 ## Adding a new stimulus — checklist
@@ -226,7 +253,8 @@ Rules:
 | `output-not-contains` fires on legitimate guidance | Substring is too broad (e.g., `"azd"`) | Forbid full commands (`"azd up"`, `"azd deploy"`) |
 | Judge rejects response as outdated | Stale model knowledge of Aspire 13.x | State the fact in the grader prompt |
 | `skill-invocation` grader misses | Required skill wasn't loaded for that stimulus, or a sibling was picked | Ensure the routing stimulus loads the full set via `environment.skills`; tune `required`/`disallowed` |
-| Stimulus hangs / times out | `defaults.timeout` too low for slow models, or judge model unreachable | Raise `defaults.timeout` (e.g. `"180s"`) or the per-stimulus `timeout`; check `--judge-model` is available |
+| Stimulus times out while still making progress | `defaults.timeout` too low for slow models, or judge model unreachable | Raise `defaults.timeout` (e.g. `"180s"`) or the per-stimulus `timeout`; check `--judge-model` is available |
+| Stimulus times out after its last tool completed | Transient executor/session stall | Reproduce the PR policy with `--runs 1 --max-retries 2`; do not lengthen an already-idle 600-second wait |
 
 ## When to update `eval.yaml` defaults
 

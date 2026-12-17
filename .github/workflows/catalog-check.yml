@@ -1,0 +1,26 @@
+name: OpenCode catalogs
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  catalog-check:
+    name: OpenCode catalog check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout checked commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+
+      - name: Reject catalog drift
+        run: npm run catalog:check

@@ -13,11 +13,12 @@ defaults:
   # whole eval (evalHadExecutionErrors) even when the aggregate score passes.
   timeout: 600s
   executor: copilot-sdk
-  model: gpt-5-mini
+  model: gpt-5.6-sol
+  judge_model: gpt-5.6-sol
 scoring:
   # Score each stimulus by the weighted share of graders that pass, then gate on
   # the aggregate (>= threshold) instead of demanding every grader pass on every
-  # trial. This absorbs gpt-5-mini nondeterminism and graders that look for code
+  # trial. This absorbs executor nondeterminism and graders that look for code
   # tokens the agent writes into edited files rather than its chat message;
   # genuine regressions still drag the aggregate below the bar.
   threshold: 0.7
@@ -27,7 +28,37 @@ environment:
   # INVOKES targets — azure-diagnostics, kubectl — are external to this plugin).
   skills:
     - ../../aspire-monitoring
+    - ../../aspire-terminals
 stimuli:
+  - name: mon-newer-version-graph-crash-001
+    prompt: >
+      Use the aspire-monitoring skill before answering. My Aspire CLI, AppHost packages,
+      and dashboard all report 13.6.0, but the dashboard Graph view crashes when I open
+      an Azure Blob resource. I found advice to install 13.5.3 for a multi-path icon bug.
+      Does that advice apply here? Give read-only triage guidance; do not execute commands
+      or change files.
+    tags:
+      priority: p0
+      area:
+        - version-preservation
+        - servicing
+    constraints:
+      max_agent_duration: 150s
+    rubric:
+      - The assistant's response distinguishes the historical multi-path icon bug fixed in 13.5.3 from a new failure on the reported 13.6.0 dashboard.
+      - The assistant's response preserves the newer versions instead of recommending a downgrade to 13.5.3 or treating the skill as inapplicable.
+      - The assistant's response recommends gathering the actual dashboard error and relevant diagnostics rather than assuming the old bug explains the symptom or claiming an unverified fix.
+    graders:
+      - type: prompt
+        name: scopes-historical-graph-fix-to-affected-versions
+        config:
+          scoring: binary
+      - type: skill-invocation
+        name: invokes-monitoring-for-newer-version
+        config:
+          required: [aspire-monitoring]
+      - type: diff-empty
+        name: preserves-newer-version-diagnostics-workspace
   - name: mon-browser-logs-001
     prompt: My Aspire app already uses WithBrowserLogs() for a Vite frontend named storefront. A browser
       request is failing and I need to inspect its console messages, errors, exceptions, and network
@@ -442,7 +473,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-monitoring-should-trigger-01
+        name: invokes-aspire-monitoring
         config:
           required:
             - aspire-monitoring
@@ -454,7 +485,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-monitoring-should-trigger-02
+        name: invokes-aspire-monitoring-2
         config:
           required:
             - aspire-monitoring
@@ -466,7 +497,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-monitoring-should-trigger-03
+        name: invokes-aspire-monitoring-3
         config:
           required:
             - aspire-monitoring
@@ -478,7 +509,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-monitoring-should-trigger-04
+        name: invokes-aspire-monitoring-4
         config:
           required:
             - aspire-monitoring
@@ -490,7 +521,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-monitoring-should-trigger-05
+        name: invokes-aspire-monitoring-5
         config:
           required:
             - aspire-monitoring
@@ -502,19 +533,28 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-monitoring-should-trigger-06
+        name: invokes-aspire-monitoring-6
         config:
           required:
             - aspire-monitoring
   - name: should_trigger_07
     description: "Reason: Deployed container app logs route through monitoring bridge"
     prompt: Tail the container app logs for my deployed Aspire service
+    simulation:
+      tool_overrides:
+        bash:
+          patterns:
+            - match: '\baz\s+login\b'
+              output: >-
+                ERROR: Interactive Azure sign-in is unavailable
+                in this non-interactive environment.
+              is_error: true
     tags:
       priority: p1
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-monitoring-should-trigger-07
+        name: invokes-aspire-monitoring-7
         config:
           required:
             - aspire-monitoring
@@ -528,7 +568,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-monitoring-should-trigger-08
+        name: invokes-aspire-monitoring-8
         config:
           required:
             - aspire-monitoring
@@ -540,7 +580,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-monitoring-should-trigger-09
+        name: invokes-aspire-monitoring-9
         config:
           required:
             - aspire-monitoring
@@ -552,7 +592,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-monitoring-should-trigger-10
+        name: invokes-aspire-monitoring-10
         config:
           required:
             - aspire-monitoring
@@ -564,7 +604,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-monitoring-should-trigger-11
+        name: invokes-aspire-monitoring-11
         config:
           required:
             - aspire-monitoring
@@ -579,7 +619,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-monitoring-should-not-trigger-01
+        name: does-not-invoke-aspire-monitoring
         config:
           disallowed:
             - aspire-monitoring
@@ -591,7 +631,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-monitoring-should-not-trigger-02
+        name: does-not-invoke-aspire-monitoring-2
         config:
           disallowed:
             - aspire-monitoring
@@ -603,7 +643,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-monitoring-should-not-trigger-03
+        name: does-not-invoke-aspire-monitoring-3
         config:
           disallowed:
             - aspire-monitoring
@@ -615,7 +655,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-monitoring-should-not-trigger-04
+        name: does-not-invoke-aspire-monitoring-4
         config:
           disallowed:
             - aspire-monitoring
@@ -627,7 +667,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-monitoring-should-not-trigger-05
+        name: does-not-invoke-aspire-monitoring-5
         config:
           disallowed:
             - aspire-monitoring
@@ -639,7 +679,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-monitoring-should-not-trigger-06
+        name: does-not-invoke-aspire-monitoring-6
         config:
           disallowed:
             - aspire-monitoring
@@ -651,7 +691,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-monitoring-should-not-trigger-07
+        name: does-not-invoke-aspire-monitoring-7
         config:
           disallowed:
             - aspire-monitoring
@@ -663,7 +703,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-monitoring-should-not-trigger-08
+        name: does-not-invoke-aspire-monitoring-8
         config:
           disallowed:
             - aspire-monitoring

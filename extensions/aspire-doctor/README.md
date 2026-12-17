@@ -27,6 +27,13 @@ summary, and the CLI installations detected on the machine.
 - **Loading UX** — shaped skeletons that mirror the real layout, shimmer, and
   View-Transition cross-fades (respecting `prefers-reduced-motion`).
 
+## Shared canvas UI
+
+Doctor uses the same theme tokens, typography, controls, and local SVG sprite
+as AppHosts and Aspireify, while retaining its diagnostic report layout.
+See [Shared canvas UI](../../docs/canvas-ui.md) for the canonical assets,
+symlink conventions, accessibility rules, and visual review guidance.
+
 ## How it works
 
 Each open canvas instance runs a small loopback HTTP server (`127.0.0.1`, random
@@ -44,7 +51,14 @@ port) that serves the static UI from `ui/` and a JSON API:
 Diagnostics are produced by shelling out to
 `aspire doctor --format Json --non-interactive --nologo` and parsing the JSON.
 `aspire` is resolved from `PATH`; set the `ASPIRE_CLI` environment variable to
-an explicit executable path if the CLI is not on `PATH`.
+an explicit executable path if the CLI is not on `PATH`. On Windows, the CLI is
+launched by its fully qualified path, so an `ASPIRE_CLI` path must be fully
+qualified and name an executable rather than a `.cmd` or `.bat` wrapper.
+Bare `ASPIRE_CLI` names on `PATH` support `.exe` completion, including names
+containing periods.
+Executable lookup and diagnostics share a 60-second timeout.
+Subprocess output is decoded as UTF-8 across chunk boundaries, preserving
+non-ASCII check messages, paths, and stderr diagnostics.
 
 ## Agent actions & tools
 
@@ -72,7 +86,9 @@ aspire-doctor/
   extension.mjs          wiring: server, routes, canvas + action + tool, hooks
   provider-helpers.mjs   request limits, loopback startup, result revisions
   ui/index.html          renderer markup (toolbar + diagnostics + installations)
-  ui/styles.css          og-preview-derived design system + app-theme chrome
+  ui/canvas-theme.css    symlink to the canonical shared theme
+  ui/canvas-icons.svg    symlink to the canonical shared SVG sprite
+  ui/styles.css          Doctor-specific report layout and component styles
   ui/app.js              client logic (fetch, render, SSE, controls, actions)
   ui/model.mjs           result normalization and freshness rules
 ```

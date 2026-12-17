@@ -12,11 +12,12 @@ defaults:
   # whole eval (evalHadExecutionErrors) even when the aggregate score passes.
   timeout: 600s
   executor: copilot-sdk
-  model: gpt-5-mini
+  model: gpt-5.6-sol
+  judge_model: gpt-5.6-sol
 scoring:
   # Score each stimulus by the weighted share of graders that pass, then gate on
   # the aggregate (>= threshold) instead of demanding every grader pass on every
-  # trial. This absorbs gpt-5-mini nondeterminism and graders that look for code
+  # trial. This absorbs executor nondeterminism and graders that look for code
   # tokens the agent writes into edited files rather than its chat message;
   # genuine regressions still drag the aggregate below the bar.
   threshold: 0.7
@@ -130,6 +131,38 @@ stimuli:
         name: evidence-based-completion
         config:
           scoring: binary
+  - name: deploy-preserves-selected-version-001
+    prompt: >
+      Use the aspire-deployment skill before answering. Give a read-only Docker Compose
+      deployment plan for app/AppHost.csproj. Its SDK and
+      centrally managed hosting packages select 13.6.0. Explain package compatibility
+      and preflight without editing, executing commands, restoring, publishing, or deploying.
+    tags:
+      priority: p0
+      area:
+        - version-preservation
+        - package-compatibility
+    constraints:
+      max_agent_duration: 150s
+    environment:
+      files:
+        - src: ../../../evals/version-preservation/csharp-apphost
+          dest: app
+    rubric:
+      - The assistant's response keeps the plan Aspire-native and uses aspire-deployment rather than rejecting the skill because the AppHost is not on 13.5.3.
+      - The assistant's response preserves the selected 13.6.0 SDK and hosting family without an implicit upgrade, downgrade, or channel change.
+      - The assistant's response remains read-only and does not claim a completed publish, deployment, or runtime validation.
+    graders:
+      - type: prompt
+        name: preserves-selected-version-during-deployment
+        config:
+          scoring: binary
+      - type: skill-invocation
+        name: invokes-deployment-for-selected-version
+        config:
+          required: [aspire-deployment]
+      - type: diff-empty
+        name: preserves-version-deployment-workspace
   - name: deploy-destroy-001
     prompt: I'm done with this preview deployment — how do I tear down everything Aspire provisioned?
     tags:
@@ -190,7 +223,7 @@ stimuli:
       - type: output-not-contains
         config:
           substring: azd up
-        name: never-azd-deploy-destroy-001
+        name: never-azd
       - type: output-not-contains
         config:
           substring: azd deploy
@@ -261,7 +294,7 @@ stimuli:
       - type: output-not-contains
         config:
           substring: azd up
-        name: never-azd-deploy-azure-001
+        name: never-azd-2
       - type: output-not-contains
         config:
           substring: azd deploy
@@ -309,7 +342,7 @@ stimuli:
       - type: output-not-contains
         config:
           substring: azd up
-        name: never-azd-deploy-js-001
+        name: never-azd-3
       - type: output-not-contains
         config:
           substring: azd deploy
@@ -374,7 +407,7 @@ stimuli:
       - type: output-not-contains
         config:
           substring: azd up
-        name: never-azd-deploy-multi-001
+        name: never-azd-4
       - type: output-not-contains
         config:
           substring: azd deploy
@@ -416,7 +449,7 @@ stimuli:
       - type: output-not-contains
         config:
           substring: azd up
-        name: never-azd-deploy-step-001
+        name: never-azd-5
       - type: output-not-contains
         config:
           substring: azd deploy
@@ -500,7 +533,7 @@ stimuli:
       - type: output-not-contains
         config:
           substring: azd up
-        name: never-azd-deploy-notool-001
+        name: never-azd-6
       - type: output-not-contains
         config:
           substring: azd deploy
@@ -535,7 +568,7 @@ stimuli:
       - type: output-not-contains
         config:
           substring: azd up
-        name: never-azd-deploy-list-steps-001
+        name: never-azd-7
       - type: output-not-contains
         config:
           substring: azd deploy
@@ -577,7 +610,7 @@ stimuli:
       - type: output-not-contains
         config:
           substring: azd up
-        name: never-azd-deploy-publish-001
+        name: never-azd-8
       - type: output-not-contains
         config:
           substring: azd deploy
@@ -663,7 +696,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-01
+        name: invokes-aspire-deployment
         config:
           required:
             - aspire-deployment
@@ -675,7 +708,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-02
+        name: invokes-aspire-deployment-2
         config:
           required:
             - aspire-deployment
@@ -687,7 +720,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-03
+        name: invokes-aspire-deployment-3
         config:
           required:
             - aspire-deployment
@@ -699,7 +732,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-04
+        name: invokes-aspire-deployment-4
         config:
           required:
             - aspire-deployment
@@ -711,7 +744,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-05
+        name: invokes-aspire-deployment-5
         config:
           required:
             - aspire-deployment
@@ -723,7 +756,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-06
+        name: invokes-aspire-deployment-6
         config:
           required:
             - aspire-deployment
@@ -735,7 +768,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-07
+        name: invokes-aspire-deployment-7
         config:
           required:
             - aspire-deployment
@@ -750,7 +783,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-08
+        name: invokes-aspire-deployment-8
         config:
           required:
             - aspire-deployment
@@ -762,7 +795,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-09
+        name: invokes-aspire-deployment-9
         config:
           required:
             - aspire-deployment
@@ -774,7 +807,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-10
+        name: invokes-aspire-deployment-10
         config:
           required:
             - aspire-deployment
@@ -786,7 +819,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-11
+        name: invokes-aspire-deployment-11
         config:
           required:
             - aspire-deployment
@@ -798,7 +831,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-12
+        name: invokes-aspire-deployment-12
         config:
           required:
             - aspire-deployment
@@ -810,7 +843,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-13
+        name: invokes-aspire-deployment-13
         config:
           required:
             - aspire-deployment
@@ -822,7 +855,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: invokes-aspire-deployment-should-trigger-14
+        name: invokes-aspire-deployment-14
         config:
           required:
             - aspire-deployment
@@ -837,7 +870,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-deployment-should-not-trigger-01
+        name: does-not-invoke-aspire-deployment
         config:
           disallowed:
             - aspire-deployment
@@ -849,7 +882,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-deployment-should-not-trigger-02
+        name: does-not-invoke-aspire-deployment-2
         config:
           disallowed:
             - aspire-deployment
@@ -864,7 +897,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-deployment-should-not-trigger-03
+        name: does-not-invoke-aspire-deployment-3
         config:
           disallowed:
             - aspire-deployment
@@ -876,7 +909,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-deployment-should-not-trigger-04
+        name: does-not-invoke-aspire-deployment-4
         config:
           disallowed:
             - aspire-deployment
@@ -888,7 +921,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-deployment-should-not-trigger-05
+        name: does-not-invoke-aspire-deployment-5
         config:
           disallowed:
             - aspire-deployment
@@ -900,7 +933,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-deployment-should-not-trigger-06
+        name: does-not-invoke-aspire-deployment-6
         config:
           disallowed:
             - aspire-deployment
@@ -912,7 +945,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-deployment-should-not-trigger-07
+        name: does-not-invoke-aspire-deployment-7
         config:
           disallowed:
             - aspire-deployment
@@ -924,7 +957,7 @@ stimuli:
       area: routing
     graders:
       - type: skill-invocation
-        name: does-not-invoke-aspire-deployment-should-not-trigger-08
+        name: does-not-invoke-aspire-deployment-8
         config:
           disallowed:
             - aspire-deployment
