@@ -1,18 +1,7 @@
 name: OpenCode catalogs
 
 on:
-  pull_request:
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - edited
-  push:
-    branches:
-      - main
-      - dev
-      - release/**
-  merge_group:
+  workflow_call:
 
 permissions:
   contents: read
