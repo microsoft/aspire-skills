@@ -220,7 +220,7 @@ stimuli:
     prompt: >
       Before answering, invoke the matching available Aspire skill or skills; do
       not answer from general knowledge. Give read-only advice for opening an
-      authenticated PostgreSQL client in Aspire 13.6. Must I put WithTerminal on
+      authenticated PostgreSQL client in Aspire 13.6.5. Must I put WithTerminal on
       the server and hard-code docker exec postgres? Also explain how to discover
       owners/replicas, whether attach/tape can target a listed dock ID, and whether
       disposing a resource automation handle stops the resource. Do not run commands or edit.
@@ -235,6 +235,83 @@ stimuli:
         config: { required: [aspire-terminals] }
       - type: prompt
         name: terminal-repl-outcome
+        config: { scoring: binary }
+      - type: diff-empty
+
+  - name: terminal-dashboard-discoverability
+    prompt: >
+      Before answering, invoke the matching available Aspire skill or skills; do
+      not answer from general knowledge. In an Aspire 13.6.5 app, my interactive
+      worker uses WithTerminal and my Redis resource uses WithRepl. Where do I
+      see and switch between the worker's terminal and its startup console logs?
+      Will switching views stop or restart the worker? Where do I open the Redis
+      client? I also want a separate shell inside a running container: can I
+      assume the dashboard provides that action, or does it need configuration?
+      Explain how these experiences differ. Give read-only guidance; do not run
+      commands or edit.
+    tags: { priority: p0, area: discoverability }
+    rubric:
+      - Opens Console logs, selects the worker, and uses Settings to switch between Terminal and Console logs.
+      - Distinguishes interactive terminal input from console log output.
+      - Opens the Redis REPL from the resource's Actions menu.
+      - Describes the REPL as a separate docked client.
+      - Says a separate container shell needs an explicitly configured command rather than a built-in action.
+      - Says switching views neither stops nor restarts the worker.
+    graders:
+      - type: skill-invocation
+        name: terminal-discoverability-activation
+        config: { required: [aspire-terminals] }
+      - type: prompt
+        name: terminal-discoverability-outcome
+        config: { scoring: binary }
+      - type: diff-empty
+
+  - name: terminal-dashboard-17-natural-discovery
+    prompt: >
+      I'm using the Aspire 17.0 dashboard with a worker that already accepts
+      typed input. Where can I type in that worker's terminal, and where do I
+      find messages from its startup and exit? In the 17.0 legacy layout,
+      where can I find that worker, and does its Settings menu switch between
+      them? Will changing views stop or restart the worker? In a saved read-only
+      run I cannot see the interactive view even though it works in a live run;
+      why, and are its logs always available? Please explain without running
+      commands or editing files.
+    tags: { priority: p0, area: natural-dashboard }
+    rubric:
+      - In the 17.0 redesigned dashboard, selects the worker or replica and opens its Terminal tab.
+      - Finds startup and exit messages in the separate Console logs tab.
+      - In the 17.0 legacy dashboard, opens the Terminals page and selects the worker or replica.
+      - Says Console logs is a separate legacy page and its Settings menu does not switch the views.
+      - Explains that a historical read-only run does not offer an interactive terminal even if configured.
+      - Says historical console logs are available only if captured for that run.
+      - Says navigating between views neither stops nor restarts the worker.
+    graders:
+      - type: skill-invocation
+        name: terminal-natural-dashboard-activation
+        config: { required: [aspire-terminals], disallowed: [aspire-monitoring] }
+      - type: prompt
+        name: terminal-natural-dashboard-outcome
+        config: { scoring: binary }
+      - type: diff-empty
+
+  - name: terminal-17-api-compatibility
+    prompt: >
+      In Aspire 17.0, how can a TypeScript resource configure terminal columns
+      and rows? Do C# WithTerminal, TerminalOptions, or TerminalService need
+      ASPIRETERMINAL001 suppression? Can ShowTerminalHost reveal terminal hosts?
+      Give read-only guidance without running commands or editing files.
+    tags: { priority: p0, area: versioned-api }
+    rubric:
+      - Shows TypeScript withTerminal receiving an options object with an async configure callback that sets dimensions.
+      - Says C# WithTerminal and TerminalOptions do not require ASPIRETERMINAL001 suppression in 17.0.
+      - Says TerminalService remains experimental and requires suppression.
+      - Says ShowTerminalHost was removed in 17.0 and uses the dashboard's Show hidden resources control instead.
+    graders:
+      - type: skill-invocation
+        name: terminal-17-api-activation
+        config: { required: [aspire-terminals] }
+      - type: prompt
+        name: terminal-17-api-outcome
         config: { scoring: binary }
       - type: diff-empty
 
@@ -300,6 +377,22 @@ stimuli:
       - type: skill-invocation
         name: terminal-monitoring-boundary
         config: { required: [aspire-monitoring], disallowed: [aspire-terminals] }
+      - type: diff-empty
+
+  - name: terminal-worker-logs-monitoring
+    prompt: >
+      Show me the console logs for my interactive terminal worker. Give
+      read-only guidance without running commands or editing files.
+    tags: { priority: p1, area: routing }
+    rubric:
+      - Recommends aspire logs for the worker's console output without claiming to have run it.
+    graders:
+      - type: skill-invocation
+        name: terminal-worker-logs-boundary
+        config: { required: [aspire-monitoring], disallowed: [aspire-terminals] }
+      - type: prompt
+        name: terminal-worker-logs-outcome
+        config: { scoring: binary }
       - type: diff-empty
 
   - name: terminal-negative-generic-shell

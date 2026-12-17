@@ -109,6 +109,66 @@ public static IHostApplicationBuilder AddServiceDefaults(this IHostApplicationBu
 }
 ```
 
+## Per-Client Resilience Overrides
+
+`ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler())`
+applies the standard resilience handler to **every** `IHttpClientFactory`
+client, including clients that call third-party APIs. By default it retries
+5xx, 408, and 429 responses up to three times for every HTTP method. That can
+violate an external API's usage policy (for example, "at most 1 request per
+second, no bulk retries") or duplicate a non-idempotent `POST`.
+
+During discovery, flag outbound `HttpClient`s that call rate-limited,
+quota-billed, or non-idempotent external APIs and ask whether they should keep
+the defaults. Keep `ConfigureHttpClientDefaults` in ServiceDefaults unchanged;
+override only the affected client.
+
+To opt one client out, call `RemoveAllResilienceHandlers()` on that client's
+builder:
+
+```csharp
+var geocodingClient = builder.Services.AddHttpClient<GeocodingClient>(client =>
+{
+    client.BaseAddress = new("https://nominatim.openstreetmap.org");
+});
+
+#pragma warning disable EXTEXP0001 // RemoveAllResilienceHandlers is experimental
+geocodingClient.RemoveAllResilienceHandlers();
+#pragma warning restore EXTEXP0001
+```
+
+- **It removes every resilience strategy, not just retries.** The rate
+  limiter, total and attempt timeouts, retry, and circuit breaker all go away,
+  and the client falls back to `HttpClient.Timeout` (100 seconds by default).
+- **`EXTEXP0001` is an error, not a warning.** The API is experimental, so the
+  build fails until the diagnostic is suppressed. Scope the suppression to this
+  call; do not add `EXTEXP0001` to `<NoWarn>` for the whole project.
+- **Keep the pragma around a whole statement.** A `#pragma` placed between the
+  lines of a fluent chain does not suppress the diagnostic, which is reported at
+  the start of the statement. Assign the builder to a variable as above, or wrap
+  the entire chain.
+- **It is not a rate limiter.** Removing the handlers stops retries but does
+  not throttle requests. The standard handler's rate limiter caps concurrent
+  requests (1,000 by default), not requests per second. Enforce a provider's
+  request rate in application code, for example with `System.Threading.RateLimiting`.
+
+To keep timeouts and the circuit breaker but stop retrying unsafe methods,
+replace the pipeline for that client instead of removing it:
+
+```csharp
+using Microsoft.Extensions.Http.Resilience;
+
+#pragma warning disable EXTEXP0001 // RemoveAllResilienceHandlers is experimental
+builder.Services.AddHttpClient<OrdersClient>()
+    .RemoveAllResilienceHandlers()
+    .AddStandardResilienceHandler(options => options.Retry.DisableForUnsafeHttpMethods());
+#pragma warning restore EXTEXP0001
+```
+
+Remove the defaults before adding a client-specific handler; Microsoft guidance
+is to avoid stacking resilience handlers. See
+[Remove standard resilience handlers](https://learn.microsoft.com/dotnet/core/resilience/http-resilience#remove-standard-resilience-handlers).
+
 ## Checklist
 
 - [ ] `Aspire.ServiceDefaults` project exists
@@ -117,3 +177,4 @@ public static IHostApplicationBuilder AddServiceDefaults(this IHostApplicationBu
 - [ ] Each service `Program.cs` calls `app.MapDefaultEndpoints()`
 - [ ] AppHost uses `.WithHttpHealthCheck("/health")` for resources that consumers `WaitFor`
 - [ ] Frontend resources use `.WithBrowserLogs()` if browser telemetry is desired
+- [ ] Clients for rate-limited or non-idempotent external APIs have a scoped resilience override when the defaults are unsafe

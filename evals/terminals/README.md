@@ -31,6 +31,11 @@ check. Resource `WithTerminal` no longer requires `ASPIRETERMINAL001` suppressio
 on 17.0; the legacy recipe retains its suppression. The script does not upgrade
 user projects, fake public APIs or start an AppHost.
 
+`NuGet.config` keeps restores self-contained for disposable fixtures and CI:
+`terminal-preview` uses the `dotnet9` development feed, and `terminal-public`
+uses the dnceng `dotnet-public` Azure Artifacts mirror instead of contacting
+nuget.org directly. Its `<clear />` excludes user/machine-level package sources.
+
 ## Aspire 17.0 qualification for this update
 
 Restore succeeded for 17.0.1 and 13.5.3 using the source override in this

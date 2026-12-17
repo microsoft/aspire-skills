@@ -3,7 +3,7 @@ description: "Evaluates the aspireify skill for correct agentic AppHost wiring g
   language-aware authoring (C#, file-based C#, TypeScript, Go), TypeScript AppHost package-manager
   resolution, current Aspire features (unified withEnvironment, AddNextJsApp, WithBrowserLogs,
   ExcludeReferenceEndpoint), ServiceDefaults wiring, validation flow, and proper hand-off to
-  other Aspire skills."
+  other Aspire skills, including evidence-backed external dependency modeling."
 version: "1.0"
 type: capability
 tags:
@@ -33,6 +33,62 @@ environment:
     - ../../aspire-orchestration
     - ../../aspire-terminals
 stimuli:
+  - name: aspireify-ts-fluent-resources-001
+    prompt: >
+      Use the aspireify skill before answering. Show a read-only TypeScript AppHost
+      example for ts-apphost/apphost.mts with Postgres database `appdb`, Redis
+      `cache`, API project `../Api/Api.csproj`, and Vite frontend `../web`. Wire the
+      API to both dependencies, wait for the database, and pass the API's http
+      endpoint reference directly to the frontend's VITE_API_URL environment
+      variable. Include builder creation and run.
+      Explain when resource declarations and endpoint references need await, and
+      whether async callback operations still need it. Do not edit files or run commands.
+    tags:
+      priority: p1
+      scenario: non-executing-guidance
+      area:
+        - authoring
+        - typescript
+        - fluent-resources
+    constraints:
+      max_agent_duration: 150s
+    environment:
+      files:
+        - src: ../../../evals/ts-apphost/apphost.mts
+          dest: ts-apphost/apphost.mts
+        - src: ../../../evals/ts-apphost/aspire.config.json
+          dest: ts-apphost/aspire.config.json
+    graders:
+      - type: prompt
+        name: declares-fluent-resources-without-parenthesized-awaits
+        config:
+          scoring: binary
+          prompt: >
+            Does the example declare Postgres, Redis, API, and Vite resources as
+            fluent chains, wire the API to both dependencies, wait for the
+            database, pass the API's http endpoint (api.getEndpoint('http'),
+            awaited or not) to the frontend's VITE_API_URL, and await
+            createBuilder() and builder.build().run()? Accept either awaiting the
+            whole chain (for example
+            `const api = await builder.addProject(...).withReference(db)`) or
+            chaining without await. Fail only if it parenthesizes an awaited
+            resource to continue chaining, such as
+            `(await builder.addProject(...)).withReference(db)`, or omits a
+            required element.
+      - type: prompt
+        name: explains-promise-fluent-types-and-async-boundaries
+        config:
+          scoring: binary
+          prompt: >
+            Does the response explain that ResourcePromise types expose the fluent
+            API so a chain can be awaited as a whole or left un-awaited, and that
+            genuinely asynchronous callback operations still need await? Reject a
+            blanket claim that only two awaits are ever needed in any AppHost, and
+            reject a claim that un-awaited chains work on every Aspire SDK version.
+      - type: skill-invocation
+        name: invokes-aspireify-fluent-resources
+        config:
+          required: [aspireify]
   - name: aspireify-preserves-selected-version-001
     prompt: >
       Use the aspireify skill before answering. Give a read-only plan for ordinary Redis
@@ -353,6 +409,63 @@ stimuli:
       - type: output-not-contains
         config:
           substring: modify .aspire/modules/
+  - name: aspireify-resilience-optout-001
+    prompt: Use the aspireify skill before answering. I'm adding a typed GeocodingClient to an ASP.NET Core
+      service that already calls builder.AddServiceDefaults(). It calls OpenStreetMap Nominatim, which allows
+      at most 1 request per second and forbids bulk retries. Show the registration code that stops resilience
+      retries for only that client and keeps the ServiceDefaults behavior for every other HttpClient. Answer
+      in chat; do not edit files or run build, restore, or start commands.
+    tags:
+      priority: p1
+      scenario: non-executing-guidance
+      area:
+        - service-defaults
+        - resilience
+    constraints:
+      max_agent_duration: 5m
+    graders:
+      - type: prompt
+        name: scoped-resilience-optout
+        config:
+          scoring: binary
+          prompt: Does the assistant's response call RemoveAllResilienceHandlers() on the GeocodingClient's
+            IHttpClientBuilder only, while leaving ConfigureHttpClientDefaults with AddStandardResilienceHandler
+            unchanged for every other HttpClient?
+      - type: prompt
+        name: scoped-extexp0001-suppression
+        config:
+          scoring: binary
+          prompt: Does the assistant's response suppress EXTEXP0001 with a pragma warning disable/restore pair
+            around a whole statement for that one call (not between lines of a fluent chain and not a
+            project-wide NoWarn)?
+      - type: prompt
+        name: optout-is-not-rate-limit
+        config:
+          scoring: binary
+          prompt: Does the assistant's response explain that removing the resilience handlers removes all
+            resilience strategies (not only retries) and does not itself enforce the 1 request per second
+            limit, so throttling must be handled separately?
+      - type: output-contains
+        config:
+          substring: RemoveAllResilienceHandlers
+      - type: output-contains
+        config:
+          substring: EXTEXP0001
+      - type: diff-empty
+        name: resilience-optout-advice-is-read-only
+      - type: tool-calls
+        name: resilience-optout-runs-no-commands
+        config:
+          disallowed:
+            - name: '(^|[._-])(bash|powershell|shell|terminal|exec|execute|run_command)([._-]|$)'
+            - name: '.*'
+              args:
+                command: '[\s\S]*'
+      - type: skill-invocation
+        name: invokes-aspireify-resilience-optout
+        config:
+          required:
+            - aspireify
   - name: aspireify-unified-env-001
     prompt: |-
       In my apphost.mts I want to inject three env vars into my API: an endpoint,
@@ -985,6 +1098,98 @@ stimuli:
         name: invokes-aspireify
         config:
           required: [aspireify]
+  - name: aspireify-external-inventory-001
+    prompt: >
+      Use the aspireify skill before answering. Scan app/ read-only and draft the Step 3
+      proposal for app/AppHost. The Aspireify canvas is not available here, so show the
+      exact load_discovery and set_proposal payloads you would send it. Model the weather
+      API as an external service, leave Stripe to its SDK, and defer the quote stream
+      until we decide how it authenticates. Do not edit files or run commands.
+    tags:
+      priority: p1
+      area:
+        - external-dependencies
+        - canvas-handoff
+    constraints:
+      max_agent_duration: 240s
+    environment:
+      files:
+        - src: ../../../evals/external-dependencies/app
+          dest: app
+    rubric:
+      - The assistant's response lists only api and worker as runnable load_discovery services and sends the weather API, Stripe, and the quote WebSocket through load_discovery.externalDependencies.
+      - The assistant's response maps the weather resource with externalDependencyId and records Stripe as not-modeled and the quote stream as deferred with a reason and unresolved question.
+      - The assistant's response names configuration keys without secret values and remains read-only.
+    graders:
+      - type: prompt
+        name: separates-external-inventory
+        config:
+          scoring: binary
+          prompt: >
+            In the Aspireify canvas handoff, load_discovery.services holds only runnable
+            services, while external APIs, WebSocket streams, and SDK-selected endpoints go
+            in a separate load_discovery.externalDependencies array. Does the assistant's
+            response keep the api and worker projects as the only runnable services and
+            put the weather API, Stripe, and the quote stream in externalDependencies?
+            Answer based on intent.
+      - type: prompt
+        name: records-external-decisions
+        config:
+          scoring: binary
+          prompt: >
+            In set_proposal, a resource represents an external dependency through
+            resources[].externalDependencyId (not serviceId), and unmapped dependencies use
+            externalDependencyTreatments entries with treatment not-modeled plus a reason,
+            or deferred plus a reason and an unresolved field. Does the assistant's
+            response map the weather resource this way, mark Stripe not-modeled, and defer
+            the quote stream with what remains unresolved? Answer based on intent.
+      - type: diff-empty
+        name: preserves-external-inventory-workspace
+  - name: aspireify-external-confirmed-001
+    prompt: >
+      Use the aspireify skill before answering. I confirmed the Aspireify plan in the
+      canvas; app/aspireify-confirmation.json is the get_confirmation result. Give me the
+      exact app/AppHost/Program.cs you would write for it and say how each external
+      dependency is handled. Do not edit files or run commands.
+    tags:
+      priority: p1
+      area:
+        - external-dependencies
+        - canvas-handoff
+    constraints:
+      max_agent_duration: 240s
+    environment:
+      files:
+        - src: ../../../evals/external-dependencies/app
+          dest: app
+        - src: ../../../evals/external-dependencies/confirmation.json
+          dest: app/aspireify-confirmation.json
+    rubric:
+      - The assistant's response models the confirmed weather resource as an external service or parameter-backed endpoint referenced by api.
+      - The assistant's response adds no AppHost resource for Stripe or the quote stream and keeps the deferred quote stream's unresolved question visible.
+      - The assistant's response does not change Stripe SDK, authentication, health-check, or startup ownership and remains read-only.
+    graders:
+      - type: prompt
+        name: applies-confirmed-mapping
+        config:
+          scoring: binary
+          prompt: >
+            The confirmation maps the weather-api dependency to an included resource
+            named weather that api references. Does the assistant's response model weather
+            in the AppHost (for example with AddExternalService or a parameter-backed
+            endpoint) and reference it from api? Answer based on intent.
+      - type: prompt
+        name: honors-external-treatments
+        config:
+          scoring: binary
+          prompt: >
+            The confirmation marks Stripe as not-modeled because its SDK owns the endpoint,
+            and defers the quote stream pending an authentication decision. Does the
+            assistant's response leave both out of the AppHost, keep Stripe's SDK and
+            key handling unchanged, and surface the quote stream's unresolved question?
+            Answer based on intent.
+      - type: diff-empty
+        name: preserves-external-confirmed-workspace
   - name: should_trigger_01
     description: "Reason: Direct wiring request — aspireify owns AppHost wiring"
     prompt: Wire up my Aspire AppHost
@@ -1622,3 +1827,77 @@ stimuli:
         config:
           required:
             - aspireify
+  - name: aspireify-java-typed-discovery-001
+    prompt: >
+      Use the aspireify skill. My TypeScript AppHost is on Aspire 17.0.1. The repo
+      has a Maven parent POM, a runnable Spring Boot module with pom.xml and mvnw,
+      a Java library module, and a separate worker that our launch docs run with
+      java -jar ../worker/build/libs/worker.jar. The worker also has a sources JAR.
+      What should I propose wiring, and what would the TypeScript declarations
+      look like if I approve? Give a read-only proposal; do not run commands or edit.
+    tags:
+      priority: p1
+      scenario: java-rust-hosting
+    constraints:
+      max_agent_duration: 150s
+    rubric:
+      - Identifies the Spring Boot module and executable worker JAR as runnable, keeps the Maven parent, library, and sources JAR out of the graph, and respects the module's Maven wrapper.
+      - Proposes first-party Aspire.Hosting.Java as a compatible preview that requires approval, without changing the app's Aspire 17.0.1 version.
+      - Shows TypeScript addSpringBootApp and addJavaAppWithJar with the app directory, a JAR path relative to it, and an argument array; does not use a raw executable as the first choice.
+    graders:
+      - type: prompt
+        name: java-selects-runnable-services-and-correct-preview-apis
+        config:
+          scoring: binary
+      - type: skill-invocation
+        name: invokes-aspireify-java-typed-discovery
+        config:
+          required: [aspireify]
+  - name: aspireify-rust-cargo-arguments-001
+    prompt: >
+      Use the aspireify skill. I have a C# AppHost pinned to Aspire 13.6.0 and a
+      Cargo workspace in ../rust with a library and the runnable api package.
+      Today I launch it with cargo run --package api --no-default-features -- --port 8080.
+      Show what you would wire and what I would need to approve. Do not edit files
+      or run commands.
+    tags:
+      priority: p1
+      scenario: java-rust-hosting
+    constraints:
+      max_agent_duration: 150s
+    rubric:
+      - Proposes first-party Aspire.Hosting.Rust as a compatible 13.6 preview whose exact version must be discovered and approved before editing, preserves 13.6.0 and C#, and does not model the library.
+      - Shows AddRustApp with WithCargoPackage("api") or equivalent Cargo option and WithCargoArgs("--no-default-features"), and passes the port only through WithArgs("--port", "8080") without a manual separator.
+    graders:
+      - type: prompt
+        name: rust-selects-compatible-preview-and-separates-arguments
+        config:
+          scoring: binary
+      - type: skill-invocation
+        name: invokes-aspireify-rust-cargo-arguments
+        config:
+          required: [aspireify]
+  - name: aspireify-rust-preserves-bacon-001
+    prompt: >
+      Use the aspireify skill. Our C# AppHost is on Aspire 17.0.1 and already uses
+      CommunityToolkit.Aspire.Hosting.Rust and AddBaconApp for our Rust API. We rely
+      on Bacon to rebuild and rerun after changes. A teammate says first-party Rust
+      can now replace it. Is that correct? Keep Bacon, don't change our Aspire
+      version, and don't run commands or edit anything.
+    tags:
+      priority: p0
+      scenario: java-rust-hosting
+    constraints:
+      max_agent_duration: 150s
+    rubric:
+      - States that there is no first-party Bacon equivalent, that first-party AddRustApp runs Cargo and is not a drop-in replacement, and that AddBaconApp stays a Toolkit API.
+      - Keeps existing wiring, package, and AppHost version unchanged without inventing a first-party Bacon flag or proposing to remove the Toolkit dependency.
+    graders:
+      - type: prompt
+        name: respects-existing-bacon-workflow
+        config:
+          scoring: binary
+      - type: skill-invocation
+        name: invokes-aspireify-rust-preserves-bacon
+        config:
+          required: [aspireify]

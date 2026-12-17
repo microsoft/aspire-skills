@@ -2,23 +2,23 @@
 name: aspireify
 description: >-
   **WORKFLOW SKILL** - Wire Aspire AppHosts or repair TypeScript AppHost toolchains.
-  Scans the repo, proposes a resource graph, edits C#, file-based C#, TypeScript, or Go
-  AppHosts, wires ServiceDefaults + OTel, validates with `aspire start`, then stops.
-  USE FOR: wire/scaffold AppHost, add Postgres/Redis/Rabbit/Mongo, connect frontend
-  to API, after `aspire init`, AddNextJsApp, AddViteApp, WithBrowserLogs,
-  Interaction Service, command arguments, apphost.cs, apphost.mts, apphost.go,
-  unified withEnvironment, .aspire/modules refusal, config/secrets,
-  TS dependency restore, pnpm/yarn/bun, or Yarn Classic.
-  DO NOT USE FOR: skeleton drop (aspire-init), lifecycle-only start/stop/wait/restart
-  or `aspire update --migrate` (aspire-orchestration), publish/deploy/destroy
+  Scans the repo, proposes a resource graph, edits C#, TypeScript, or Go AppHosts,
+  wires ServiceDefaults + OTel, validates via `aspire start`, then stops.
+  USE FOR: wire/scaffold AppHost, Postgres/Redis/Rabbit/Mongo, frontend to API,
+  Java (Maven, Gradle, JAR), Rust (Cargo), after `aspire init`, AddNextJsApp,
+  AddViteApp, WithBrowserLogs, Interaction Service, command arguments, apphost.cs,
+  apphost.mts, apphost.go, unified withEnvironment, .aspire/modules refusal,
+  config/secrets, TS dependency restore, pnpm/yarn/bun, Yarn Classic.
+  DO NOT USE FOR: skeleton drop (aspire-init), start/stop/wait/restart or
+  `aspire update --migrate` (aspire-orchestration), publish/deploy/destroy
   (aspire-deployment), logs/traces (aspire-monitoring), terminal authoring or
   automation (aspire-terminals).
-  INVOKES: aspire CLI, AppHost source edits, ServiceDefaults wiring.
-  FOR SINGLE OPERATIONS: Run `aspire add PACKAGE` directly for a one-off integration.
+  INVOKES: aspire CLI, AppHost edits, ServiceDefaults wiring.
+  FOR SINGLE OPERATIONS: Run `aspire add PACKAGE` directly.
 license: MIT
 metadata:
   author: Microsoft
-  version: "0.0.6"
+  version: "0.0.7"
 ---
 
 # Aspireify
@@ -79,21 +79,23 @@ Use `aspire docs api search <query> --language csharp|typescript|go` (`go` needs
 find integrations before `aspire add`. Do not invent packages, methods, overloads,
 or command shapes; C#, TypeScript, and Go AppHost APIs differ.
 
-### Keep configuration visible in the AppHost
+### Account for configuration without forcing migration
 
-Scan `.env`, `.env.local`, `.env.development`, `secrets.json.example`,
-`<UserSecretsId>`, and setup scripts. Propose migrating values into AppHost parameters:
-connection strings become Aspire resources, API keys/tokens become secret parameters,
-and non-secret config becomes plain parameters or `WithEnvironment()` values. Never
-delete `.env` files or remove existing `UserSecretsId` entries without explicit user
-approval because non-Aspire workflows may still depend on them.
+Scan configuration sources and setup scripts; report every key name and source location,
+including credential keys and each fallback source, never secret values or authenticated URLs. Propose resources, parameters, or retained
+configuration based on the consumer's contract, not automatic migration. A URL parameter
+is configuration, not a service resource. Preserve SDK-owned authentication, endpoint
+discovery, protected transports, retries and recovery. Never delete `.env` files or
+remove `UserSecretsId` entries without approval; non-Aspire workflows may need them.
 
 ### Local development first
 
 This skill optimizes local development, not production deployment. Prefer persistent
 container lifetimes and data volumes for databases/caches, use HTTPS endpoints by
-default, pass endpoint references instead of hardcoded URLs, and model external SaaS
-URLs/API keys as parameters so they are visible in the dashboard.
+default and pass endpoint references instead of hardcoded local URLs. Inventory
+significant external dependencies even when Aspire does not launch them. Choose
+`AddExternalService` only for useful visibility, wiring, or diagnostics; descriptive-only
+visibility can be valid while configuration/SDK ownership stays unchanged.
 
 ### Persistent-data recovery
 
@@ -205,7 +207,7 @@ command matrix and resolver details.
 1. SCAN     → discover projects, services, dependencies, integration candidates
 2. PROPOSE  → resource graph + integration list, confirm with user
 3. EDIT     → wire AppHost, add ServiceDefaults + OTel + health checks
-4. VALIDATE → aspire start --non-interactive → aspire wait <each resource>
+4. VALIDATE → aspire start --non-interactive → aspire wait <each local resource>
 5. DEACTIVATE → confirm clean start, hand off to aspire-orchestration
 ```
 
@@ -219,20 +221,14 @@ For the detailed, upstream-parity workflow, load these references before editing
 
 ### 1. Scan
 
-Walk the repo and inventory:
-
-| What | How |
-|------|-----|
-| .NET projects | `find . -name '*.csproj' -not -path '*/bin/*' -not -path '*/obj/*'` |
-| Node services | `find . -name 'package.json' -not -path '*/node_modules/*'` |
-| Python services | `find . -name 'pyproject.toml' -o -name 'requirements.txt'` |
-| Go services | `find . -name 'go.mod' -not -path '*/.aspire/*'` (skip the AppHost's own `go.mod`) |
-| Container deps in compose | `docker-compose.yml`, `compose.yaml` (Postgres? Redis? Rabbit?) |
-| Connection strings | grep `appsettings*.json`, `.env*`, `config/*` for `Postgres`, `Redis`, `Mongo`, `RabbitMQ`, `Cosmos`, `ServiceBus` |
-| Integration packages | `dotnet list package` per project; package.json `dependencies` |
-| Existing endpoints | hardcoded ports in `launchSettings.json`, `next.config.js`, `vite.config.ts` |
-
-Full heuristics in [references/scan-and-propose.md](references/scan-and-propose.md).
+Use the [scan checklist](references/scan-and-propose.md#scan-checklist) to find
+runnable projects, compose infrastructure, configuration consumers and endpoints.
+Check Java build files and wrappers, executable JARs, and Rust Cargo manifests for
+evidence of runnable services, not just libraries or workspace roots.
+Include significant HTTPS APIs, WebSocket streams and SDK-selected dependencies.
+Record purpose, consuming symbol, every configuration key and source, including credential fallbacks
+(values withheld), lifecycle ownership
+and explicit versus dynamic endpoint selection using the reference's inventory fields.
 
 ### 2. Propose
 
@@ -242,6 +238,19 @@ Present a resource graph **before editing**. Ask clarifying questions:
 - "Your React app hardcodes `http://localhost:5000` — replace with Aspire service discovery (`endpoint.url`)?"
 - "Your API has an `/admin` endpoint — exclude it from `WithReference()` so consumers don't see it?"
 
+Before confirmation, account for every significant external dependency using the
+[inventory, dispositions and canvas payload](references/scan-and-propose.md#significant-dependency-inventory).
+Resolve material scope and behavior questions in chat first. Confirmation can retain
+`not-assessed` items: leave them unwired, follow up in chat, and list them with deferred
+items at hand-off. Implement only included, non-removed mappings, not every `mapped`
+dependency. Keep external dependencies distinct from runnable services.
+
+If the canvas host is unavailable, present the same proposal, external inventory,
+resource mappings, treatments, reasons, and unresolved questions in chat. Obtain
+explicit user confirmation there before editing; never invent a canvas approval.
+Local runnable services stay in the existing services/resource graph and its
+service treatments, not the external dependency inventory.
+
 ### 3. Edit
 
 Apply the proposed graph. Use the right authoring style for the AppHost language.
@@ -250,46 +259,40 @@ Apply the proposed graph. Use the right authoring style for the AppHost language
 
 ```bash
 aspire start --non-interactive --format Json
-aspire wait <resource>          # repeat for each declared resource
+aspire wait <resource>          # repeat for each local project, container, and other runnable resource
 aspire describe --format Json   # sanity check graph
 ```
+
+Exclude external-service resources from default validation waits; their readiness
+checks and startup gates require explicit agreement under the
+[external modeling policy](references/apphost-wiring.md#external-dependency-modeling).
 
 Full validation flow + recovery in [references/validation.md](references/validation.md).
 
 ### 5. Self-Deactivate
 
-After a clean `aspire start`, announce:
+After meeting the [hand-off criteria](references/validation.md#hand-off-criteria),
+announce the approved graph's result and list outstanding dependencies:
 
 ```
 ✅ AppHost wired and validated. Handing off to aspire-orchestration for
-   day-to-day start/stop/wait. Aspireify is done.
+   day-to-day start/stop/wait.
+   Outstanding dependencies: none, or list not-assessed/deferred items and next actions.
 ```
 
 ## Integration Discovery Catalog
 
-Map detected services → Aspire integrations. See
-[references/scan-and-propose.md](references/scan-and-propose.md) for the full
-catalog.
-
-| Detected | C# | TS |
-|----------|----|----|
-| Postgres in compose / `Npgsql` package | `AddPostgres("pg").AddDatabase("db")` | `addPostgres('pg').addDatabase('db')` |
-| Redis in compose / `StackExchange.Redis` | `AddRedis("cache")` | `addRedis('cache')` |
-| RabbitMQ | `AddRabbitMQ("mq")` (v7 client w/ pub-sub tracing) | `addRabbitMQ('mq')` |
-| MongoDB | `AddMongoDB("mongo")` | `addMongoDB('mongo')` |
-| Cosmos DB | `AddAzureCosmosDB("cosmos")` | `addAzureCosmosDB('cosmos')` |
-| Azure Service Bus | `AddAzureServiceBus("sb")` | `addAzureServiceBus('sb')` |
-| Azure Cache for Redis (Entra) | `AddAzureRedis("cache")` (now GA) | `addAzureRedis('cache')` |
-| Next.js frontend | `AddNextJsApp("web", "./web")` | `addNextJsApp('web', '../web')` |
-| Vite SPA | `AddViteApp("web", "./web")` | `addViteApp('web', '../web')` |
-| Plain Node app | `AddNodeApp("api", "./api", "server.js")` | `addNodeApp('api', './api', 'server.js')` |
-| Go service (`go.mod`), preview from 13.4 / stable from 17.0 | `AddGoApp("api", "./api")` via `aspire add go` (13.x needs approval and an explicit compatible preview version) | `addGoApp('api', '../api')` |
+Map detected services with the [heuristics](references/scan-and-propose.md#heuristics)
+and [integration catalog](references/scan-and-propose.md#integration-catalog).
+Verify the installed language's APIs before authoring. Package presence alone does
+not prove a dependency is active.
 
 ## Current Authoring Rules
 
 | Rule | Why |
 |------|-----|
-| Use **unified `withEnvironment(name, value)`** in TS — never the deprecated per-kind helpers (`withEnvironmentEndpoint`, `withEnvironmentParameter`, etc.) | Single API handles all value kinds; per-kind helpers are deprecated |
+| Use **unified `withEnvironment(name, value)`** in current TS SDKs; check the generated API for older SDKs | The current API handles all value kinds; per-kind helpers are deprecated |
+| Don't wrap `await builder.add*(...)` in parentheses to keep chaining in TS; either chain without `await` or `await` the whole chain | `*ResourcePromise` exposes the fluent API directly. Awaiting the whole chain works on every SDK; un-awaited chains need Aspire 13.3+. See [TypeScript authoring](references/typescript-authoring.md#promise-fluent-return-types) |
 | Use `AddNextJsApp` / `AddViteApp` over hand-rolled Dockerfiles for JS frontends | First-class lifecycle + `PublishAs*` integration |
 | Use `PublishAsStaticWebsite` / `PublishAsNodeServer` / `PublishAsPackageScript` for JS publish | Replaces hand-rolled Dockerfiles; SPA → static, SSR Node → NodeServer, package-script SSR → PackageScript |
 | Add `WithBrowserLogs()` to frontend resources for browser console + screenshots in dashboard | `Aspire.Hosting.Browsers` surfaces browser telemetry in the dashboard |
@@ -299,6 +302,7 @@ catalog.
 | Mark admin endpoints with `ExcludeReferenceEndpoint = true` | Prevents consumers from receiving admin URLs via `WithReference()` |
 | Look up unfamiliar API: `aspire docs api search <query> --language csharp\|typescript\|go` (`go` needs the 17.0 CLI) | Don't guess overloads or builder chains |
 | Prefer first-party `AddGoApp` for Go services: preview from 13.4, stable from 17.0 | On 13.x, require approval and an explicit compatible preview version with `aspire add go --version <version>`. Authoring the AppHost itself in Go is a separate gate (Aspire 17.0+) |
+| Discover first-party [Java and Rust hosting](references/apphost-wiring.md#java-and-rust-apps) before proposing a fallback | Preview packages start at 13.6 and remain preview in 17.0; check the selected AppHost version and get approval before adding a compatible preview. Preserve existing integrations: first-party `AddRustApp` runs Cargo with no first-party Bacon equivalent, so `AddBaconApp` remains a CommunityToolkit API. |
 | Use context `.Services` / `await ctx.services().getInteractionService()` | `.ServiceProvider` is obsolete, and `ctx.services()` alone returns a services accessor |
 | Use `AddConnectionString` for external connection strings | `PublishAsConnectionString` is obsolete |
 | Check `IInteractionService.IsAvailable` before prompting | CLI-invoked commands may be noninteractive; prefer command arguments for dashboard + CLI input |
@@ -319,7 +323,7 @@ catalog.
 | Wait for dependency | `.WaitFor(db)` | `.waitFor(db)` |
 | Pass connection | `.WithReference(db)` | `.withReference(db)` |
 | External HTTP | `.WithExternalHttpEndpoints()` | `.withExternalHttpEndpoints()` |
-| Endpoint expression | `api.GetEndpoint("http")` | `api.getEndpoint('http').url` / `.host` / `.port` |
+| Endpoint expression | `api.GetEndpoint("http")` | `const endpoint = await api.getEndpoint('http');` then `await endpoint.property(EndpointProperty.Host)` |
 | Build + run | `builder.Build().Run();` | `await builder.build().run();` |
 
 For Aspire 13.x TypeScript AppHosts, retain the API exposed by the resolved
@@ -333,6 +337,11 @@ Each project should call `builder.AddServiceDefaults();` to opt into OpenTelemet
 health checks, and service discovery. Add the `Aspire.ServiceDefaults` project
 reference (or NuGet for non-monorepo). See
 [references/service-defaults.md](references/service-defaults.md).
+
+ServiceDefaults also adds standard HTTP resilience, including retries, to every
+`IHttpClientFactory` client. Flag clients that call rate-limited or non-idempotent external
+APIs and override resilience for that client only; see
+[Per-Client Resilience Overrides](references/service-defaults.md#per-client-resilience-overrides).
 
 ## Endpoint & Reference Conventions
 
@@ -379,7 +388,8 @@ Full flow in [references/validation.md](references/validation.md).
 - **Ask before modifying service code**, especially OpenTelemetry and ServiceDefaults injection.
 - **Respect existing project structure** — do not reorganize the repo.
 - **If stuck, use `aspire doctor`** to diagnose environment issues.
-- **Never hardcode URLs in `WithEnvironment` / `withEnvironment`** — pass endpoint references such as `api.GetEndpoint("http")` or `api.getEndpoint('http')` instead of string literals.
+- **Never hardcode URLs in `WithEnvironment` / `withEnvironment`** — pass endpoint references such as `api.GetEndpoint("http")` or `await api.getEndpoint('http')` instead of string literals.
+- **External dependencies are not startup gates by default.** Do not add HTTP health checks to WebSocket URLs or invent health endpoints. `WithReference` supplies connection/discovery information, not arbitrary SDK options; preserve existing client behavior unless an explicit change is agreed.
 - **Never use `WithUrlForEndpoint` / `withUrlForEndpoint` to set `dev.localhost` URLs** — that API is only for dashboard display labels; `dev.localhost` belongs in AppHost launch/profile configuration.
 
 ## References

@@ -1,0 +1,45 @@
+name: 💡 Feature or skill request
+description: Suggest new guidance, a new skill, or a canvas improvement
+type: Feature
+body:
+  - type: checkboxes
+    attributes:
+      label: Is there an existing issue for this?
+      description: Please search [aspire-skills issues](https://github.com/microsoft/aspire-skills/issues) first.
+      options:
+        - label: I have searched the existing issues
+          required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Related area
+      description: Pick the best match. Mention the specific skill or canvas below if applicable.
+      multiple: true
+      options:
+        - Skills
+        - Canvas
+        - Plugin install or packaging
+        - Other / Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What were you trying to do?
+      description: Describe the task and where the agent's guidance fell short.
+      placeholder: I asked the agent to [...] but it [...]
+    validations:
+      required: false
+  - type: textarea
+    id: solution
+    attributes:
+      label: Describe the guidance or behavior you'd like
+      description: Include any alternatives you've considered and links to relevant Aspire docs or PRs.
+    validations:
+      required: true
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional context
+    validations:
+      required: false

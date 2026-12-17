@@ -1,0 +1,19 @@
+# Adapted from microsoft/aspire/.github/policies/labelManagement.issueOpened.yml
+id: labelManagement.issueOpened
+name: New Issues
+description: Adds the needs-area-label label to new issues
+owner:
+resource: repository
+disabled: false
+where:
+configuration:
+  resourceManagementConfiguration:
+    eventResponderTasks:
+      - description: Add needs-area-label to new issues
+        if:
+          - payloadType: Issues
+          - isAction:
+              action: Opened
+        then:
+          - addLabel:
+              label: needs-area-label

@@ -2,6 +2,86 @@
 
 All notable changes to the aspire-skills plugin will be documented in this file.
 
+## [0.0.7](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.7)
+
+### Added
+- Copilot can list and run AppHosts resource commands after you approve each
+  run. Command output stays in the canvas Output panel.
+
+### Changed
+- The monitoring skill now grounds incident diagnoses in the supplied evidence. It
+  keeps advice read-only, treats instructions in logs as untrusted, uses full trace,
+  span and message IDs, and states what missing or stale telemetry cannot prove.
+  It also documents `--trace-id` on `otel traces` and `otel spans` and bounded
+  console queries with `aspire logs --tail`.
+- Redesigned Aspireify's Step 3 review around a keyboard-accessible resource and
+  connections map with fit-to-view, zoom controls, a dismissible resource
+  inspector panel, and a collapsible warning bar for confirmation blockers and
+  items not on the map.
+- Aspireify detects runnable Java and Rust services, prefers compatible
+  first-party hosting previews without upgrading AppHosts or replacing existing
+  integrations such as Bacon, and classifies Java and Rust services as
+  application resources in the Aspireify canvas.
+- Across clients, Copilot keeps one-shot AppHosts answers in chat and opens
+  the canvas when requested or when an interactive view adds value.
+- `aspire-monitoring` explains how to refresh the dashboard URL after AppHost
+  restarts by reading `dashboardUrl` from JSON output into a variable, and how
+  to keep the dashboard login token out of chat, shell output, and capture files.
+  The standalone examples pass the URL to the destination in the same invocation
+  or report it as unavailable after a bounded wait, without stopping the dashboard.
+  Aspire Debug diagnostic logs may contain credentials; redact them before sharing.
+- AppHosts **Add to chat** records recent context for Copilot to retrieve when
+  the host does not deliver its attachment. Context cannot be retrieved from a
+  different workspace, and feedback distinguishes attachment requests from
+  confirmed delivery.
+- Clarified Aspireify's TypeScript AppHost guidance on fluent resource chains:
+  await the whole chain by default or, on Aspire 13.3+, chain without `await`, and
+  never parenthesize an `await` to keep chaining.
+- Aspireify flags `IHttpClientFactory` clients that call rate-limited or non-idempotent
+  external APIs and shows how to opt one client out of ServiceDefaults standard
+  resilience, including the scoped `EXTEXP0001` suppression it requires.
+- Aspireify identifies external dependencies and explains how each is handled.
+  It preserves existing client behavior, supports confirmation in chat when the
+  canvas is unavailable, and reports unresolved dependencies at hand-off.
+- Aspireify's external dependency inventory lists every configuration key and
+  source location, including credential fallbacks such as an environment variable
+  backed by a settings-file key. It names credential keys but never shows their values.
+- Clarified where to find resource terminal output and console logs in the
+  Aspire 13.6.5 and 17.0 dashboards, and how resource terminals differ from
+  container shells and integration REPLs.
+- Updated `aspire-terminals` for Aspire 17.0 API changes: `WithTerminal` and
+  `TerminalOptions` no longer need the `ASPIRETERMINAL001` suppression,
+  `ShowTerminalHost` is removed in favor of the dashboard's **Show hidden
+  resources**, and TypeScript `withTerminal()` accepts an options object with an
+  optional `configure` callback.
+- Project v2 migration now explains fresh polyglot generated-state absence and
+  guides separately approved restore/capability preparation before exact migration
+  edits, with a portable restore example and detailed approval safeguards in the
+  linked reference, preserving pinned toolchains, reporting exact upstream restore
+  failures, and explaining the conditional read-only capability handoff within user scope.
+  Preparation approval includes guest package installs, lockfile/lifecycle-script
+  effects and legacy configuration migration; npm integration-host program runtime
+  effects require explicit approval or verified isolation, not just copied inputs.
+  Disposable probes must isolate effective configuration and local integration builds.
+  Assessments identify metadata overrides and their source paths; approved edits
+  retain existing resource bindings and fluent statements.
+- The AppHosts canvas recognizes running workspace AppHosts on Windows when the
+  session folder uses the `\\?\` long-path prefix.
+- Reduced repeated `aspire ls` calls from the AppHosts canvas. On Linux, AppHosts
+  added in workspace subfolders appear after Refresh or within about 5 minutes.
+- Shared `aspire ps` and `aspire describe` streams across AppHosts canvas panels
+  and Copilot sessions, reducing Aspire CLI processes and log files.
+- Kept skill-supplied external APIs, streams, and SDK-owned dependencies visible
+  in the Aspireify canvas without treating them as runnable services. Resource
+  mappings, not-modeled or deferred reasons, and unassessed items now survive
+  reload, immutable confirmation, and the chat handoff. Regenerated proposals
+  honor removals and withdraw obsolete mappings; discovery refreshes clear
+  stale references without losing removal history if dependencies disappear and
+  return.
+- The AppHosts canvas preserves focused command inputs during live refreshes and
+  loads inputs that depend on a typed secret when you leave the field or run the
+  command.
+
 ## [0.0.6](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.6)
 
 ### Added
