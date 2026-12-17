@@ -1,8 +1,7 @@
 name: Skill Eval
 
-# Called from ci.yml for pushes, merge-queue candidates, and pull requests
-# whose eval-relevant paths changed. The "Detect required checks" job owns that
-# path list.
+# Called from ci.yml for pushes and for pull requests whose eval-relevant paths
+# changed. The "Detect required checks" job owns that path list.
 on:
   workflow_call:
 
@@ -27,7 +26,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Pushes and merge-queue candidates scope evaluations with a git diff.
+          # Pushes scope evaluations with a git diff.
           fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
           persist-credentials: false
 
@@ -65,8 +64,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PUSH_BASE_SHA: ${{ github.event.before }}
           PUSH_HEAD_SHA: ${{ github.event.after }}
-          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          QUEUE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           shopt -s globstar nullglob
@@ -82,12 +79,8 @@ jobs:
                   --jq '.[].filename'
               )"
               ;;
-            push|merge_group)
-              if [ "$EVENT_NAME" = push ]; then
-                base="${PUSH_BASE_SHA:-}" head="${PUSH_HEAD_SHA:?Missing push head SHA}"
-              else
-                base="${QUEUE_BASE_SHA:?Missing merge queue base SHA}" head="${QUEUE_HEAD_SHA:?Missing merge queue head SHA}"
-              fi
+            push)
+              base="${PUSH_BASE_SHA:-}" head="${PUSH_HEAD_SHA:?Missing push head SHA}"
               # A new branch has no previous commit to compare with.
               if [ -z "$base" ] || [ -z "${base//0/}" ]; then
                 echo "No base commit to compare with; running the full ci-gate suite."

@@ -57,8 +57,8 @@ synchronization step is needed.
 See [Shared canvas UI](canvas-ui.md) for token ownership, typography, icons,
 standalone packages, plugin mirrors, and visual review.
 
-The **CI** workflow (`ci.yml`) runs on PRs into main, dev, or release branches,
-on pushes to those branches, and on merge-queue candidates. PRs into other
+The **CI** workflow (`ci.yml`) runs on PRs into main, dev, or release branches
+and on pushes to those branches. PRs into other
 branches, such as stacked PRs, get no CI run. Editing a PR's title or
 description doesn't start a run. Retargeting a PR to main, dev, or a release
 branch doesn't itself queue a run either. `Final Results` may already have a
@@ -69,13 +69,12 @@ reusable workflows:
 
 - **Tests** runs its three-OS matrix on every CI run.
 - **OpenCode catalogs** runs on every CI run.
-- **Skill Lint** validates skills and eval specs on pushes, merge-queue
-  candidates, and PRs that change `SKILL.md`, a `.yaml` file, `ci.yml`, or the
-  lint workflow.
-- **Skill Eval** runs the model-backed `ci-gate` evals on pushes, merge-queue
-  candidates, and PRs that change `SKILL.md`, `eval.yaml`, `.vally.yaml`, the
-  eval workflow, or eval grading and redaction helpers. Each run evaluates only
-  the skills its changes touch.
+- **Skill Lint** validates skills and eval specs on pushes and on PRs that
+  change `SKILL.md`, a `.yaml` file, `ci.yml`, or the lint workflow.
+- **Skill Eval** runs the model-backed `ci-gate` evals on pushes and on PRs
+  that change `SKILL.md`, `eval.yaml`, `.vally.yaml`, the eval workflow, or
+  eval grading and redaction helpers. Each run evaluates only the skills its
+  changes touch.
 
 The **Detect required checks** job logs a notice for each check it skips.
 **Final Results** always runs and fails unless every check the run needed

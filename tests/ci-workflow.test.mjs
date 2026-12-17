@@ -25,7 +25,6 @@ function runBash(script, cwd, env) {
 
 test("CI runs only for PRs into protected branches and calls each check only through ci.yml", () => {
   assert.deepEqual(ci.on.pull_request, { branches: ["main", "dev", "release/**"] });
-  assert.ok(Object.hasOwn(ci.on, "merge_group"));
   assert.equal(ci.jobs.catalogs.if, undefined);
   for (const job of ["tests", "catalogs", "skill-lint", "skill-eval"]) {
     const callee = readWorkflow(ci.jobs[job].uses.replace("./.github/workflows/", ""));
@@ -124,12 +123,6 @@ test("CI detects which checks each event needs", async t => {
       assert.doesNotMatch(result.stdout, /::notice::/);
     });
   }
-
-  await t.test("merge group", () => {
-    const result = detect({ EVENT_NAME: "merge_group", GITHUB_REF: "refs/heads/gh-readonly-queue/dev/pr-1" });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.output, ["run_skill_lint=true", "run_skill_eval=true"]);
-  });
 
   await t.test("invalid PR comparison fails", () => {
     const result = detect({ EVENT_NAME: "pull_request", BASE_SHA: "no-such-revision", HEAD_SHA: common });

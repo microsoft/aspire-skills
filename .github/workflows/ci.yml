@@ -14,13 +14,12 @@ on:
       - main
       - dev
       - release/**
-  merge_group:
 
 permissions:
   contents: read
 
-# A newer PR run replaces the previous one. Push and merge-queue runs get their
-# own group, so they are never cancelled or superseded while pending.
+# A newer PR run replaces the previous one. Push runs get their own group, so
+# they are never cancelled or superseded while pending.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: true

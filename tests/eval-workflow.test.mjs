@@ -419,7 +419,7 @@ test("a PR whose diff exceeds GitHub's 20,000-line limit still selects its chang
     "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
 });
 
-test("pushes and merge-queue candidates evaluate only the skills their diff changes", async t => {
+test("pushes evaluate only the skills their diff changes", async t => {
   const root = mkdtempSync(join(tmpdir(), "aspire-ci-diff-selection-"));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
   const git = (...args) => {
@@ -453,13 +453,9 @@ test("pushes and merge-queue candidates evaluate only the skills their diff chan
     assert.equal(result.status, 0, result.stderr);
     return readFileSync(output, "utf8").replaceAll("\r\n", "\n");
   };
-  const scoped = "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n";
-
   await t.test("push", () => {
-    assert.equal(select({ EVENT_NAME: "push", PUSH_BASE_SHA: base, PUSH_HEAD_SHA: head }), scoped);
-  });
-  await t.test("merge group", () => {
-    assert.equal(select({ EVENT_NAME: "merge_group", QUEUE_BASE_SHA: base, QUEUE_HEAD_SHA: head }), scoped);
+    assert.equal(select({ EVENT_NAME: "push", PUSH_BASE_SHA: base, PUSH_HEAD_SHA: head }),
+      "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
   });
   await t.test("push creating a branch runs the full suite", () => {
     assert.equal(select({ EVENT_NAME: "push", PUSH_BASE_SHA: "0".repeat(40), PUSH_HEAD_SHA: head }),

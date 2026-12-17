@@ -9,7 +9,6 @@ on:
       - synchronize
       - reopened
       - edited
-  merge_group:
 
 permissions: {}
 
@@ -19,7 +18,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Require a release branch
-        if: github.event_name == 'pull_request'
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
