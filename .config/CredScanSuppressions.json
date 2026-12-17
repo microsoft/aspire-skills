@@ -1,0 +1,13 @@
+{
+  "tool": "Credential Scanner",
+  "suppressions": [
+    {
+      "placeholder": "conn-secret",
+      "_justification": "Synthetic SQL password used to verify connection-string redaction in the AppHosts provider-boundary test. Not a live credential."
+    },
+    {
+      "placeholder": "[redacted]",
+      "_justification": "Expected redaction marker asserted by the AppHosts provider-boundary test. Not a credential."
+    }
+  ]
+}
