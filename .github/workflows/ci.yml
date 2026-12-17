@@ -79,9 +79,11 @@ jobs:
                 'evals/grade-routing-entry.mjs' 'evals/grade-external-handoff.mjs' \
                 'evals/external-dependencies-python'; then
               echo "::notice::No skill or eval changes; skipping Skill Eval."
-            # Like microsoft/aspire's organization-funded automation, spend
-            # organization-billed model requests only for maintainer PRs.
-            # Fork PRs and Dependabot-triggered runs skip the evaluation.
+            # Like microsoft/aspire's model-backed workflows, evaluate only PRs
+            # from branches in this repository, which only users with write
+            # access can push. Fork PRs get a read-only token that cannot make
+            # Copilot requests, and Dependabot-triggered runs lack the
+            # permission too, so both skip the evaluation.
             elif [ "${HEAD_REPO:?Missing pull request head repository}" != "${BASE_REPO:?Missing pull request base repository}" ] \
                 || [ "$ACTOR" = 'dependabot[bot]' ]; then
               echo "::notice::Skill Eval makes organization-billed model requests and does not run for fork PRs or Dependabot; skipping Skill Eval."
