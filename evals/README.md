@@ -126,12 +126,12 @@ CLI error do not affect the activation verdict; the case checks only that
 
 ### Gated result integrity
 
-PR and nightly workflows run
+The CI gate and nightly workflows run
 `node scripts/check-eval-results.mjs <results> <expected-run>...` after attempted
 evaluations, including failures, but not after cancellation or intentional skips.
-Scoped PR runs include each changed skill's root and nested specs in one process
-and pass that skill's output root; single-process full/nightly
-suites pass `.`. Every expected run must produce exactly one `results.jsonl`, and
+The CI gate runs one job per selected skill. Each job includes that skill's root
+and nested specs in one process and passes the skill's output root. Only the
+nightly suite passes `.`. Every expected run must produce exactly one `results.jsonl`, and
 the checker reconciles each summary's stimulus count plus every stimulus's complete
 trial-index range. Execution/grading errors and missing, malformed, incomplete or
 ungraded results fail the job even if Vally reported a passing aggregate.
@@ -224,7 +224,7 @@ Rough budget with `executor: copilot-sdk` + `model: gpt-5.6-sol`:
 
 - ~30k–80k tokens per stimulus (routing stimuli are at the lower end; deployment / orchestration stimuli with fixtures sit higher).
 - ~10–45 seconds per stimulus.
-- Each PR runs p0 + p1 for the skill specs it changes; the all-skill `ci-gate` suite covers the same priorities, and `nightly` adds p2.
+- Each same-repository PR and every push to `main`, `dev` or `release/**` runs p0 + p1 for the skills it changes. A push that creates a branch, such as cutting a release branch, has nothing to compare with and evaluates every skill with eval specs. The all-skill `ci-gate` suite covers the same priorities, and `nightly` adds p2.
 
 Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher cost-per-second but the same total tokens.
 
@@ -333,7 +333,7 @@ The repo ships four GitHub Actions workflows that drive `vally` automatically:
 | Workflow | Trigger | Command |
 |----------|---------|---------|
 | [`skill-lint.yml`](../.github/workflows/skill-lint.yml) | Called from [`ci.yml`](../.github/workflows/ci.yml) on pushes and PRs that change `SKILL.md` / `*.yaml` / `.vally.yaml` / `ci.yml` / `skill-lint.yml` | `vally lint skills` + per-spec `vally lint --eval-spec <spec>` |
-| [`skill-eval.yml`](../.github/workflows/skill-eval.yml) | Called by `ci.yml` on pushes and same-repository PRs that change `SKILL.md` / `eval.yaml` / `.vally.yaml` / eval helpers; evaluates each changed skill in its own job; gated by `Final Results` | `vally eval -e <skill-spec> [...] --tag priority=p0,p1 --runs 1 --max-retries 2 --output-dir ./results/<skill>` |
+| [`skill-eval.yml`](../.github/workflows/skill-eval.yml) | Called by `ci.yml` on pushes and same-repository PRs that change anything under `skills/`, `.vally.yaml`, or an eval helper; evaluates each changed skill that has eval specs in its own job; gated by `Final Results` | `vally eval -e <skill-spec> [...] --tag priority=p0,p1 --runs 1 --max-retries 2 --output-dir ./results/<skill>` |
 | [`skill-eval-nightly.yml`](../.github/workflows/skill-eval-nightly.yml) | `cron: "0 6 * * 0"` (Sun 06:00 UTC) + `workflow_dispatch` | `vally eval --suite nightly --output-dir ./results` |
 | [`skill-experiment.yml`](../.github/workflows/skill-experiment.yml) | `cron: "0 6 * * 6"` (Sat 06:00 UTC) + `workflow_dispatch` | `vally experiment run skill-lift.experiment.yaml --output-dir ./results` — informational baseline (skills vs no-skills), never gates |
 
@@ -379,14 +379,14 @@ permissions:
 
 ### Vally authentication compatibility
 
-Use `COPILOT_GITHUB_TOKEN: ${{ github.token }}` rather than exposing a `GITHUB_TOKEN` environment variable to Vally. Vally 0.16.0's LLM grader passes `GITHUB_TOKEN` (or `GITHUB_COPILOT_API_TOKEN`) through the SDK's explicit `gitHubToken` option. That option is for user tokens; installation tokens must use [runtime environment authentication](https://github.com/github/copilot-sdk/blob/main/docs/auth/server-to-server-tokens.md). Evaluation steps unset those overrides and `GH_TOKEN` before launching Vally. The separate PR-file-discovery step still uses `GH_TOKEN` for `gh pr diff`.
+Use `COPILOT_GITHUB_TOKEN: ${{ github.token }}` rather than exposing a `GITHUB_TOKEN` environment variable to Vally. Vally 0.16.0's LLM grader passes `GITHUB_TOKEN` (or `GITHUB_COPILOT_API_TOKEN`) through the SDK's explicit `gitHubToken` option. That option is for user tokens; installation tokens must use [runtime environment authentication](https://github.com/github/copilot-sdk/blob/main/docs/auth/server-to-server-tokens.md). Evaluation steps unset those overrides and `GH_TOKEN` before launching Vally. The separate skill-selection step still uses `GH_TOKEN` to list PR files through the paginated pull request files API (`gh api .../pulls/<number>/files`).
 
 The workflows pin Vally 0.16.0 and its matching Copilot runtime 1.0.80, install them with npm lifecycle scripts disabled, and retain commit-SHA-pinned Actions. When updating these versions, exercise both the agent executor and the LLM judge; a successful CLI version check alone does not prove authentication works.
 
 ### Maintainer rollout and billing
 
 1. Confirm the organization's **Copilot CLI > Allow use of Copilot CLI billed to the organization** policy is enabled. See [Using Copilot CLI in GitHub Actions with GITHUB_TOKEN](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli-in-actions).
-2. Confirm organization-level spending controls before enabling or merging the migration. These workflows retain their automatic PR, scheduled, and manual triggers; there is no new repository opt-in. **User-level Copilot budgets do not apply to organization-billed requests.** Use organization usage monitoring and cost-center budgets, and review the existing eval run counts and concurrency. This change does not introduce a hard AI-credit cap.
+2. Confirm organization-level spending controls before enabling or merging the migration. These workflows retain their automatic PR, push, scheduled, and manual triggers; there is no new repository opt-in. The CI gate evaluates the changed skills on every same-repository PR and every push to `main`, `dev` and `release/**`, and a branch-creating push (for example cutting a release branch) evaluates every skill with eval specs. **User-level Copilot budgets do not apply to organization-billed requests.** Use organization usage monitoring and cost-center budgets, and review the existing eval run counts and concurrency. This change does not introduce a hard AI-credit cap.
 3. Run a same-repository PR evaluation containing an LLM-graded stimulus, then exercise the nightly and baseline paths. Confirm successful model execution and grading, organization billing attribution, and redacted artifacts. A workflow version check or local offline test cannot verify organization policy or Actions-token authorization.
 4. After successful rollout, remove the obsolete `COPILOT_GITHUB_TOKEN` secret and revoke its underlying PAT if no other consumer needs it. Removing a secret alone does not revoke a token. These workflows never fall back to that PAT.
 
