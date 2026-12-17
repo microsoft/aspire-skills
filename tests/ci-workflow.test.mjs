@@ -27,7 +27,7 @@ test("CI runs only for PRs into protected branches and calls each check only thr
   assert.deepEqual(ci.on.pull_request, { branches: ["main", "dev", "release/**"] });
   assert.ok(Object.hasOwn(ci.on, "merge_group"));
   assert.equal(ci.jobs.catalogs.if, undefined);
-  for (const job of ["tests", "catalogs", "skill-lint"]) {
+  for (const job of ["tests", "catalogs", "skill-lint", "skill-eval"]) {
     const callee = readWorkflow(ci.jobs[job].uses.replace("./.github/workflows/", ""));
     assert.deepEqual(Object.keys(callee.on), ["workflow_call"], job);
   }
@@ -74,24 +74,45 @@ test("CI detects which checks each event needs", async t => {
     const result = runBash(detector.run, cwd, { GITHUB_OUTPUT: output, ...env });
     return { ...result, output: readFileSync(output, "utf8").trim().split(/\r?\n/).filter(Boolean) };
   };
-  const pullRequest = path => {
+  const sameRepo = { HEAD_REPO: "microsoft/aspire-skills", BASE_REPO: "microsoft/aspire-skills", ACTOR: "maintainer" };
+  const pullRequest = (path, env = {}) => {
     git("checkout", "--quiet", "--detach", common);
-    return detect({ EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: commit(path) });
+    return detect({ EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: commit(path), ...sameRepo, ...env });
   };
 
-  for (const [path, runSkillLint] of [
-    ["README.md", false],
-    ["skills/example/SKILL.md", true],
-    ["skills/example/evals/scenario/eval.yaml", true],
-    [".vally.yaml", true],
-    [".github/workflows/skill-lint.yml", true],
-    [".github/workflows/ci.yml", true]
+  for (const [path, runSkillLint, runSkillEval] of [
+    ["README.md", false, false],
+    ["skills/example/SKILL.md", true, true],
+    ["skills/example/evals/scenario/eval.yaml", true, true],
+    ["skills/example/evals/fixture.yaml", true, false],
+    [".vally.yaml", true, true],
+    [".github/workflows/skill-lint.yml", true, false],
+    [".github/workflows/ci.yml", true, false],
+    [".github/workflows/skill-eval.yml", false, true],
+    ["scripts/redact-eval-artifacts.mjs", false, true],
+    ["scripts/check-eval-results.mjs", false, true],
+    ["evals/grade-routing-entry.mjs", false, true],
+    ["evals/grade-external-handoff.mjs", false, true],
+    ["evals/external-dependencies-python/worker.py", false, true]
   ]) {
     await t.test(`PR changing ${path}`, () => {
       const result = pullRequest(path);
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.output, [`run_skill_lint=${runSkillLint}`]);
+      assert.deepEqual(result.output, [`run_skill_lint=${runSkillLint}`, `run_skill_eval=${runSkillEval}`]);
       if (!runSkillLint) assert.match(result.stdout, /::notice::.*skipping Skill Lint/);
+      if (!runSkillEval) assert.match(result.stdout, /::notice::.*skipping Skill Eval/);
+    });
+  }
+
+  for (const [name, env] of [
+    ["fork PR", { HEAD_REPO: "contributor/aspire-skills" }],
+    ["Dependabot-triggered PR", { ACTOR: "dependabot[bot]" }]
+  ]) {
+    await t.test(`${name} skips Skill Eval`, () => {
+      const result = pullRequest("skills/example/SKILL.md", env);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(result.output, ["run_skill_lint=true", "run_skill_eval=false"]);
+      assert.match(result.stdout, /::notice::.*fork PRs or Dependabot; skipping Skill Eval/);
     });
   }
 
@@ -99,7 +120,7 @@ test("CI detects which checks each event needs", async t => {
     await t.test(`push to ${ref}`, () => {
       const result = detect({ EVENT_NAME: "push", GITHUB_REF: ref });
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.output, ["run_skill_lint=true"]);
+      assert.deepEqual(result.output, ["run_skill_lint=true", "run_skill_eval=false"]);
       assert.doesNotMatch(result.stdout, /::notice::/);
     });
   }
@@ -107,7 +128,7 @@ test("CI detects which checks each event needs", async t => {
   await t.test("merge group", () => {
     const result = detect({ EVENT_NAME: "merge_group", GITHUB_REF: "refs/heads/gh-readonly-queue/dev/pr-1" });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.output, ["run_skill_lint=true"]);
+    assert.deepEqual(result.output, ["run_skill_lint=true", "run_skill_eval=false"]);
   });
 
   await t.test("invalid PR comparison fails", () => {
@@ -129,19 +150,25 @@ test("Final Results passes only when every needed check succeeded", async t => {
   const passing = {
     CHANGES_RESULT: "success", CATALOGS_RESULT: "success",
     TESTS_RESULT: "success",
-    RUN_SKILL_LINT: "false", SKILL_LINT_RESULT: "skipped"
+    RUN_SKILL_LINT: "false", SKILL_LINT_RESULT: "skipped",
+    RUN_SKILL_EVAL: "false", SKILL_EVAL_RESULT: "skipped"
   };
   for (const [name, overrides, expected] of [
     ["all needed checks succeed", {}, 0],
     ["skill lint ran and passed", { RUN_SKILL_LINT: "true", SKILL_LINT_RESULT: "success" }, 0],
     ["skill lint needed but failed", { RUN_SKILL_LINT: "true", SKILL_LINT_RESULT: "failure" }, 1],
     ["skill lint needed but skipped", { RUN_SKILL_LINT: "true", SKILL_LINT_RESULT: "skipped" }, 1],
+    ["skill eval ran and passed", { RUN_SKILL_EVAL: "true", SKILL_EVAL_RESULT: "success" }, 0],
+    ["skill eval needed but failed", { RUN_SKILL_EVAL: "true", SKILL_EVAL_RESULT: "failure" }, 1],
+    ["skill eval needed but skipped", { RUN_SKILL_EVAL: "true", SKILL_EVAL_RESULT: "skipped" }, 1],
+    ["skill eval needed but cancelled", { RUN_SKILL_EVAL: "true", SKILL_EVAL_RESULT: "cancelled" }, 1],
     ["tests failed", { TESTS_RESULT: "failure" }, 1],
     ["tests cancelled", { TESTS_RESULT: "cancelled" }, 1],
     ["tests skipped", { TESTS_RESULT: "skipped" }, 1],
     ["catalogs failed", { CATALOGS_RESULT: "failure" }, 1],
-    ["detection failed with no outputs", { CHANGES_RESULT: "failure", RUN_SKILL_LINT: "" }, 1],
+    ["detection failed with no outputs", { CHANGES_RESULT: "failure", RUN_SKILL_LINT: "", RUN_SKILL_EVAL: "" }, 1],
     ["detection succeeded without outputs", { RUN_SKILL_LINT: "" }, 1],
+    ["detection succeeded without the eval output", { RUN_SKILL_EVAL: "" }, 1],
     ["unneeded check failed", { RUN_SKILL_LINT: "false", SKILL_LINT_RESULT: "failure" }, 1],
     ["unneeded check cancelled", { RUN_SKILL_LINT: "false", SKILL_LINT_RESULT: "cancelled" }, 1]
   ]) {

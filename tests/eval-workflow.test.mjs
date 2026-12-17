@@ -15,6 +15,7 @@ const infrastructureConditions = {
   "skill-eval.yml": "${{ !cancelled() && (steps.changed.outputs.run_full == 'true' || steps.changed.outputs.has_specs == 'true') }}",
   "skill-eval-nightly.yml": "${{ !cancelled() && (steps.evals.outcome == 'success' || steps.evals.outcome == 'failure') }}"
 };
+const evalDetection = () => parse(readWorkflow("ci.yml")).jobs.changes.steps.find(step => step.id === "detect").run;
 const infrastructureCommands = {
   "skill-eval.yml": [
     'expected_runs="${{ steps.changed.outputs.expected_runs }}"',
@@ -143,7 +144,7 @@ for (const name of workflows) {
 
 test("PR evaluations allow Dependabot authors but exclude forks and Dependabot actors without privileged triggers", () => {
   const workflow = readWorkflow("skill-eval.yml");
-  assert.match(workflow, /^  pull_request:/m);
+  assert.deepEqual(Object.keys(parse(workflow).on), ["workflow_call"]);
   assert.equal(parse(workflow).jobs.eval.if,
     "github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name && github.actor != 'dependabot[bot]'");
   assert.doesNotMatch(workflow, /^\s*(pull_request_target|workflow_run):/m);
@@ -249,10 +250,11 @@ test("skill-eval.yml: guard requires every expected scoped run", t => {
 
 test("redaction and grading infrastructure stay covered by the eval workflow", () => {
   const gate = readWorkflow("skill-eval.yml");
-  assert.match(gate, /- "scripts\/redact-eval-artifacts\.mjs"/);
+  const detection = evalDetection();
+  assert.ok(detection.includes("'scripts/redact-eval-artifacts.mjs'"));
   assert.match(gate, /scripts\/redact-eval-artifacts\\\.mjs/);
   for (const path of ["scripts/check-eval-results.mjs", "evals/grade-routing-entry.mjs"]) {
-    assert.ok(gate.includes(`- "${path}"`));
+    assert.ok(detection.includes(`'${path}'`));
     assert.ok(gate.includes(path.replace(".mjs", "\\.mjs")));
   }
 });
@@ -315,8 +317,8 @@ test("an ordinary skill-only change selects only that skill", t => {
 for (const path of ["evals/grade-external-handoff.mjs", "evals/external-dependencies-python/worker.py",
   "evals/external-dependencies-python/settings.json", "evals/external-dependencies-python/requirements.txt"]) {
   test(`external dependency fixture changes select aspireify: ${path}`, t => {
-    const paths = parse(readWorkflow("skill-eval.yml")).on.pull_request.paths;
-    assert.ok(paths.includes(path) || paths.includes(`${dirname(path).replaceAll("\\", "/")}/**`));
+    const detection = evalDetection();
+    assert.ok(detection.includes(`'${path}'`) || detection.includes(`'${dirname(path).replaceAll("\\", "/")}'`));
     assert.equal(runChangedSpecSelection(t, [path], ["aspireify/evals/external-safety/eval.yaml"]),
       "run_full=false\nhas_specs=true\nmatched=aspireify\nexpected_runs=aspireify\n");
   });

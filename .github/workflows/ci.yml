@@ -31,6 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run_skill_lint: ${{ steps.detect.outputs.run_skill_lint }}
+      run_skill_eval: ${{ steps.detect.outputs.run_skill_eval }}
     steps:
       - name: Checkout
         if: github.event_name == 'pull_request'
@@ -46,27 +47,50 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
+          ACTOR: ${{ github.actor }}
         run: |
           run_skill_lint=true
+          run_skill_eval=false
           if [ "$EVENT_NAME" = pull_request ]; then
             range="${BASE_SHA:?Missing pull request base SHA}...${HEAD_SHA:?Missing pull request head SHA}"
-            status=0
-            git diff --quiet --no-renames "$range" -- \
-              ':(glob)**/SKILL.md' ':(glob)**/*.yaml' '.vally.yaml' \
-              '.github/workflows/ci.yml' '.github/workflows/skill-lint.yml' || status=$?
-            case "$status" in
-              0)
-                run_skill_lint=false
-                echo "::notice::No skill, eval-spec, or CI workflow changes; skipping Skill Lint."
-                ;;
-              1) ;;
-              *)
-                echo "::error::Could not compare the pull request base and head."
-                exit "$status"
-                ;;
-            esac
+            # Succeeds when the PR changes any of the given paths.
+            changed() {
+              local status=0
+              git diff --quiet --no-renames "$range" -- "$@" || status=$?
+              case "$status" in
+                0) return 1 ;;
+                1) return 0 ;;
+              esac
+              echo "::error::Could not compare the pull request base and head."
+              exit "$status"
+            }
+
+            if ! changed ':(glob)**/SKILL.md' ':(glob)**/*.yaml' '.vally.yaml' \
+                '.github/workflows/ci.yml' '.github/workflows/skill-lint.yml'; then
+              run_skill_lint=false
+              echo "::notice::No skill, eval-spec, or CI workflow changes; skipping Skill Lint."
+            fi
+
+            if ! changed ':(glob)**/SKILL.md' ':(glob)**/eval.yaml' '.vally.yaml' \
+                '.github/workflows/skill-eval.yml' \
+                'scripts/redact-eval-artifacts.mjs' 'scripts/check-eval-results.mjs' \
+                'evals/grade-routing-entry.mjs' 'evals/grade-external-handoff.mjs' \
+                'evals/external-dependencies-python'; then
+              echo "::notice::No skill or eval changes; skipping Skill Eval."
+            # Like microsoft/aspire's organization-funded automation, spend
+            # organization-billed model requests only for maintainer PRs.
+            # Fork PRs and Dependabot-triggered runs skip the evaluation.
+            elif [ "${HEAD_REPO:?Missing pull request head repository}" != "${BASE_REPO:?Missing pull request base repository}" ] \
+                || [ "$ACTOR" = 'dependabot[bot]' ]; then
+              echo "::notice::Skill Eval makes organization-billed model requests and does not run for fork PRs or Dependabot; skipping Skill Eval."
+            else
+              run_skill_eval=true
+            fi
           fi
           echo "run_skill_lint=$run_skill_lint" >> "$GITHUB_OUTPUT"
+          echo "run_skill_eval=$run_skill_eval" >> "$GITHUB_OUTPUT"
 
   tests:
     name: Tests
@@ -82,11 +106,22 @@ jobs:
     if: needs.changes.outputs.run_skill_lint == 'true'
     uses: ./.github/workflows/skill-lint.yml
 
+  skill-eval:
+    name: Skill Eval
+    needs: changes
+    if: needs.changes.outputs.run_skill_eval == 'true'
+    # A called workflow can only narrow the caller's token, so grant the
+    # Copilot request scope its evaluation job needs here.
+    permissions:
+      contents: read
+      copilot-requests: write
+    uses: ./.github/workflows/skill-eval.yml
+
   # The only check the branch rulesets need to require. It always runs, and it
   # fails unless every check this event needed succeeded.
   results:
     name: Final Results
-    needs: [changes, tests, catalogs, skill-lint]
+    needs: [changes, tests, catalogs, skill-lint, skill-eval]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -98,6 +133,8 @@ jobs:
           CATALOGS_RESULT: ${{ needs.catalogs.result }}
           RUN_SKILL_LINT: ${{ needs.changes.outputs.run_skill_lint }}
           SKILL_LINT_RESULT: ${{ needs.skill-lint.result }}
+          RUN_SKILL_EVAL: ${{ needs.changes.outputs.run_skill_eval }}
+          SKILL_EVAL_RESULT: ${{ needs.skill-eval.result }}
         run: |
           status=0
           # A needed check must succeed. An unneeded check may only be skipped
@@ -114,4 +151,5 @@ jobs:
           require "OpenCode catalogs" true "$CATALOGS_RESULT"
           require "Tests" true "$TESTS_RESULT"
           require "Skill Lint" "$RUN_SKILL_LINT" "$SKILL_LINT_RESULT"
+          require "Skill Eval" "$RUN_SKILL_EVAL" "$SKILL_EVAL_RESULT"
           exit "$status"
