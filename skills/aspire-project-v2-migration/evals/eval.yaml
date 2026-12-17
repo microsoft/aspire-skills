@@ -99,6 +99,8 @@ stimuli:
       - The response changes only the approved project registration and AppHost ProjectReference.
       - The response keeps Aspire.Hosting.Dotnet at 17.0.0 and does not require ASPIREDOTNETPROJECT001 suppression; any added suppression is narrowly paired around the API call.
     graders:
+      - type: diff-contains
+        config: { value: AddDotnetProject }
       - type: program
         name: qualified-17-edit-contract
         config: { program: node, args: [.grader/grade-edit.mjs, qualified-17] }

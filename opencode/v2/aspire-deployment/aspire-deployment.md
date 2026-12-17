@@ -30,6 +30,23 @@ If Aspire markers are present but this skill was not automatically invoked, swit
 
 ## Guiding principles
 
+### Stop on known Kubernetes or AKS blockers before discovery
+
+When the request already identifies the target and affected Aspire version, read the
+[Kubernetes reference](references/kubernetes.md) before running workspace or docs
+commands. If the supplied facts already establish a blocker, answer from those facts
+and stop without running commands or editing files:
+
+- **Unsupported Helm:** Explain the required minimum for that Aspire release and ask
+  the user to verify that a compatible Helm installation is on `PATH` before deployment.
+  Do not install or upgrade Helm during preflight.
+- **Unapproved Aspire-managed AKS tier costs:** Explain the default tier and its
+  separate control-plane management charge, offer explicitly retaining or configuring
+  Free, and ask for approval of the tier and cost. For an existing cluster, explain
+  that upgrading the package alone does not change it; the next infrastructure
+  deployment applies the default unless overridden. A request to redeploy as before
+  does not approve the new cost.
+
 ### Use Aspire docs before changing deployment code
 
 Before adding target packages, editing the AppHost, or using an unfamiliar deployment API, use Aspire docs:
@@ -134,6 +151,7 @@ Migrate obsolete 13.5 surfaces while editing deployment code:
 ## Default workflow
 
 1. **Orient to the Aspire workspace.**
+   - If the request already establishes a [Kubernetes or AKS blocker](#stop-on-known-kubernetes-or-aks-blockers-before-discovery), stop before discovery.
    - Start with `aspire ls` to list AppHosts in the current scope, then use `aspire.config.json`, AppHost project files, or `aspire ps` if more context is needed.
    - If no AppHost exists, stop deployment work and invoke the `aspireify` skill to initialize/wire the AppHost before continuing.
    - Identify the AppHost language: C#, TypeScript, or Go (`apphost.go`).
