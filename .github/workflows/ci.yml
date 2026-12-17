@@ -52,7 +52,7 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: |
           run_skill_lint=true
-          run_skill_eval=false
+          run_skill_eval=true
           if [ "$EVENT_NAME" = pull_request ]; then
             range="${BASE_SHA:?Missing pull request base SHA}...${HEAD_SHA:?Missing pull request head SHA}"
             # Succeeds when the PR changes any of the given paths.
@@ -78,6 +78,7 @@ jobs:
                 'scripts/redact-eval-artifacts.mjs' 'scripts/check-eval-results.mjs' \
                 'evals/grade-routing-entry.mjs' 'evals/grade-external-handoff.mjs' \
                 'evals/external-dependencies-python'; then
+              run_skill_eval=false
               echo "::notice::No skill or eval changes; skipping Skill Eval."
             # Like microsoft/aspire's model-backed workflows, evaluate only PRs
             # from branches in this repository, which only users with write
@@ -86,9 +87,8 @@ jobs:
             # permission too, so both skip the evaluation.
             elif [ "${HEAD_REPO:?Missing pull request head repository}" != "${BASE_REPO:?Missing pull request base repository}" ] \
                 || [ "$ACTOR" = 'dependabot[bot]' ]; then
+              run_skill_eval=false
               echo "::notice::Skill Eval makes organization-billed model requests and does not run for fork PRs or Dependabot; skipping Skill Eval."
-            else
-              run_skill_eval=true
             fi
           fi
           echo "run_skill_lint=$run_skill_lint" >> "$GITHUB_OUTPUT"

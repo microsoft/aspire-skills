@@ -1,7 +1,8 @@
 name: Skill Eval
 
-# Called from ci.yml only for pull requests whose eval-relevant paths changed.
-# The "Detect required checks" job owns that path list.
+# Called from ci.yml for pushes, merge-queue candidates, and pull requests
+# whose eval-relevant paths changed. The "Detect required checks" job owns that
+# path list.
 on:
   workflow_call:
 
@@ -19,7 +20,8 @@ jobs:
     # Allow maintainer pushes on Dependabot PRs, but not Dependabot-triggered events.
     # Do not replace pull_request with pull_request_target to bypass this.
     if: >-
-      github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name &&
+      (github.event_name != 'pull_request' ||
+        github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name) &&
       github.actor != 'dependabot[bot]'
     steps:
       - name: Checkout
@@ -58,9 +60,21 @@ jobs:
         # unrelated, potentially flaky skill into the PR gate.
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           shopt -s globstar nullglob
+
+          # Pushes and merge-queue candidates have no PR file list to scope
+          # by, so they evaluate the full ci-gate suite.
+          if [ "${EVENT_NAME:?Missing event name}" != pull_request ]; then
+            echo "No pull request to scope by; running the full ci-gate suite."
+            echo "run_full=true" >> "$GITHUB_OUTPUT"
+            echo "has_specs=false" >> "$GITHUB_OUTPUT"
+            echo "expected_runs=." >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           # List paths from the PR files API rather than the PR diff: the diff
           # endpoint returns HTTP 406 once a PR's diff exceeds 20,000 lines.
           changed_files="$(

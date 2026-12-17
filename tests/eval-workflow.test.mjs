@@ -146,7 +146,7 @@ test("PR evaluations allow Dependabot authors but exclude forks and Dependabot a
   const workflow = readWorkflow("skill-eval.yml");
   assert.deepEqual(Object.keys(parse(workflow).on), ["workflow_call"]);
   assert.equal(parse(workflow).jobs.eval.if,
-    "github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name && github.actor != 'dependabot[bot]'");
+    "(github.event_name != 'pull_request' ||\n  github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name) &&\ngithub.actor != 'dependabot[bot]'");
   assert.doesNotMatch(workflow, /^\s*(pull_request_target|workflow_run):/m);
   assert.match(workflow, /gh api --paginate \\\r?\n\s+"repos\/\$\{\{ github\.repository \}\}\/pulls\/\$\{\{ github\.event\.pull_request\.number \}\}\/files\?per_page=100"/);
   assert.doesNotMatch(workflow, /gh pr diff/);
@@ -282,7 +282,7 @@ function runChangedSpecSelection(t, changedPaths, specs) {
     .replaceAll("${{ github.repository }}", "microsoft/aspire-skills");
   const changed = changedPaths.map(path => `'${path}'`).join(" ");
   const result = runBash(`gh() { printf '%s\\n' ${changed}; }\n${script}`, root,
-    { GITHUB_OUTPUT: output.replaceAll("\\", "/") });
+    { GITHUB_OUTPUT: output.replaceAll("\\", "/"), EVENT_NAME: "pull_request" });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   return readFileSync(output, "utf8").replaceAll("\r\n", "\n");
@@ -412,12 +412,29 @@ test("a PR whose diff exceeds GitHub's 20,000-line limit still selects its chang
   echo "unexpected gh invocation: $*" >&2
   return 2
 }`;
-  const result = runBash(`${gh}\n${script}`, root, { GITHUB_OUTPUT: output.replaceAll("\\", "/") });
+  const result = runBash(`${gh}\n${script}`, root, { GITHUB_OUTPUT: output.replaceAll("\\", "/"), EVENT_NAME: "pull_request" });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(output, "utf8").replaceAll("\r\n", "\n"),
     "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
 });
+
+for (const event of ["push", "merge_group"]) {
+  test(`${event}: Skill Eval runs the full ci-gate suite without querying a PR`, t => {
+    const root = mkdtempSync(join(tmpdir(), "aspire-ci-full-selection-"));
+    t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+    const output = join(root, "outputs");
+    const script = getStepRun(readWorkflow("skill-eval.yml"), "Determine changed skill eval specs")
+      .replaceAll("${{ github.event.pull_request.number }}", "")
+      .replaceAll("${{ github.repository }}", "microsoft/aspire-skills");
+    const result = runBash(`gh() { echo "unexpected gh invocation: $*" >&2; return 2; }\n${script}`, root,
+      { GITHUB_OUTPUT: output.replaceAll("\\", "/"), EVENT_NAME: event });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, "utf8").replaceAll("\r\n", "\n"),
+      "run_full=true\nhas_specs=false\nexpected_runs=.\n");
+  });
+}
 
 test("a global eval config change selects one full-suite expected run", t => {
   const root = mkdtempSync(join(tmpdir(), "aspire-ci-full-selection-"));
@@ -427,7 +444,7 @@ test("a global eval config change selects one full-suite expected run", t => {
     .replaceAll("${{ github.event.pull_request.number }}", "65")
     .replaceAll("${{ github.repository }}", "microsoft/aspire-skills");
   const result = runBash(`gh() { printf '%s\\n' '.vally.yaml'; }\n${script}`, root,
-    { GITHUB_OUTPUT: output.replaceAll("\\", "/") });
+    { GITHUB_OUTPUT: output.replaceAll("\\", "/"), EVENT_NAME: "pull_request" });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(output, "utf8").replaceAll("\r\n", "\n"),

@@ -120,7 +120,7 @@ test("CI detects which checks each event needs", async t => {
     await t.test(`push to ${ref}`, () => {
       const result = detect({ EVENT_NAME: "push", GITHUB_REF: ref });
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.output, ["run_skill_lint=true", "run_skill_eval=false"]);
+      assert.deepEqual(result.output, ["run_skill_lint=true", "run_skill_eval=true"]);
       assert.doesNotMatch(result.stdout, /::notice::/);
     });
   }
@@ -128,7 +128,7 @@ test("CI detects which checks each event needs", async t => {
   await t.test("merge group", () => {
     const result = detect({ EVENT_NAME: "merge_group", GITHUB_REF: "refs/heads/gh-readonly-queue/dev/pr-1" });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.output, ["run_skill_lint=true", "run_skill_eval=false"]);
+    assert.deepEqual(result.output, ["run_skill_lint=true", "run_skill_eval=true"]);
   });
 
   await t.test("invalid PR comparison fails", () => {
