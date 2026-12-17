@@ -447,7 +447,7 @@ export function assertIncidentResponse(input, caseName, topology, sourceFiles) {
       const wanted = fragment.toLowerCase();
       if (fragment.includes(":")) return term === wanted;
       if (!/^[a-z]+-\d+$/i.test(fragment)) return value.includes(wanted);
-      return value === wanted || value.endsWith(`:${wanted}`);
+      return value === wanted || (value.startsWith("@") && value.endsWith(`:${wanted}`));
     }));
   })), "Missing the incident-specific resource/trace/span/message diagnostic slice");
   return result;
