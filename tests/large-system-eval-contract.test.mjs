@@ -484,14 +484,14 @@ test("grader requires the exact message identifier, not a longer one", () => {
     const command = result.next_commands[1];
     command[command.indexOf("--search") + 1] = '"m-17"';
   }), caseName);
-  for (const search of ["@messaging.message.id:m-17", "messageId=m-17"]) {
-    assertIncidentResponse(changedOutput(good, result => {
+  assertIncidentResponse(changedOutput(good, result => {
+    const command = result.next_commands[1];
+    command[command.indexOf("--search") + 1] = "@messaging.message.id:m-17";
+  }), caseName);
+  for (const search of ["@messaging.message.id:m-170", "messageId=m-17"]) {
+    assert.throws(() => assertIncidentResponse(changedOutput(good, result => {
       const command = result.next_commands[1];
       command[command.indexOf("--search") + 1] = search;
-    }), caseName);
+    }), caseName), /incident-specific/);
   }
-  assert.throws(() => assertIncidentResponse(changedOutput(good, result => {
-    const command = result.next_commands[1];
-    command[command.indexOf("--search") + 1] = "@messaging.message.id:m-170";
-  }), caseName), /incident-specific/);
 });
