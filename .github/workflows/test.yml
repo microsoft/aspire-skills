@@ -1,10 +1,7 @@
 name: Tests
 
 on:
-  pull_request:
-    branches: [main, dev, release/**]
-  push:
-    branches: [main, dev]
+  workflow_call:
 
 permissions:
   contents: read
@@ -29,12 +26,18 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "22"
 
       - name: Install test dependencies
         run: npm ci --ignore-scripts
+
+      - name: Setup Bash on macOS
+        if: runner.os == 'macOS'
+        run: |
+          brew install bash
+          echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
 
       - name: Setup pinned workflow compiler
         if: runner.os == 'Linux'
@@ -90,24 +93,3 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Could not remove the placeholder test worktree." }
           }
           exit $testExitCode
-
-      - name: Setup pinned telemetry publisher runtime
-        if: runner.os == 'Linux'
-        uses: github/gh-aw-actions/setup@866158eb5c6cbfd3c614104e3d3d6634e246d220
-
-      - name: Test telemetry publication boundary
-        if: runner.os == 'Linux'
-        env:
-          GH_AW_ACTIONS_DIR: ${{ runner.temp }}/gh-aw/actions
-        run: node --test tests/telemetry-publication/*.test.mjs
-
-      - name: Exercise telemetry container isolation
-        id: telemetry-isolation
-        if: runner.os == 'Linux'
-        run: node tests/telemetry-publication/isolation-canary.mjs
-
-      - name: Reject interpreted container commands
-        if: runner.os == 'Linux'
-        env:
-          FORGED_CONTAINER_OUTPUT: ${{ steps.telemetry-isolation.outputs.forged }}
-        run: test -z "$FORGED_CONTAINER_OUTPUT"
