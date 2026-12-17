@@ -25,8 +25,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Pushes scope evaluations with a git diff.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
+          # Selection diffs the same commits as ci.yml's detection, so it needs
+          # the same full history.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Determine changed skill eval specs
@@ -42,8 +43,9 @@ jobs:
         # runtime smoke test instead of pulling every unrelated, potentially
         # flaky skill into the gate.
         env:
-          GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BASE_SHA: ${{ github.event.before }}
           PUSH_HEAD_SHA: ${{ github.event.after }}
         run: |
@@ -60,19 +62,25 @@ jobs:
             local specs=("skills/$1/evals"/**/eval.yaml)
             [ "${#specs[@]}" -gt 0 ]
           }
+          # Fails closed with a clear error when a commit is not in the checkout.
+          require_commit() {
+            if ! git cat-file -e "$2^{commit}" 2>/dev/null; then
+              echo "::error::Cannot resolve the $1 commit $2; cannot determine which skills changed." >&2
+              exit 1
+            fi
+          }
           select_all=false
           changed_files=""
 
           case "${EVENT_NAME:?Missing event name}" in
             pull_request)
-              # List paths from the PR files API rather than the PR diff: the
-              # diff endpoint returns HTTP 406 once a PR's diff exceeds 20,000
-              # lines.
-              changed_files="$(
-                gh api --paginate \
-                  "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" \
-                  --jq '.[].filename'
-              )"
+              # Diff the same range as ci.yml's detection, with --no-renames so
+              # a file moved out of skills/<skill>/ still selects that skill.
+              # Unlike the PR files API, git also has no 3,000-file cap.
+              base="${PR_BASE_SHA:?Missing pull request base SHA}" head="${PR_HEAD_SHA:?Missing pull request head SHA}"
+              require_commit "pull request base" "$base"
+              require_commit "pull request head" "$head"
+              changed_files="$(git diff --name-only --no-renames "$base...$head")"
               ;;
             push)
               base="${PUSH_BASE_SHA:-}" head="${PUSH_HEAD_SHA:?Missing push head SHA}"
@@ -82,6 +90,8 @@ jobs:
                 echo "No base commit to compare with; selecting every skill with eval specs."
                 select_all=true
               else
+                require_commit "push base" "$base"
+                require_commit "push head" "$head"
                 changed_files="$(git diff --name-only --no-renames "$base" "$head")"
               fi
               ;;
