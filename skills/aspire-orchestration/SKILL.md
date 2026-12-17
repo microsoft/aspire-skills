@@ -108,8 +108,11 @@ AppHost to its filesystem path and use
 | Any other refusal or failure | Resolve or report that result; do not change mechanisms | No |
 
 The rows are mutually exclusive. Act only on the current result; do not offer a command
-from another row as a speculative future workaround. Re-evaluate only after a new tool
-result is returned.
+from another row as a speculative future workaround. When the current row includes a retry,
+state its complete action: retry once, then say what happens if that same result repeats.
+For a repeated `failed`/`unknown` result, that means the exact-target CLI stop command
+with `--apphost <filesystem-path>`. A different result from the retry is a new result;
+re-evaluate it against this matrix.
 
 **`ambiguousSession` is a terminal safety refusal.** Do not run or offer a CLI fallback,
 and do not ask whether the user wants one. User confirmation cannot make an ambiguous

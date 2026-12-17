@@ -85,6 +85,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   one project resource, and explains when to start and wait for it after a
   rebuild, including `Waiting` and `FailedToStart` cases. `aspire-monitoring`
   no longer says the dashboard Rebuild command always restarts the resource.
+- When an editor stop needs one retry, `aspire-orchestration` now states the
+  full next step: after a repeated `failed` result with controller `unknown`, it
+  gives the scoped `aspire stop --non-interactive --apphost` command.
 
 ## [0.0.6](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.6)
 

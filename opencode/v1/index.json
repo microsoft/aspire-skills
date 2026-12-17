@@ -46,7 +46,7 @@
     },
     {
       "name": "aspire-orchestration",
-      "version": "sha512-e46c3a37bc264025e54e256de4d423c8b0cf64820ebf09ea5153ccfff1081af680781b9b120a10467c8f5a124f8893021b259709327c9ec4bceca660c3b271a1",
+      "version": "sha512-1569616ac629ac4049c7bbdd767e01b94414e97500c98dce9087e6ec82c7c86dc714698753912da932886da8ccdc08f53c562c4eeaece92cc5f0a2ccb83dc63d",
       "files": [
         "SKILL.md",
         "references/agent-workflows.md",

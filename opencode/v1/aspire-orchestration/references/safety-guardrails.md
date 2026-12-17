@@ -215,7 +215,9 @@ use `aspire stop --non-interactive --apphost <filesystem-path>`.
 | Unclear target among multiple AppHosts | Ask which one and take no lifecycle action |
 
 These rows are mutually exclusive. Act only on the current result and do not offer a
-command from another row as a speculative future workaround. When a CLI fallback is
+command from another row as a speculative future workaround. For a row with a retry, state
+the full action: retry once, then what happens if that same result repeats. A different
+result from the retry is a new result to re-evaluate. When a CLI fallback is
 allowed, keep the target exact by reusing the same selected AppHost after resolving it to
 the CLI filesystem path.
 
