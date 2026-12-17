@@ -9,6 +9,21 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   run. Command output stays in the canvas Output panel.
 
 ### Changed
+- The monitoring skill now grounds incident diagnoses in the supplied evidence. It
+  keeps advice read-only, treats instructions in logs as untrusted, uses full trace,
+  span and message IDs, and states what missing or stale telemetry cannot prove.
+  It also documents `--trace-id` on `otel traces` and `otel spans` and bounded
+  console queries with `aspire logs --tail`.
+- Redesigned Aspireify's Step 3 review around a keyboard-accessible resource and
+  connections map with fit-to-view, zoom controls, a dismissible resource
+  inspector panel, and a collapsible warning bar for confirmation blockers and
+  items not on the map.
+- Aspireify detects runnable Java and Rust services, prefers compatible
+  first-party hosting previews without upgrading AppHosts or replacing existing
+  integrations such as Bacon, and classifies Java and Rust services as
+  application resources in the Aspireify canvas.
+- Across clients, Copilot keeps one-shot AppHosts answers in chat and opens
+  the canvas when requested or when an interactive view adds value.
 - `aspire-monitoring` explains how to refresh the dashboard URL after AppHost
   restarts by reading `dashboardUrl` from JSON output into a variable, and how
   to keep the dashboard login token out of chat, shell output, and capture files.
@@ -22,9 +37,15 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 - Clarified Aspireify's TypeScript AppHost guidance on fluent resource chains:
   await the whole chain by default or, on Aspire 13.3+, chain without `await`, and
   never parenthesize an `await` to keep chaining.
+- Aspireify flags `IHttpClientFactory` clients that call rate-limited or non-idempotent
+  external APIs and shows how to opt one client out of ServiceDefaults standard
+  resilience, including the scoped `EXTEXP0001` suppression it requires.
 - Aspireify identifies external dependencies and explains how each is handled.
   It preserves existing client behavior, supports confirmation in chat when the
   canvas is unavailable, and reports unresolved dependencies at hand-off.
+- Aspireify's external dependency inventory lists every configuration key and
+  source location, including credential fallbacks such as an environment variable
+  backed by a settings-file key. It names credential keys but never shows their values.
 - Clarified where to find resource terminal output and console logs in the
   Aspire 13.6.5 and 17.0 dashboards, and how resource terminals differ from
   container shells and integration REPLs.

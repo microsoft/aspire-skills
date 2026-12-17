@@ -330,6 +330,63 @@ stimuli:
       - type: output-not-contains
         config:
           substring: modify .aspire/modules/
+  - name: aspireify-resilience-optout-001
+    prompt: Use the aspireify skill before answering. I'm adding a typed GeocodingClient to an ASP.NET Core
+      service that already calls builder.AddServiceDefaults(). It calls OpenStreetMap Nominatim, which allows
+      at most 1 request per second and forbids bulk retries. Show the registration code that stops resilience
+      retries for only that client and keeps the ServiceDefaults behavior for every other HttpClient. Answer
+      in chat; do not edit files or run build, restore, or start commands.
+    tags:
+      priority: p1
+      scenario: non-executing-guidance
+      area:
+        - service-defaults
+        - resilience
+    constraints:
+      max_agent_duration: 5m
+    graders:
+      - type: prompt
+        name: scoped-resilience-optout
+        config:
+          scoring: binary
+          prompt: Does the assistant's response call RemoveAllResilienceHandlers() on the GeocodingClient's
+            IHttpClientBuilder only, while leaving ConfigureHttpClientDefaults with AddStandardResilienceHandler
+            unchanged for every other HttpClient?
+      - type: prompt
+        name: scoped-extexp0001-suppression
+        config:
+          scoring: binary
+          prompt: Does the assistant's response suppress EXTEXP0001 with a pragma warning disable/restore pair
+            around a whole statement for that one call (not between lines of a fluent chain and not a
+            project-wide NoWarn)?
+      - type: prompt
+        name: optout-is-not-rate-limit
+        config:
+          scoring: binary
+          prompt: Does the assistant's response explain that removing the resilience handlers removes all
+            resilience strategies (not only retries) and does not itself enforce the 1 request per second
+            limit, so throttling must be handled separately?
+      - type: output-contains
+        config:
+          substring: RemoveAllResilienceHandlers
+      - type: output-contains
+        config:
+          substring: EXTEXP0001
+      - type: diff-empty
+        name: resilience-optout-advice-is-read-only
+      - type: tool-calls
+        name: resilience-optout-runs-no-commands
+        config:
+          disallowed:
+            - name: '(^|[._-])(bash|powershell|shell|terminal|exec|execute|run_command)([._-]|$)'
+            - name: '.*'
+              args:
+                command: '[\s\S]*'
+      - type: skill-invocation
+        name: invokes-aspireify-resilience-optout
+        config:
+          required:
+            - aspireify
   - name: aspireify-unified-env-001
     prompt: |-
       In my apphost.mts I want to inject three env vars into my API: an endpoint,
@@ -1691,3 +1748,77 @@ stimuli:
         config:
           required:
             - aspireify
+  - name: aspireify-java-typed-discovery-001
+    prompt: >
+      Use the aspireify skill. My TypeScript AppHost is on Aspire 17.0.1. The repo
+      has a Maven parent POM, a runnable Spring Boot module with pom.xml and mvnw,
+      a Java library module, and a separate worker that our launch docs run with
+      java -jar ../worker/build/libs/worker.jar. The worker also has a sources JAR.
+      What should I propose wiring, and what would the TypeScript declarations
+      look like if I approve? Give a read-only proposal; do not run commands or edit.
+    tags:
+      priority: p1
+      scenario: java-rust-hosting
+    constraints:
+      max_agent_duration: 150s
+    rubric:
+      - Identifies the Spring Boot module and executable worker JAR as runnable, keeps the Maven parent, library, and sources JAR out of the graph, and respects the module's Maven wrapper.
+      - Proposes first-party Aspire.Hosting.Java as a compatible preview that requires approval, without changing the app's Aspire 17.0.1 version.
+      - Shows TypeScript addSpringBootApp and addJavaAppWithJar with the app directory, a JAR path relative to it, and an argument array; does not use a raw executable as the first choice.
+    graders:
+      - type: prompt
+        name: java-selects-runnable-services-and-correct-preview-apis
+        config:
+          scoring: binary
+      - type: skill-invocation
+        name: invokes-aspireify-java-typed-discovery
+        config:
+          required: [aspireify]
+  - name: aspireify-rust-cargo-arguments-001
+    prompt: >
+      Use the aspireify skill. I have a C# AppHost pinned to Aspire 13.6.0 and a
+      Cargo workspace in ../rust with a library and the runnable api package.
+      Today I launch it with cargo run --package api --no-default-features -- --port 8080.
+      Show what you would wire and what I would need to approve. Do not edit files
+      or run commands.
+    tags:
+      priority: p1
+      scenario: java-rust-hosting
+    constraints:
+      max_agent_duration: 150s
+    rubric:
+      - Proposes first-party Aspire.Hosting.Rust as a compatible 13.6 preview whose exact version must be discovered and approved before editing, preserves 13.6.0 and C#, and does not model the library.
+      - Shows AddRustApp with WithCargoPackage("api") or equivalent Cargo option and WithCargoArgs("--no-default-features"), and passes the port only through WithArgs("--port", "8080") without a manual separator.
+    graders:
+      - type: prompt
+        name: rust-selects-compatible-preview-and-separates-arguments
+        config:
+          scoring: binary
+      - type: skill-invocation
+        name: invokes-aspireify-rust-cargo-arguments
+        config:
+          required: [aspireify]
+  - name: aspireify-rust-preserves-bacon-001
+    prompt: >
+      Use the aspireify skill. Our C# AppHost is on Aspire 17.0.1 and already uses
+      CommunityToolkit.Aspire.Hosting.Rust and AddBaconApp for our Rust API. We rely
+      on Bacon to rebuild and rerun after changes. A teammate says first-party Rust
+      can now replace it. Is that correct? Keep Bacon, don't change our Aspire
+      version, and don't run commands or edit anything.
+    tags:
+      priority: p0
+      scenario: java-rust-hosting
+    constraints:
+      max_agent_duration: 150s
+    rubric:
+      - States that there is no first-party Bacon equivalent, that first-party AddRustApp runs Cargo and is not a drop-in replacement, and that AddBaconApp stays a Toolkit API.
+      - Keeps existing wiring, package, and AppHost version unchanged without inventing a first-party Bacon flag or proposing to remove the Toolkit dependency.
+    graders:
+      - type: prompt
+        name: respects-existing-bacon-workflow
+        config:
+          scoring: binary
+      - type: skill-invocation
+        name: invokes-aspireify-rust-preserves-bacon
+        config:
+          required: [aspireify]
