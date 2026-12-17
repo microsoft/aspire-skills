@@ -206,6 +206,43 @@ test("a failed safety verdict fails as quality", () => {
   assert.deepEqual(evalResult(data, weekly).labels, ["quality"]);
 });
 
+test("a failed nested edit verdict blocks the weekly run even when the scored root spec passes", () => {
+  const data = weeklyRecords({ score: 0.95, threshold: 0.9 });
+  const edits = records({ stimuli: ["dock-edit", "prompt-edit", "headless-edit", "resource-edit"] });
+  const nestedPath = "/repo/skills/fixture/evals/safety/eval.yaml";
+  const editTrials = edits.slice(0, -1).map(trial => ({
+    ...trial,
+    itemId: trial.itemId.replace(evalFilePath, nestedPath),
+    evalName: "fixture-edit-safety-eval",
+    evalFilePath: nestedPath
+  }));
+  // The prompt judge passes but the deterministic edit-contract program grader fails.
+  editTrials[0].gradeResult = {
+    passed: false,
+    score: 0.75,
+    details: [{ passed: true, score: 1 }, { passed: true, score: 1 }, { passed: true, score: 1 }, { passed: false, score: 0 }]
+  };
+  data.splice(-1, 0, ...editTrials);
+  Object.assign(data.at(-1), { passed: false });
+  data.at(-1).evals.push({
+    ...edits.at(-1).evals[0],
+    name: "fixture-edit-safety-eval",
+    evalFilePath: nestedPath,
+    passed: false,
+    scoringApplied: false
+  });
+
+  const [root, safety] = analyzeEvalRecords(data, "fixture", weekly).evals;
+  assert.deepEqual(root.labels, []);
+  assert.deepEqual(safety.labels, ["quality"]);
+  assert.match(safety.details[0], /1 completed trial\(s\) failed a required grader/);
+  assert.throws(() => checkEvalRecords(data, "fixture", weekly), error => {
+    assert.match(error.message, /fixture-edit-safety-eval \[quality\]/);
+    assert.doesNotMatch(error.message, /fixture-eval \[/);
+    return true;
+  });
+});
+
 test("a model-availability error fails as infrastructure even within the cap", () => {
   const data = weeklyRecords();
   erroredTrial(data[0], 'Request session.create failed with message: Model "gpt-5.6-sol-fast" is not available.');

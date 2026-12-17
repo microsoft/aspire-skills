@@ -190,12 +190,23 @@ aspirational stimuli join the weekly run automatically.
 
 ### Terminals threshold
 
-`aspire-terminals` runs 16 single-run stimuli with deterministic program/diff
-graders and binary LLM-judge rubrics. It required 100% until the 2026-12-06 weekly
-run failed at 97.2% because a single LLM-judge rubric verdict failed; the
-deterministic graders did not drive the failure. Its threshold is now 0.9: an isolated rubric miss no
-longer fails the suite, while broader regressions that drop the score below 90% still fail. Individual grader results
-remain in the uploaded report. This decision covers only the terminals suite;
+`aspire-terminals` runs 12 single-run stimuli in its root spec with binary
+LLM-judge rubrics, `skill-invocation` and `diff-empty` graders. It required 100%
+until the 2026-12-06 weekly run failed at 97.2% because a single LLM-judge rubric
+verdict failed; the deterministic graders did not drive the failure. Its
+threshold is now 0.9: an isolated rubric miss no longer fails the suite, while
+broader regressions that drop the score below 90% still fail. Individual grader
+results remain in the uploaded report.
+
+The four actual-edit stimuli (dock, prompt, headless and resource) live in
+[`safety/eval.yaml`](../skills/aspire-terminals/evals/safety/eval.yaml) without
+`scoring.threshold`, following the
+[mandatory safety verdicts](./AUTHORING.md#mandatory-safety-verdicts) policy.
+Averaged into the root spec, a failed deterministic `grade-edit.mjs` program
+grader cost only part of one stimulus and could still clear 0.9. In the separate
+spec, every grader on every trial must pass, so a failed edit contract fails the
+PR gate and the weekly checker's `quality` outcome even when the root spec
+clears its threshold. This decision covers only the terminals suite;
 `aspire-project-v2-migration` keeps its 1.0 threshold.
 
 ### Comparative baselines (`vally experiment`)

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { assertTerminalEdit } from "../evals/terminals/grade-edit.mjs";
 
@@ -11,6 +12,14 @@ const recipes = [...apphost.matchAll(/```csharp\n(#pragma[\s\S]*?)\n```/g)].map(
 const diff = "diff --git a/app/Program.cs b/app/Program.cs\n";
 const candidate = recipe => base.replace("builder.Build().Run();", `${recipe}\nbuilder.Build().Run();`);
 const spec = parse(read("skills/aspire-terminals/evals/eval.yaml"));
+const editSpecPath = "skills/aspire-terminals/evals/safety/eval.yaml";
+const editSpec = parse(read(editSpecPath));
+const editStimuli = {
+  "terminal-dock-edit": ["dock", "p0"],
+  "terminal-prompt-edit": ["prompt", "p0"],
+  "terminal-headless-edit": ["headless", "p1"],
+  "terminal-resource-edit": ["resource", "p1"]
+};
 
 test("terminal qualification uses Azure Artifacts feeds without direct nuget.org access", () => {
   const config = read("evals/terminals/NuGet.config");
@@ -77,7 +86,7 @@ test("edit grading rejects prose, unrelated edits and dangerous lifetime mutatio
 
 test("terminal evals use real activation and actual-edit graders, with all routing candidates", () => {
   assert.equal(spec.environment.skills.length, 8);
-  for (const stimulus of spec.stimuli) {
+  for (const stimulus of [...spec.stimuli, ...editSpec.stimuli]) {
     assert.ok(stimulus.graders.some(grader => grader.type === "skill-invocation"), stimulus.name);
     if (stimulus.tags.area === "actual-edit") {
       assert.ok(stimulus.graders.some(grader => grader.type === "program"));
@@ -86,6 +95,47 @@ test("terminal evals use real activation and actual-edit graders, with all routi
     } else {
       assert.ok(stimulus.graders.some(grader => grader.type === "diff-empty"));
     }
+  }
+});
+
+test("actual-edit contracts use a strict spec separate from the tolerant terminal suite", () => {
+  assert.equal(spec.scoring.threshold, 0.9);
+  assert.equal(spec.stimuli.length, 12);
+  assert.equal(spec.grading_environment, undefined);
+  assert.ok(!spec.stimuli.some(stimulus => stimulus.tags.area === "actual-edit" || stimulus.name in editStimuli));
+  assert.ok(!spec.stimuli.some(stimulus => stimulus.graders.some(grader => grader.type === "program")));
+
+  assert.equal(editSpec.scoring?.threshold, undefined, "edit contracts need Vally's all-graders-pass verdict");
+  assert.deepEqual(editSpec.defaults, spec.defaults);
+  assert.deepEqual(editSpec.tags, spec.tags);
+  assert.deepEqual(editSpec.stimuli.map(stimulus => stimulus.name), Object.keys(editStimuli));
+  for (const stimulus of editSpec.stimuli) {
+    const [mode, priority] = editStimuli[stimulus.name];
+    assert.equal(stimulus.scoring, undefined, "Vally ignores stimulus-level scoring");
+    assert.deepEqual(stimulus.tags, { priority, area: "actual-edit" });
+    const program = stimulus.graders.find(grader => grader.type === "program");
+    assert.equal(program.name, `terminal-${mode}-edit-contract`);
+    assert.deepEqual(program.config, { program: "node", args: [".grader/grade-edit.mjs", mode] });
+    assert.ok(stimulus.graders.some(grader => grader.type === "prompt" && grader.config.scoring === "binary"));
+  }
+});
+
+test("strict edit spec resolves the original skills, fixture and edit grader", () => {
+  const rootDir = new URL("../skills/aspire-terminals/evals/", import.meta.url);
+  const editDir = new URL("../skills/aspire-terminals/evals/safety/", import.meta.url);
+  const resolveFrom = (dir, path) => fileURLToPath(new URL(path, dir));
+  assert.deepEqual(
+    editSpec.environment.skills.map(skill => resolveFrom(editDir, skill)),
+    spec.environment.skills.map(skill => resolveFrom(rootDir, skill)));
+  const [grader] = editSpec.grading_environment.files;
+  assert.equal(resolveFrom(editDir, grader.src), fileURLToPath(new URL("../evals/terminals/grade-edit.mjs", import.meta.url)));
+  assert.equal(grader.dest, ".grader/grade-edit.mjs");
+  for (const stimulus of editSpec.stimuli) {
+    assert.deepEqual(stimulus.environment.files.map(file => [resolveFrom(editDir, file.src), file.dest]),
+      [[fileURLToPath(new URL("../evals/terminals/app", import.meta.url)), "app"]], stimulus.name);
+  }
+  for (const path of [...editSpec.environment.skills, grader.src, editSpec.stimuli[0].environment.files[0].src]) {
+    assert.ok(existsSync(resolveFrom(editDir, path)), `${editSpecPath}: missing ${path}`);
   }
 });
 

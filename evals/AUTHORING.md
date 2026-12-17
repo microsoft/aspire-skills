@@ -75,7 +75,10 @@ despite a failed safety grader.
 Put mandatory safety cases in a separate spec and omit `scoring.threshold`
 to use Vally's default all-graders-pass policy. For example, Aspireify's
 [`safety/eval.yaml`](../skills/aspireify/evals/safety/eval.yaml) keeps the shared
-bind-mount case separate from the general suite's `0.7` threshold. Every grader
+bind-mount case separate from the general suite's `0.7` threshold, and
+[`aspire-terminals/evals/safety/eval.yaml`](../skills/aspire-terminals/evals/safety/eval.yaml)
+keeps the deterministic actual-edit contracts separate from that suite's `0.9`
+threshold. Every grader
 on every trial must pass, and another evaluation's score cannot mask a failure.
 
 ## Grader types
