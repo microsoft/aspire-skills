@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, normalize, parse, toNamespacedPath } from "node:path";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import {
     AppHostOperationCoordinator,
     CommandInputMetadataStore,
@@ -12,26 +13,34 @@ import {
     buildCommandArgumentTokens,
     buildDashboardViewUrl,
     buildGlobalTree,
-    buildResourceGraph,
     buildResourceTree,
     buildResourceCommandArgs,
     buildTerminalAttachCommand,
     buildWorkspaceTree,
     combineWorkspaceAppHosts,
+    createDetachedRunLogTail,
+    createStoppedAppHost,
+    defaultCwdForAppHost,
+    filterDetachedRunLog,
     filterTree,
     discoverConfiguredAppHosts,
     extractJsonPayload,
+    isPathWithin,
     mapWithConcurrency,
     normalizeLsPayload,
     normalizePsPayload,
     optionalFlagIsUnsupported,
     parseLegacyPipelineSteps,
+    pathKey,
     projectDescribePayload,
     publicAppHost,
     redactAbsolutePaths,
+    samePath,
+    relativizeWorkspacePaths,
     redactKnownPaths,
     redactText,
     resolveRequestedAppHostPath,
+    runProcess,
     runWithOptionalFlagFallback,
     sanitizeCommandArgumentInputs,
     sanitizeResource,
@@ -48,6 +57,51 @@ function repoPath(...segments) {
 function appsPath(...segments) {
     return join(syntheticAppsRoot, ...segments);
 }
+
+test("workspace containment distinguishes dot-prefixed children from parent traversal", () => {
+    for (const child of ["..apphost", "...", "..", "src"]) {
+        const candidate = repoPath(child, "AppHost.cs");
+        assert.equal(isPathWithin(candidate, syntheticRepoRoot), child !== "..", child);
+    }
+    assert.equal(isPathWithin(syntheticRepoRoot, syntheticRepoRoot), true);
+    assert.equal(isPathWithin(appsPath("AppHost.cs"), syntheticRepoRoot), false);
+    assert.equal(isPathWithin(`${syntheticRepoRoot}-other`, syntheticRepoRoot), false);
+});
+
+test("Windows AppHost identity and containment ignore the local long-path prefix", { skip: process.platform !== "win32" }, () => {
+    const appHost = repoPath("Demo.AppHost", "Demo.AppHost.csproj");
+    const prefixed = toNamespacedPath(appHost);
+    for (const candidate of [appHost, prefixed]) {
+        for (const parent of [syntheticRepoRoot, toNamespacedPath(syntheticRepoRoot)]) {
+            assert.equal(isPathWithin(candidate, parent), true);
+            assert.equal(isPathWithin(appsPath("AppHost.cs"), parent), false);
+            assert.equal(isPathWithin(`${syntheticRepoRoot}-other`, parent), false);
+            assert.equal(isPathWithin(join(syntheticRepoRoot, "..", "AppHost.cs"), parent), false);
+        }
+    }
+    assert.equal(pathKey(prefixed.toUpperCase()), pathKey(appHost));
+    const root = parse(appHost).root;
+    assert.equal(pathKey(toNamespacedPath(root)), pathKey(root), "a prefixed drive root keeps its separator");
+    for (const candidate of [appHost, prefixed]) {
+        assert.equal(isPathWithin(candidate, toNamespacedPath(root)), true);
+    }
+    const candidate = createStoppedAppHost(prefixed);
+    const [running] = normalizePsPayload([{ appHostPath: appHost }]);
+    const [discovered] = normalizeLsPayload([{ path: prefixed }]);
+    assert.equal(candidate.id, running.id);
+    assert.equal(discovered.id, running.id);
+    assert.equal(appHostOperationKey(prefixed), appHostOperationKey(appHost));
+    assert.equal(candidate.appHostPath, prefixed, "filesystem paths retain their long-path prefix");
+    const combined = combineWorkspaceAppHosts([candidate], [running]);
+    assert.equal(combined.running.length, 1);
+    assert.equal(combined.idle.length, 0);
+});
+
+test("POSIX path identity preserves Windows-looking path text", { skip: process.platform === "win32" }, () => {
+    const windowsLookingName = "\\\\?\\C:\\repo";
+    assert.equal(pathKey(windowsLookingName), normalize(join(process.cwd(), windowsLookingName)));
+    assert.notEqual(pathKey(windowsLookingName), pathKey("C:\\repo"));
+});
 
 test("extractJsonPayload ignores Aspire preambles and trailing text", () => {
     const payload = extractJsonPayload("Finding AppHost...\n{\n  \"resources\": [{\"name\":\"api\"}]\n}\nDone");
@@ -240,7 +294,104 @@ test("resource status prefers lifecycle and current health checks over stale agg
     });
 });
 
-test("resource graph layers dependencies before dependents and preserves relationship semantics", () => {
+test("warning-styled settled states like ValueMissing get a warning tone without transitioning", () => {
+    const projected = projectDescribePayload({
+        resources: [
+            { name: "password", resourceType: "Parameter", state: "ValueMissing", stateStyle: "warning" },
+            { name: "api", resourceType: "Project", state: "Starting" },
+        ],
+    });
+    const byName = new Map(buildResourceTree(projected.resources, "host").map((node) => [node.label, node]));
+    assert.equal(byName.get("password").lifecycleTone, "warning");
+    assert.equal(byName.get("password").lifecycleTransitioning, false);
+    assert.equal(byName.get("password").statusLabel, "Value not set");
+    assert.equal(byName.get("password").stateValue, "ValueMissing");
+    assert.equal(byName.get("api").statusLabel, "Starting");
+    assert.equal(byName.get("api").lifecycleTone, "warning");
+    assert.equal(byName.get("api").lifecycleTransitioning, true);
+});
+
+test("pending health checks keep a running resource in a warning state", () => {
+    const projected = projectDescribePayload({
+        resources: [
+            {
+                name: "api",
+                resourceType: "Project",
+                state: "Running",
+                // Aspire reports aggregate Unhealthy until the first registered check returns.
+                healthStatus: "Unhealthy",
+                healthReports: { ready: { status: null } },
+            },
+            {
+                name: "web",
+                resourceType: "Project",
+                state: "Running",
+                healthStatus: "Unhealthy",
+                healthReports: { live: { status: "Unhealthy" }, ready: { status: null } },
+            },
+            {
+                name: "tool",
+                resourceType: "Executable",
+                state: "NotStarted",
+                healthReports: { ready: {} },
+            },
+            {
+                name: "worker",
+                resourceType: "Project",
+                state: "Exited",
+                healthReports: { live: { status: "Healthy" }, ready: { status: null } },
+            },
+            {
+                name: "cache",
+                resourceType: "Container",
+                healthReports: { cache_check: {} },
+            },
+        ],
+    });
+    const nodes = buildResourceTree(projected.resources, "host");
+    const byName = new Map(nodes.map((node) => [node.label, node]));
+    const healthChecks = (node) => node.children
+        .find((child) => child.kind === "health-group").children;
+
+    assert.deepEqual(projected.resources.find((resource) => resource.name === "api").healthReports,
+        [{ name: "ready", status: "Pending" }]);
+    assert.equal(byName.get("api").tone, "warning");
+    assert.equal(byName.get("api").icon, "warning");
+    assert.equal(byName.get("api").healthLabel, "0/1 healthy");
+    assert.equal(byName.get("api").healthTone, "warning");
+    assert.deepEqual(
+        healthChecks(byName.get("api")).map(({ statusLabel, icon, tone }) => ({ statusLabel, icon, tone })),
+        [{ statusLabel: "Waiting", icon: "loading", tone: "warning" }],
+    );
+    assert.equal(byName.get("web").tone, "error");
+    assert.equal(byName.get("web").healthTone, "error");
+    assert.equal(byName.get("tool").tone, "inactive");
+    assert.equal(byName.get("tool").healthLabel, "Not checked");
+    assert.equal(byName.get("tool").healthTone, "inactive");
+    assert.deepEqual(
+        healthChecks(byName.get("tool")).map(({ statusLabel, icon, tone }) => ({ statusLabel, icon, tone })),
+        [{ statusLabel: "Not checked", icon: "record", tone: "inactive" }],
+    );
+    assert.equal(byName.get("worker").healthLabel, "Not checked");
+    assert.equal(byName.get("worker").healthTone, "inactive");
+    assert.equal(byName.get("cache").statusLabel, "Unknown");
+    assert.equal(byName.get("cache").tone, "inactive");
+    assert.equal(byName.get("cache").healthLabel, "Waiting");
+    assert.equal(byName.get("cache").healthTone, "inactive");
+    assert.deepEqual(
+        healthChecks(byName.get("cache")).map(({ statusLabel, icon, tone }) => ({ statusLabel, icon, tone })),
+        [{ statusLabel: "Waiting", icon: "loading", tone: "inactive" }],
+    );
+    assert.deepEqual(projected.summary, {
+        total: 5,
+        healthy: 0,
+        warning: 1,
+        error: 1,
+        inactive: 3,
+    });
+});
+
+test("resource nodes list merged dependencies both ways without Parent edges", () => {
     const resources = projectDescribePayload({
         resources: [
             { name: "cache", resourceType: "Container", state: "Running" },
@@ -254,7 +405,7 @@ test("resource graph layers dependencies before dependents and preserves relatio
             {
                 name: "api",
                 resourceType: "Project",
-                state: "Running",
+                state: "Waiting",
                 relationships: [
                     { type: "Reference", resourceName: "cache" },
                     { type: "Reference", resourceName: "catalog" },
@@ -262,95 +413,133 @@ test("resource graph layers dependencies before dependents and preserves relatio
                 ],
                 waitingFor: ["cache", "catalog"],
             },
-            {
-                name: "web",
-                resourceType: "Project",
-                state: "Running",
-                relationships: [{ type: "Reference", resourceName: "api" }],
-                waitingFor: ["api"],
-            },
-            { name: "worker", resourceType: "Project", state: "Running" },
+            { name: "web", resourceType: "Project", state: "Running", relationships: [{ type: "Reference", resourceName: "api" }] },
+            { name: "password", resourceType: "Parameter", state: "ValueMissing", stateStyle: "warning" },
         ],
     }).resources;
+    const nodes = new Map();
+    const visit = (node) => {
+        nodes.set(node.resourceName, node);
+        for (const child of node.children ?? []) if (child.kind === "resource") visit(child);
+    };
+    buildResourceTree(resources, "host").forEach(visit);
 
-    const graph = buildResourceGraph(resources);
-    const nodeByName = new Map(graph.nodes.map((node) => [node.resourceName, node]));
-    const edgeByPair = new Map(graph.edges.map((edge) => [`${edge.from}->${edge.to}`, edge]));
-
-    assert.equal(nodeByName.get("cache").layer, 0);
-    assert.equal(nodeByName.get("postgres").layer, 0);
-    assert.equal(nodeByName.get("worker").layer, 0);
-    assert.equal(nodeByName.get("catalog").layer, 1);
-    assert.equal(nodeByName.get("api").layer, 2);
-    assert.equal(nodeByName.get("web").layer, 3);
-    assert.deepEqual(edgeByPair.get("cache->api").types, ["Reference", "WaitFor"]);
-    assert.deepEqual(edgeByPair.get("catalog->api").types, ["Reference", "WaitFor"]);
-    assert.deepEqual(edgeByPair.get("postgres->catalog").types, ["Parent"]);
-    assert.deepEqual(edgeByPair.get("api->web").types, ["Reference", "WaitFor"]);
-    assert.equal(graph.edges.length, 4);
+    assert.deepEqual(nodes.get("api").dependsOn, [
+        { resourceName: "cache", types: ["Reference", "WaitFor"] },
+        { resourceName: "catalog", types: ["Reference", "WaitFor"] },
+    ]);
+    assert.deepEqual(nodes.get("api").usedBy, [{ resourceName: "web", types: ["Reference"] }]);
+    assert.deepEqual(nodes.get("cache").usedBy, [{ resourceName: "api", types: ["Reference", "WaitFor"] }]);
+    assert.deepEqual(nodes.get("catalog").dependsOn, [], "Parent is shown by nesting instead");
+    assert.deepEqual(nodes.get("postgres").usedBy, []);
+    assert.deepEqual(nodes.get("api").waitingForLabels, ["cache", "catalog"]);
+    assert.deepEqual(nodes.get("web").waitingForLabels, []);
+    assert.equal(nodes.get("password").isParameter, true);
+    assert.equal(nodes.get("api").isParameter, false);
+    assert.equal(nodes.get("password").lifecycleTone, "warning");
 });
 
-test("resource graph keeps cycles stable without inventing dependency depth", () => {
-    const resources = projectDescribePayload({
-        resources: [
-            { name: "x", resourceType: "Project", state: "Running" },
-            {
-                name: "a",
-                resourceType: "Project",
-                state: "Running",
-                relationships: [
-                    { type: "Reference", resourceName: "x" },
-                    { type: "Reference", resourceName: "b" },
-                ],
-            },
-            {
-                name: "b",
-                resourceType: "Project",
-                state: "Running",
-                relationships: [{ type: "Reference", resourceName: "a" }],
-            },
-            {
-                name: "c",
-                resourceType: "Project",
-                state: "Running",
-                relationships: [{ type: "Reference", resourceName: "b" }],
-            },
-        ],
-    }).resources;
+test("dependencies resolve unique display names without guessing ambiguous names", () => {
+    const node = (resources, name) => buildResourceTree(projectDescribePayload({ resources }).resources, "host")
+        .find((candidate) => candidate.resourceName === name);
+    const api = node([
+        { name: "messaging-abcxyz", displayName: "messaging", resourceType: "Container", state: "Running" },
+        { name: "api", resourceType: "Project", state: "Waiting", waitingFor: ["Messaging"] },
+    ], "api");
+    assert.deepEqual(api.dependsOn, [{ resourceName: "messaging-abcxyz", types: ["WaitFor"] }]);
+    assert.deepEqual(api.waitingForLabels, ["messaging"]);
 
-    const graph = buildResourceGraph(resources);
-    assert.deepEqual(graph.nodes.map((node) => [node.resourceName, node.layer]), [
-        ["x", 0],
-        ["a", 1],
-        ["b", 1],
-        ["c", 2],
-    ]);
-    assert.equal(graph.edges.length, 4);
+    const ambiguous = node([
+        { name: "worker-one", displayName: "worker", resourceType: "Project", state: "Running" },
+        { name: "worker-two", displayName: "worker", resourceType: "Project", state: "Running" },
+        { name: "api", resourceType: "Project", state: "Waiting", waitingFor: ["worker"] },
+    ], "api");
+    assert.deepEqual(ambiguous.dependsOn, []);
+    assert.deepEqual(ambiguous.waitingForLabels, []);
 });
 
-test("resource graph resolves unique waitingFor display names without guessing ambiguous names", () => {
-    const graph = buildResourceGraph(projectDescribePayload({
-        resources: [
-            { name: "messaging-abcxyz", displayName: "messaging", resourceType: "Container", state: "Running" },
-            { name: "api", resourceType: "Project", state: "Running", waitingFor: ["messaging"] },
-        ],
-    }).resources);
-    assert.deepEqual(graph.edges.map((edge) => [edge.from, edge.to, edge.types]), [
-        ["messaging-abcxyz", "api", ["WaitFor"]],
-    ]);
+test("detached run log filter keeps build and AppHost output and drops CLI diagnostics", () => {
+    const state = { keep: false };
+    const text = [
+        "[2026-01-01 00:00:00.000] [INFO] [Cli] Working directory: /repo",
+        "[2026-01-01 00:00:00.010] [INFO] [Stdout] :hammer_and_wrench: Building AppHost... App.csproj",
+        "[2026-01-01 00:00:00.020] [INFO] [Build]   App -> /repo/bin/App.dll",
+        "[2026-01-01 00:00:00.030] [DBUG] [Build] hidden diagnostic",
+        "[2026-01-01 00:00:00.040] [EROR] [Backchannel] Connection failed",
+        "   at Stack.Frame()",
+        "[2026-01-01 00:00:00.050] [INFO] [AppHost] Distributed application started.",
+    ].join("\r\n");
 
-    const ambiguous = buildResourceGraph(projectDescribePayload({
-        resources: [
-            { name: "worker-one", displayName: "worker", resourceType: "Project", state: "Running" },
-            { name: "worker-two", displayName: "worker", resourceType: "Project", state: "Running" },
-            { name: "api", resourceType: "Project", state: "Running", waitingFor: ["worker"] },
-        ],
-    }).resources);
-    assert.equal(ambiguous.edges.length, 0);
-    assert.deepEqual(
-        ambiguous.nodes.filter((node) => node.resourceName.startsWith("worker-")).map((node) => node.label),
-        ["worker-one", "worker-two"],
-    );
+    assert.equal(filterDetachedRunLog(text, state), [
+        "Building AppHost... App.csproj",
+        "  App -> /repo/bin/App.dll",
+        "Connection failed",
+        "   at Stack.Frame()",
+        "Distributed application started.",
+        "",
+    ].join("\n"));
+    assert.equal(filterDetachedRunLog("   continuation of the AppHost entry", state), "   continuation of the AppHost entry\n");
+});
+
+test("detached run log tail follows the child log named by the matching start invocation", async () => {
+    const logDir = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    try {
+        const since = Date.now();
+        const stamp = new Date(since).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "");
+        const appHostPath = join(tmpdir(), "Repo", "App.AppHost.csproj");
+        const otherChild = join(logDir, `cli_${stamp}000_detach-child_other.log`);
+        const child = join(logDir, `cli_${stamp}001_detach-child_match.log`);
+        const spawn = (target, log) => `[x] [DBUG] [AppHostLauncher] Spawning child CLI: aspire (isDotnetHost=False) with args: run --non-interactive --apphost "${target}" --log-file "${log}"\n`;
+        await writeFile(join(logDir, `cli_${stamp}_aaaa.log`), spawn(join(tmpdir(), "Other", "Other.csproj"), otherChild));
+        await writeFile(join(logDir, `cli_${stamp}_bbbb.log`), spawn(appHostPath, child));
+        await writeFile(otherChild, "[x] [INFO] [Build] wrong AppHost\n");
+        await writeFile(child, "[x] [INFO] [Build] first line\n[x] [INFO] [AppHost] partial");
+
+        let output = "";
+        const tail = createDetachedRunLogTail({ appHostPath, since, logDir, intervalMs: 10, onText: (text) => { output += text; } });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        await tail.stop();
+
+        assert.equal(output, "first line\npartial\n");
+    } finally {
+        await rm(logDir, { recursive: true, force: true });
+    }
+});
+
+test("detached run log tail bounds a single newline-free entry", async () => {
+    const logDir = await mkdtemp(join(tmpdir(), "aspire-logs-"));
+    try {
+        const since = Date.now();
+        const stamp = new Date(since).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "");
+        const appHostPath = join(tmpdir(), "Repo", "App.AppHost.csproj");
+        const child = join(logDir, `cli_${stamp}001_detach-child_match.log`);
+        const spawn = `[x] [DBUG] [AppHostLauncher] Spawning child CLI: aspire (isDotnetHost=False) with args: run --non-interactive --apphost ${appHostPath} --log-file ${child}\n`;
+        await writeFile(join(logDir, `cli_${stamp}_aaaa.log`), spawn);
+        await writeFile(child, `[x] [INFO] [Build] ${"x".repeat(256)}\n[x] [INFO] [AppHost] ready\n`);
+
+        let output = "";
+        const tail = createDetachedRunLogTail({
+            appHostPath,
+            since,
+            logDir,
+            intervalMs: 10,
+            maxReadBytes: 16,
+            maxPendingLineChars: 64,
+            onText: (text) => { output += text; },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        await tail.stop();
+
+        assert.ok(output.length < 100);
+        assert.match(output, /^x+\nready\n$/);
+    } finally {
+        await rm(logDir, { recursive: true, force: true });
+    }
+});
+
+test("detached AppHost path matching preserves case off Windows", () => {
+    assert.equal(samePath("/repo/AppHost.csproj", "/repo/apphost.csproj", "linux"), false);
+    assert.equal(samePath("C:\\Repo\\AppHost.csproj", "c:/repo/apphost.csproj", "win32"), true);
 });
 
 test("ps projection never exposes the token-bearing dashboard URL", () => {
@@ -430,11 +619,30 @@ test("command argument validation enforces declared types and choices", () => {
     const invalid = validateCommandArguments(command, {
         name: "A name that is too long",
         days: "many",
+        notify: "false",
         region: "east",
         extra: "not declared",
     });
     assert.equal(invalid.ok, false);
     assert.deepEqual(invalid.errors.map((error) => error.argumentName).sort(), ["days", "extra", "name", "region"]);
+    assert.deepEqual(invalid.values, { notify: false });
+});
+
+test("runProcess fails closed when its beforeSpawn guard does not explicitly allow launch", async () => {
+    for (const beforeSpawn of [
+        () => undefined,
+        () => 1,
+        async () => false,
+        () => { throw new Error("guard failed"); },
+    ]) {
+        const result = await runProcess(process.execPath, ["-e", "process.exit(0)"], {
+            beforeSpawn,
+            resolveExecutable: async () => process.execPath,
+        });
+        assert.equal(result.ok, false);
+        assert.equal(result.code, null);
+        assert.equal(result.errorCode, "command_target_changed");
+    }
 });
 
 test("command input defaults preserve non-secret values only", () => {
@@ -491,6 +699,110 @@ test("resource command arguments use the CLI delimiter and declared input names"
     ]);
 });
 
+test("text command defaults and submissions use Hosting whitespace normalization", () => {
+    const text = "  hello world  ";
+    const customChoice = "  custom region  ";
+    const argumentInputs = sanitizeCommandArgumentInputs([
+        { name: "message", inputType: "Text", value: text },
+        {
+            name: "region", inputType: "Choice", value: customChoice,
+            allowCustomChoice: true, options: ["west"],
+        },
+    ]);
+
+    assert.equal(argumentInputs[0].value, "hello world");
+    assert.equal(argumentInputs[1].value, "custom region");
+    const validation = validateCommandArguments({ argumentInputs }, {
+        message: text,
+        region: customChoice,
+    });
+    assert.equal(validation.ok, true);
+    assert.deepEqual(buildCommandArgumentTokens(validation.values), [
+        "--", "--message=hello world", "--region=custom region",
+    ]);
+});
+
+test("long interior whitespace normalizes without blocking command defaults or validation", () => {
+    const value = `\u0085a${" ".repeat(64000)}b\u0085`;
+    const expected = value.slice(1, -1);
+    const result = runInNewContext(`(() => {
+        const argumentInputs = sanitizeCommandArgumentInputs([
+            { name: "message", inputType: "Text", value },
+        ]);
+        return { argumentInputs, validation: validateCommandArguments({ argumentInputs }, { message: value }) };
+    })()`, { sanitizeCommandArgumentInputs, validateCommandArguments, value }, { timeout: 1000 });
+    assert.equal(result.argumentInputs[0].value, expected);
+    assert.equal(result.validation.ok, true);
+    assert.equal(result.validation.values.message, expected);
+});
+
+test("truncated choice values are rejected rather than submitted as offered choices", () => {
+    const long = "v".repeat(501);
+    for (const [allowCustomChoice, options] of [
+        [false, [long, "short"]],
+        [true, [long, "short"]],
+        [false, { [long]: "Long", short: "Short" }],
+    ]) {
+        const argumentInputs = sanitizeCommandArgumentInputs([
+            { name: "target", inputType: "Choice", options, allowCustomChoice },
+        ]);
+        const clipped = argumentInputs[0].options[0];
+        assert.equal(clipped.valueTruncated, true);
+        for (const value of allowCustomChoice ? [clipped.value] : [clipped.value, long]) {
+            const validation = validateCommandArguments({ argumentInputs }, { target: value });
+            assert.equal(validation.ok, false, `allowCustomChoice=${allowCustomChoice}`);
+        }
+        assert.match(validateCommandArguments({ argumentInputs }, { target: clipped.value }).errors[0].errorMessage,
+            /too long to submit here; run this command from the Aspire dashboard or CLI/);
+        assert.equal(validateCommandArguments({ argumentInputs }, { target: "short" }).ok, true);
+    }
+});
+
+test("overlength text command defaults are rejected rather than silently shortened", () => {
+    const value = "  hello world  ";
+    const argumentInputs = sanitizeCommandArgumentInputs([
+        { name: "message", inputType: "Text", value, maxLength: 5 },
+    ]);
+    assert.equal(argumentInputs[0].value, "hello world");
+    const validation = validateCommandArguments({ argumentInputs }, { message: argumentInputs[0].value });
+    assert.equal(validation.ok, false);
+    assert.deepEqual(validation.errors, [{
+        argumentName: "message",
+        errorMessage: "message must be 5 characters or fewer.",
+    }]);
+});
+
+test("text limits and fixed choices validate the Hosting-normalized value", () => {
+    const argumentInputs = sanitizeCommandArgumentInputs([
+        { name: "message", inputType: "Text", value: "\u0085  hello  \u0085", maxLength: 5 },
+        { name: "region", inputType: "Choice", value: "  west  ", options: ["west"] },
+        { name: "bom", inputType: "Text", value: "\uFEFFhello\uFEFF" },
+    ]);
+    assert.equal(argumentInputs[0].value, "hello");
+    assert.equal(argumentInputs[1].value, "west");
+    assert.equal(argumentInputs[2].value, "\uFEFFhello\uFEFF");
+    assert.deepEqual(validateCommandArguments({ argumentInputs }, {
+        message: "\u0085  hello  \u0085",
+        region: "  west  ",
+        bom: "\uFEFFhello\uFEFF",
+    }), {
+        ok: true,
+        values: { message: "hello", region: "west", bom: "\uFEFFhello\uFEFF" },
+        errors: [],
+    });
+});
+
+test("secret argument whitespace is preserved and is not treated as missing", () => {
+    const command = {
+        argumentInputs: [{ name: "token", inputType: "SecretText", required: true, maxLength: 2 }],
+    };
+    const validation = validateCommandArguments(command, { token: "  " });
+    assert.deepEqual(validation, { ok: true, values: { token: "  " }, errors: [] });
+    assert.deepEqual(buildCommandArgumentTokens(validation.values), ["--", "--token=  "]);
+    assert.equal(validateCommandArguments(command, { token: "" }).ok, false);
+    assert.equal(validateCommandArguments(command, { token: "   " }).ok, false);
+});
+
 test("redactText strips common token and secret forms", () => {
     const value = redactText(
         "\u001b[31mfailed\u001b[0m https://localhost/login?t=abc123 password=hunter2 API_KEY: value",
@@ -528,6 +840,25 @@ test("redactAbsolutePaths handles delimited Windows and POSIX paths without swal
     );
 });
 
+test("redactAbsolutePaths keeps URLs and words that merely contain private root names", () => {
+    for (const text of [
+        "See https://learn.microsoft.com/dotnet/aspire/app-host/overview for details",
+        "Dashboard: http://localhost:5000/application/status",
+        "Read https://aspire.dev/data/connect first",
+        "Saved notes to ./homework/todo.txt",
+        "Run /homework/script.sh",
+        "Open https://app/foo now",
+        "Proxy http://data/foo?x=1",
+        "See https://home/foo and https://Users/bar",
+    ]) {
+        assert.equal(redactAbsolutePaths(text), text);
+    }
+    assert.equal(redactAbsolutePaths("open file:///home/jane/App.AppHost.csproj"), "open file://[path withheld]");
+    assert.equal(redactAbsolutePaths("--project=/home/jane/App.csproj failed"), "--project=[path withheld] failed");
+    assert.equal(redactAbsolutePaths("cwd (/tmp) missing"), "cwd ([path withheld]) missing");
+    assert.equal(redactAbsolutePaths("at C:/Users/jane/App.csproj"), "at C:[path withheld]");
+});
+
 test("redactKnownPaths consumes private path suffixes", () => {
     const workspace = "C:\\repo";
     const appHost = "C:\\repo\\Secret.AppHost\\Secret.AppHost.csproj";
@@ -543,6 +874,24 @@ test("redactKnownPaths consumes private path suffixes", () => {
     assert.equal(
         redactKnownPaths("open /Users/dev/repo/src/Internal Data/credentials.json failed", ["/Users/dev/repo"]),
         "open [path withheld] failed",
+    );
+});
+
+test("relativizeWorkspacePaths shows workspace paths relative to the workspace", () => {
+    const workspace = "C:\\repo";
+    assert.equal(
+        relativizeWorkspacePaths("aspire start --apphost C:\\repo\\src\\App.AppHost\\App.AppHost.csproj --format Json", workspace),
+        "aspire start --apphost src\\App.AppHost\\App.AppHost.csproj --format Json",
+    );
+    assert.equal(relativizeWorkspacePaths("cwd C:\\repo", workspace), "cwd .");
+    assert.equal(
+        relativizeWorkspacePaths("C:\\repo-other\\App.csproj and C:\\other\\App.csproj", workspace),
+        "C:\\repo-other\\App.csproj and C:\\other\\App.csproj",
+    );
+    assert.equal(
+        relativizeWorkspacePaths("/private/tmp/app/Program.cs and /tmp/app/Program.cs", "/tmp/app"),
+        "/private/tmp/app/Program.cs and Program.cs",
+        "the workspace root only matches where a path starts",
     );
 });
 
@@ -575,8 +924,15 @@ test("discoverConfiguredAppHosts resolves aspire.config.json without scanning pr
 });
 
 test("workspace fallback discovers file-based TypeScript AppHosts with mts extensions", async () => {
-    const root = await mkdtemp(join(tmpdir(), "aspire-mts-apphost-"));
+    const fixtureRoot = await mkdtemp(join(tmpdir(), "aspire-mts-apphost-"));
     try {
+        // Keep all ten ancestor probes inside the fixture.
+        const root = join(fixtureRoot, ...Array(10).fill("scope"));
+        await mkdir(root, { recursive: true });
+        await writeFile(join(fixtureRoot, "Outside.AppHost.csproj"), "<Project />");
+        await writeFile(join(fixtureRoot, "aspire.config.json"), JSON.stringify({
+            appHost: { path: "Outside.AppHost.csproj" },
+        }));
         const nestedDirectory = join(root, "nested");
         const directAppHost = join(root, "apphost.mts");
         const nestedAppHost = join(nestedDirectory, "apphost.mts");
@@ -589,7 +945,53 @@ test("workspace fallback discovers file-based TypeScript AppHosts with mts exten
             new Set([directAppHost, nestedAppHost]),
         );
     } finally {
-        await rm(root, { recursive: true, force: true });
+        await rm(fixtureRoot, { recursive: true, force: true });
+    }
+});
+
+test("workspace fallback recognizes source AppHost casing at either scan depth", async (t) => {
+    for (const fileName of ["AppHost.cs", "AppHost.ts", "AppHost.mts", "APPHOST.MTS", "apphost.go", "AppHost.go"]) {
+        await t.test(fileName, async () => {
+            const fixtureRoot = await mkdtemp(join(tmpdir(), "aspire-cased-apphost-"));
+            try {
+                const root = join(fixtureRoot, ...Array(10).fill("scope"));
+                const nestedDirectory = join(root, "nested");
+                await mkdir(nestedDirectory, { recursive: true });
+                const directAppHost = join(root, fileName);
+                const nestedAppHost = join(nestedDirectory, fileName);
+                await writeFile(directAppHost, "");
+                await writeFile(nestedAppHost, "");
+                await writeFile(join(root, `${fileName}.bak`), "");
+                await mkdir(join(root, "unrelated"));
+                await writeFile(join(root, "unrelated", "worker.mts"), "");
+
+                assert.deepEqual(
+                    new Set(await discoverConfiguredAppHosts(root)),
+                    new Set([directAppHost, nestedAppHost]),
+                );
+            } finally {
+                await rm(fixtureRoot, { recursive: true, force: true });
+            }
+        });
+    }
+});
+
+test("workspace fallback preserves root source symlinks and ignores dangling links", {
+    skip: process.platform === "win32",
+}, async () => {
+    const fixtureRoot = await mkdtemp(join(tmpdir(), "aspire-linked-apphost-"));
+    try {
+        const root = join(fixtureRoot, ...Array(10).fill("scope"));
+        await mkdir(root, { recursive: true });
+        const target = join(fixtureRoot, "source.mts");
+        const appHostPath = join(root, "apphost.mts");
+        await writeFile(target, "");
+        await symlink(target, appHostPath);
+        await symlink(join(fixtureRoot, "missing.ts"), join(root, "apphost.ts"));
+
+        assert.deepEqual(await discoverConfiguredAppHosts(root), [appHostPath]);
+    } finally {
+        await rm(fixtureRoot, { recursive: true, force: true });
     }
 });
 
@@ -597,13 +999,17 @@ test("normalizeLsPayload preserves buildability without exposing candidate paths
     const candidates = normalizeLsPayload([
         { path: repoPath("First.AppHost", "First.AppHost.csproj"), language: "csharp", status: "buildable" },
         { path: repoPath("apphost.ts"), language: "typescript/nodejs", status: "possibly-unbuildable" },
+        { path: repoPath("go-apphost", "apphost.go"), language: "go", status: "buildable" },
     ]);
 
     assert.equal(candidates[0].displayName, "First");
     assert.equal(candidates[0].buildable, true);
     assert.equal(candidates[1].buildable, false);
     assert.equal(candidates[1].displayName, "repo");
+    assert.equal(candidates[2].displayName, "go-apphost");
     assert.notEqual(candidates[0].id, candidates[1].id);
+    assert.equal(defaultCwdForAppHost(repoPath("go-apphost", "apphost.go")), repoPath("go-apphost"),
+        "Go AppHost operations run from its directory, not the file");
 });
 
 test("buildResourceTree follows VS Code child ordering and command visibility", () => {
@@ -710,7 +1116,10 @@ test("unbuildable Workspace AppHosts retain source and explain disabled operatio
     assert.deepEqual(node.actions, ["source"]);
     assert.equal(node.description, "C# · Needs attention");
     assert.match(node.unavailableActionReason, /could not confirm.*buildable/i);
+    assert.equal(node.unavailableActionLabel, "Build not confirmed");
     assert.equal("relativePath" in node, false);
+    assert.equal(node.workspaceLocation, "Broken.AppHost");
+    assert.equal(node.locationTitle, "Broken.AppHost/Broken.AppHost.csproj");
 });
 
 test("combineWorkspaceAppHosts excludes stopped ps records from the running tree", () => {
@@ -779,40 +1188,13 @@ test("duplicate AppHosts expose stable recognizable hints without their full pat
     const roots = buildGlobalTree({ runningHosts: records, models: new Map() });
     for (const root of roots) {
         assert.equal(root.identityHint, first.find((record) => record.id === root.appHostId).identityHint);
+        const checkout = root.appHostId === records[0].id ? "checkout-one" : "checkout-two";
+        assert.equal(root.locationHint, `${checkout}/Commerce.AppHost`);
+        assert.ok(root.locationTitle.endsWith(root.locationHint));
+        assert.equal(root.locationTitle.includes(syntheticRepoRoot), false);
     }
-});
-
-test("relationship context retains every edge semantic and belongs to its AppHost", () => {
-    const resources = projectDescribePayload({ resources: [
-        { name: "cache", resourceType: "Container", state: "Running" },
-        {
-            name: "api", resourceType: "Project", state: "Running",
-            relationships: [
-                { type: "Reference", resourceName: "cache" },
-                { type: "WaitFor", resourceName: "cache" },
-            ],
-        },
-    ] }).resources;
-    const records = normalizePsPayload(["first", "second"].map((checkout) => ({
-        appHostPath: repoPath(checkout, "Commerce.AppHost", "Commerce.AppHost.csproj"),
-        status: "running",
-    })));
-    const models = new Map(records.map((record) => [record.id, { resources }]));
-    const roots = buildGlobalTree({ runningHosts: records, models });
-    const contextIds = [];
-    for (const root of roots) {
-        assert.equal(root.graph.edges.length, 1);
-        const edge = root.graph.edges[0];
-        assert.equal(edge.context.kind, "relationship");
-        assert.equal(edge.context.appHostId, root.appHostId);
-        assert.equal(edge.context.id, `${root.id}:relationship:${edge.id}`);
-        assert.deepEqual(edge.context.relationship, {
-            from: edge.from, to: edge.to, types: edge.types,
-        });
-        assert.deepEqual(new Set(edge.context.relationship.types), new Set(["Reference", "WaitFor"]));
-        contextIds.push(edge.context.id);
-    }
-    assert.equal(new Set(contextIds).size, roots.length);
+    const [single] = buildGlobalTree({ runningHosts: records.slice(0, 1), models: new Map() });
+    assert.equal(single.locationHint, undefined);
 });
 
 test("mapWithConcurrency never exceeds the configured fanout", async () => {
@@ -998,12 +1380,13 @@ test("directory AppHost inputs resolve to a concrete project", async () => {
 
 test("canvas source carries the confirmed direction and protected data routes", async () => {
     const root = new URL("../extensions/aspire-apphosts/", import.meta.url);
-    const [html, client, styles, provider, model] = await Promise.all([
+    const [html, client, styles, provider, model, sharedStyles] = await Promise.all([
         import("node:fs/promises").then(({ readFile }) => readFile(new URL("ui/index.html", root), "utf8")),
         import("node:fs/promises").then(({ readFile }) => readFile(new URL("ui/app.js", root), "utf8")),
         import("node:fs/promises").then(({ readFile }) => readFile(new URL("ui/styles.css", root), "utf8")),
         import("node:fs/promises").then(({ readFile }) => readFile(new URL("extension.mjs", root), "utf8")),
         import("node:fs/promises").then(({ readFile }) => readFile(new URL("lib/app-model.mjs", root), "utf8")),
+        import("node:fs/promises").then(({ readFile }) => readFile(new URL("../assets/canvas/theme.css", import.meta.url), "utf8")),
     ]);
 
     assert.match(html, /THESIS: Aspire's operational model becomes a canvas-native workspace/);
@@ -1027,21 +1410,15 @@ test("canvas source carries the confirmed direction and protected data routes", 
     assert.match(client, /\/api\/open-terminal/);
     assert.match(client, /\/api\/command/);
     assert.match(client, /host-action-bar/);
-    assert.match(client, /Add to Copilot chat/);
+    assert.match(client, /Add to chat/);
+    assert.match(provider, /name: "get_added_context"/);
+    assert.match(provider, /call the 'get_added_context' action/);
     assert.match(client, /resource-board/);
-    assert.match(client, /app-model-tabs/);
-    assert.match(client, /resource-graph/);
-    assert.match(client, /drawResourceGraphEdges/);
-    assert.match(client, /graphEdgePresentation/);
-    assert.match(client, /is-combined/);
-    assert.match(client, /rememberAppModelViewState/);
-    assert.match(client, /restoreAppModelViewState/);
     assert.match(client, /renderedAppHostId/);
     assert.match(client, /actionMenuTrigger/);
     assert.match(client, /hideActionMenu\(\{ restoreFocus: true \}\)/);
     assert.doesNotMatch(client, /dashboardActionChip/);
     assert.doesNotMatch(client, /"Diagnostics"/);
-    assert.match(client, /role: "tablist"/);
     assert.match(client, /shortLabel/);
     assert.match(client, /CONFIRMATIONS/);
     assert.match(client, /unavailableActionReason/);
@@ -1054,62 +1431,38 @@ test("canvas source carries the confirmed direction and protected data routes", 
     assert.match(client, /confirmationCancel/);
     assert.match(client, /document\.startViewTransition/);
     assert.match(client, /is-mode-switching/);
-    assert.match(client, /class: "resource-card-identity"/);
-    assert.doesNotMatch(client, /class: "resource-card-main"/);
+    assert.doesNotMatch(client, /class: "resource-card/);
     assert.match(client, /navigator\.clipboard\?\.writeText/);
-    assert.match(client, /class: "resource-name-copy"/);
+    assert.match(client, /class: "resource-row-main"/);
+    assert.match(client, /class: "inspector-facts"/);
+    assert.match(client, /No health checks/);
     assert.match(client, /Console logs/);
     assert.match(client, /Structured logs/);
     assert.match(client, /Traces/);
     assert.match(client, /Metrics/);
-    assert.match(styles, /--border-strong:/);
+    assert.match(sharedStyles, /--border-strong:/);
     assert.match(styles, /view-transition-name: app-model-surface/);
-    assert.doesNotMatch(styles, /\.resource-card:hover/);
+    assert.doesNotMatch(styles, /\.resource-card/);
     const resourceBoardStyles = styles.slice(
         styles.indexOf(".resource-board {"),
-        styles.indexOf(".resource-card {"),
+        styles.indexOf(".resource-board.is-inspecting"),
     );
-    const resourceCardStyles = styles.slice(
-        styles.indexOf(".resource-card {"),
-        styles.indexOf(".resource-card.has-command-panel"),
-    );
+    assert.match(resourceBoardStyles, /grid-template-rows:\s*minmax\(0, 1fr\)/);
     assert.doesNotMatch(resourceBoardStyles, /grid-auto-rows:\s*1fr/);
-    assert.match(resourceBoardStyles, /align-items:\s*start/);
-    assert.doesNotMatch(resourceCardStyles, /height:\s*100%/);
-    assert.match(resourceCardStyles, /min-height:\s*0/);
-    assert.match(resourceCardStyles, /border-radius:\s*var\(--radius-card\)/);
-    assert.match(resourceCardStyles, /background:\s*var\(--card-surface\)/);
-    assert.match(client, /class: "resource-attributes"/);
-    assert.match(client, /class: "resource-attribute-label"/);
-    assert.match(client, /class: "resource-attribute-values"/);
-    assert.match(client, /class: `resource-attribute-group is-\$\{variant\}`/);
-    assert.match(client, /class: "resource-card-actions"/);
-    assert.match(client, /healthGroup\.children\.map\(\(health\) => detailChip\(health, \{ combineStatus: true \}\)\)/);
-    assert.match(client, /\`\$\{node\.label\} · \$\{node\.statusLabel\}\`/);
-    assert.doesNotMatch(client, /renderDetailGroup/);
-    const resourceAttributeStyles = styles.slice(
-        styles.indexOf(".resource-attributes {"),
-        styles.indexOf(".detail-chip {"),
-    );
-    assert.match(resourceAttributeStyles, /display:\s*flex/);
-    assert.match(resourceAttributeStyles, /flex-wrap:\s*wrap/);
-    assert.match(styles, /\.resource-attribute-values > \.detail-chip[\s\S]*flex:\s*0 1 auto/);
-    assert.match(styles, /\.resource-attribute-values > \.detail-chip[\s\S]*border-radius:\s*999px/);
-    assert.match(styles, /\.resource-card-actions[\s\S]*border-top:\s*1px solid var\(--border-soft\)/);
-    assert.match(styles, /\.resource-card-actions > \.detail-chip > span:not\(\.chip-status\)[\s\S]*white-space:\s*normal/);
-    assert.match(styles, /\.resource-attribute-group\.is-endpoints \.resource-attribute-values[\s\S]*flex-direction:\s*column/);
     assert.match(styles, /\.endpoint-actions[\s\S]*flex:\s*0 1 auto/);
     assert.match(styles, /\.endpoint-actions \.chip-status[\s\S]*color:\s*var\(--muted\)/);
-    assert.match(styles, /@container \(max-width:\s*340px\)[\s\S]*flex-direction:\s*column/);
     assert.match(styles, /\.detail-chip > span:not\(\.chip-status\)[\s\S]*text-overflow:\s*ellipsis/);
     assert.match(model, /statusLabel:\s*address/);
-    assert.match(client, /\{ id: "graph", label: "Graph", icon: "steps" \}/);
-    assert.doesNotMatch(client, /graph\.edges\.reduce\(\(total, edge\) => total \+ edge\.types\.length, 0\)/);
-    assert.match(client, /class: `graph-edge \$\{presentation\.className\}`/);
-    assert.match(styles, /\.graph-legend-swatch[\s\S]*width:\s*24px/);
+    assert.doesNotMatch(client, /graph|appModelView|role: "tablist"/i);
+    assert.doesNotMatch(styles, /graph-|relationship-|app-model-tab|view-tabs/);
+    assert.match(client, /class: "roster-header roster-section-header"/);
+    assert.match(client, /"Depends on"/);
+    assert.match(client, /"Used by"/);
     assert.match(provider, /CommandInputMetadataStore/);
     assert.match(provider, /sendAttachmentsToMessage/);
     assert.match(provider, /type: "extension_context"/);
+    assert.match(provider, /name: "get_added_context"/);
+    assert.match(provider, /call the 'get_added_context' action/);
     assert.match(provider, /canvasId: "browser"/);
     assert.match(provider, /canvasId: "terminal"/);
     assert.match(provider, /buildDashboardViewUrl/);
@@ -1153,25 +1506,24 @@ test("canvas source carries the confirmed direction and protected data routes", 
 test("canvas header links the compact Aspire mark with accessible interaction styles", async () => {
     const root = new URL("../extensions/aspire-apphosts/ui/", import.meta.url);
     const { readFile } = await import("node:fs/promises");
-    const [html, styles] = await Promise.all([
+    const [html, styles, sharedStyles] = await Promise.all([
         readFile(new URL("index.html", root), "utf8"),
         readFile(new URL("styles.css", root), "utf8"),
+        readFile(new URL("../assets/canvas/theme.css", import.meta.url), "utf8"),
     ]);
-    const brandLink = html.match(/<a\b[^>]*class="brand-mark"[^>]*>[\s\S]*?<\/a>/)?.[0];
+    const brandLink = html.match(/<a\b[^>]*class="brand-mark canvas-brand"[^>]*>[\s\S]*?<\/a>/)?.[0];
     assert.ok(brandLink, "The Aspire mark must be an actionable link.");
     assert.match(brandLink, /href="https:\/\/aspire\.dev\/"/);
     assert.match(brandLink, /target="_blank"/);
     assert.match(brandLink, /rel="noopener noreferrer"/);
     assert.match(brandLink, /aria-label="Visit Aspire\.dev \(opens in a new tab\)"/);
-    assert.match(brandLink, /<svg\s+width="22"\s+height="22"\s+viewBox="0 0 32 32"/);
+    assert.match(brandLink, /<svg class="canvas-icon"\s+width="22"\s+height="22"\s+viewBox="0 0 32 32"/);
     assert.match(brandLink, /aria-hidden="true"\s+focusable="false"/);
-    assert.equal((brandLink.match(/<path\b/g) ?? []).length, 6);
-    assert.match(brandLink, /fill="#512BD4"/);
-    assert.match(styles, /\.brand-mark:focus-visible,[^{]+\{\s*outline: 2px solid var\(--accent\);\s*outline-offset: 2px;/);
-    assert.match(styles, /\.brand-mark:hover\s*\{\s*background: var\(--surface-muted\);/);
-    assert.match(styles, /\.brand-mark:active\s*\{\s*background: var\(--surface-inset\);/);
-    assert.match(styles, /@media \(max-width: 760px\)\s*\{\s*\.brand-mark\s*\{\s*width: 40px;\s*height: 40px;/);
-    assert.match(styles, /@media \(pointer: coarse\)\s*\{\s*\.brand-mark\s*\{\s*width: 40px;\s*height: 40px;/);
+    assert.match(brandLink, /<use href="\/canvas-icons\.svg#aspire"><\/use>/);
+    assert.match(sharedStyles, /a\[href\].*\[tabindex\]\):focus-visible\s*\{\s*outline: 2px solid var\(--focus\);\s*outline-offset: 2px;/);
+    assert.match(sharedStyles, /\.canvas-brand:hover\s*\{\s*background: var\(--surface-muted\);/);
+    assert.match(sharedStyles, /\.canvas-brand:active\s*\{\s*background: var\(--surface-inset\);/);
+    assert.match(sharedStyles, /@media \(max-width: 760px\), \(pointer: coarse\)\s*\{\s*\.canvas-brand\s*\{\s*width: 40px;\s*height: 40px;/);
 });
 
 test("canvas uses a focused Workspace and Global resource board instead of an explorer tree", async () => {

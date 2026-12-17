@@ -47,6 +47,46 @@ Keep these points in mind:
 - `[resource]` is optional. Include it to filter results to a single resource; omit it to see all resources.
 - `--search` can be combined with other options like `--format Json`, `--trace-id`, `--limit`, and resource filtering.
 
+### Exact-target, bounded incident queries
+
+Use the selected AppHost on **every** proposed command. The optional positional
+argument of `otel logs`, `otel traces` and `otel spans` is a **resource name**,
+never a trace or span ID. To isolate one replica, pass its
+`<resource>-<instance-id>` name (usually the replica's `name` in `aspire describe`);
+`--search` does not match instance IDs. All three commands support `--trace-id`; use a full
+32-hex-character trace ID, not the seven-character dashboard display prefix.
+`otel traces --trace-id` returns that whole trace and ignores resource, search and
+limit filters. Confirm flags with `aspire <command> --help` for the installed CLI.
+
+```bash
+aspire describe api --apphost <path> --format Json --non-interactive
+aspire otel logs --trace-id <full-trace-id> --apphost <path> --format Json --limit 50 --non-interactive
+aspire otel spans --trace-id <full-trace-id> --apphost <path> --format Json --limit 50 --non-interactive
+aspire otel logs inventory --trace-id <full-trace-id> --search "span-id:<full-span-id>" --apphost <path> --format Json --limit 50 --non-interactive
+aspire otel logs <worker-resource> --search "<message-id>" --apphost <path> --format Json --limit 50 --non-interactive
+aspire otel logs <api-resource>-<instance-id> --apphost <path> --format Json --limit 50 --non-interactive
+aspire otel logs api --search "severity:error" --apphost <path> --format Json --limit 50 --non-interactive
+aspire logs orders-db --search "connection timeout" --tail 200 --apphost <path> --non-interactive
+```
+
+Do not invent `--query` or `--span-id`: use `--search` with the documented
+`span-id:` qualifier and a full 16-hex-character span ID. Console search is free
+text and needs `--search`, not an extra positional phrase or `severity:error`.
+Bound finite console queries with `--tail <lines>` and omit `--follow`; do not
+invent an OTel-only option for them.
+
+For a cross-service trace, omit the resource positional argument and resource
+search qualifiers so the slice contains all services in that **one AppHost**.
+For a resource-specific diagnosis, retain that resource or use its positive
+`resource:` qualifier. Negation excludes evidence: `-span-id:<id>` and
+`-severity:error` are not substitutes for the requested positive filters.
+
+For missing or truncated evidence, propose a bounded error/trace query covering
+the missing time slice; do not declare an empty response healthy. The application's
+name can select the AppHost even when its telemetry is incomplete. Diagnose from
+current causal observations, and explicitly distinguish unrelated or recovered
+events rather than silently treating them as the root cause.
+
 ## Scenario: I Need Browser Console, Error, Or Network Diagnostics
 
 When a frontend already uses `WithBrowserLogs()`, Aspire creates a normal child resource named
@@ -200,7 +240,14 @@ aspire dashboard run
 # OTLP/HTTP:  http://localhost:4318
 ```
 
-> **Foreground / blocking.** `aspire dashboard run` does not return until stopped. Agents must treat it as a long-running background process, capture the dashboard URL and token from initial output, and leave it running. Do not invoke it as a one-shot synchronous command, and do not wait for it to "finish".
+> **Foreground / blocking.** Run the dashboard in the background and capture its startup
+> output through a pipe into a variable, not a file. Run the destination command in the same
+> invocation or a persistent interactive shell; async mode alone does not preserve variables.
+> See the [standalone dashboard examples](../SKILL.md#standalone-dashboard-aspire-dashboard-run).
+
+Keep the login URL out of tool output, agent-created captures, chat, and summaries. Aspire's
+own Debug diagnostic logs can include credential-bearing child-process environment variables;
+redact credentials before sharing those logs.
 
 ### Connect the Aspire CLI to a standalone dashboard
 
@@ -222,7 +269,11 @@ aspire otel logs --dashboard-url https://my-dashboard.example.com --api-key "$DA
 - Timestamp qualifiers and exact numeric `==` / `!=` operators narrow structured
   telemetry without pausing live streams.
 - Console-log pages support text search.
-- `WithTerminal()` resources use the experimental interactive terminal view.
+- In Aspire 13.5, `WithTerminal()` is experimental and opens an interactive
+  terminal view; the API is not experimental in 17.0. Route terminal
+  authoring/input, dock/dialog sessions, tapes, and Terminal/Console logs view
+  navigation to `aspire-terminals`; retrieving and investigating logs and
+  telemetry remain in monitoring.
 - The dashboard AI Assistant was removed. Configure agents with `aspire agent init`.
 - The VS Code Aspire extension no longer auto-opens the dashboard; use its in-editor view
   or opt in through `dashboardBrowser` / `launch.json`.

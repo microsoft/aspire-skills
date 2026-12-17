@@ -78,8 +78,10 @@ aspire describe --format Json
 #    Hidden-by-default resources (proxies, helper containers, migrations)
 aspire describe --include-hidden --format Json
 
-# ✅ Get endpoints from describe, not guessing ports
-ENDPOINT=$(aspire describe apiservice --format Json | jq -r '.endpoints[0].url')
+# ✅ Get endpoints from describe, not guessing ports. Wait first; jq -e fails when
+#    there is no external URL. JSON keeps AppHost order, not the https-first table order.
+aspire wait apiservice
+ENDPOINT=$(aspire describe apiservice --format Json | jq -er '[.resources[0].urls[]? | select(.isInternal | not) | .url][0] // empty')
 
 # ✅ Correlate logs to a specific request
 aspire otel logs --trace-id <trace-id-from-otel-traces>
@@ -98,7 +100,14 @@ aspire dashboard run
 # OTLP/HTTP:  http://localhost:4318
 ```
 
-> ⚠️ **Foreground / blocking.** This command does not return until you stop it (Ctrl-C). Agents must start it as a long-running background process (e.g., bash `mode="async"`), capture the dashboard URL and `t=` token from initial output, and leave it running. Do **not** treat it as a one-shot synchronous command.
+> ⚠️ **Foreground / blocking.** Run the dashboard in the background and capture its startup
+> output through a pipe into a variable, not a file. Run the destination command in the same
+> invocation or a persistent interactive shell; async mode alone does not preserve variables.
+> See the [standalone dashboard examples](../SKILL.md#standalone-dashboard-aspire-dashboard-run).
+
+Keep the login URL out of tool output, agent-created captures, chat, and summaries. Aspire's
+own Debug diagnostic logs can include credential-bearing child-process environment variables;
+redact credentials before sharing those logs.
 
 ### Connect the CLI to a standalone dashboard
 
