@@ -1,12 +1,7 @@
 name: Skill Lint
 
 on:
-  pull_request:
-    paths:
-      - "**/SKILL.md"
-      - "**/*.yaml"
-      - ".vally.yaml"
-      - ".github/workflows/skill-lint.yml"
+  workflow_call:
 
 permissions:
   contents: read
