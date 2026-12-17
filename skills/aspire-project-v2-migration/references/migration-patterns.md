@@ -78,8 +78,8 @@ add an unbounded file-wide disable or suppress unrelated diagnostics.
 
 Preserve the original variable binding, including an unassigned builder call.
 Do not introduce a temporary resource variable or split the fluent statement
-just to narrow a pragma. Preserve any existing diagnostic scope and wrap the
-same resource statement with the new migration scope:
+just to narrow a pragma. Keep any existing diagnostic scope around the same
+resource statement. This example shows the stable API without an added pragma:
 
 ```csharp
 // Before
@@ -90,22 +90,23 @@ builder.AddProject<Projects.Api>("api", launchProfileName: null)
 #pragma warning restore ASPIREPIPELINES003
 
 // After
-#pragma warning disable ASPIREDOTNETPROJECT001
 #pragma warning disable ASPIREPIPELINES003
 builder.AddDotnetProject("api", "../Api/Api.csproj",
     options => options.ExcludeLaunchProfile = true)
     .PublishAsDockerFile(container => container
         .WithDockerfile("..", "Api/Dockerfile.custom"));
 #pragma warning restore ASPIREPIPELINES003
-#pragma warning restore ASPIREDOTNETPROJECT001
 ```
+
+For an older compiler that emits `ASPIREDOTNETPROJECT001`, add a paired scope
+around that same fluent statement.
 
 Keep the existing publishing callback, image settings, and ownership unchanged.
 
 ## TypeScript AppHosts
 
-Use the generated 13.6 API in the configured AppHost entry point. Never edit
-`.aspire/modules/`.
+Use the API exposed by the selected packages' generated bindings in the
+configured AppHost entry point. Never edit `.aspire/modules/`.
 
 ```typescript
 // Before: omitted/null dispatch uses default options

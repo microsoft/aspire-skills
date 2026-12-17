@@ -21,13 +21,11 @@ function main() {
   assert.equal(recipes.length, 4, "Expected dock, manual prompt, Work prompt and headless recipes");
   const resource = readFileSync(new URL("../../skills/aspire-terminals/references/resource-terminals.md", import.meta.url), "utf8")
     .replace(/\r\n/g, "\n")
-    .match(/```csharp\n([\s\S]*?)\n```/)[1].replace("worker.WithTerminal", "resource.WithTerminal");
+    .match(/```csharp\n([\s\S]*?)\n```/)[1];
+  assert.doesNotMatch(resource, /^[ \t]*#[ \t]*pragma[ \t]+warning\b/m,
+    "The documented Aspire 17 resource recipe must compile without suppression");
   const root = mkdtempSync(join(tmpdir(), "aspire-terminal-qualification-"));
   const restoreAndBuild = project => {
-    const sourceOverride = process.env.ASPIRE_TERMINAL_NUGET_SOURCE;
-    if (sourceOverride) {
-      writeFileSync(join(root, "NuGet.config"), sourceConfig(sourceOverride));
-    }
     const restoreArgs = ["restore", project, "--configfile", join(root, "NuGet.config")];
     restoreArgs.push("--verbosity", "minimal");
     execFileSync("dotnet", restoreArgs, {
@@ -39,13 +37,18 @@ function main() {
   };
   try {
     cpSync(join(fixture, "app"), join(root, "app"), { recursive: true });
-    cpSync(join(fixture, "NuGet.config"), join(root, "NuGet.config"));
-    const source = readFileSync(join(root, "app/Program.cs"), "utf8");
-    const currentResource = resource
-      .replace(/^#pragma warning disable ASPIRETERMINAL001\n/m, "")
-      .replace(/^#pragma warning restore ASPIRETERMINAL001\n/m, "");
+    const config = join(root, "NuGet.config");
+    const sourceOverride = process.env.ASPIRE_TERMINAL_NUGET_SOURCE;
+    if (sourceOverride) {
+      writeFileSync(config, sourceConfig(sourceOverride));
+      console.log("Using ASPIRE_TERMINAL_NUGET_SOURCE instead of the checked-in NuGet feeds.");
+    } else {
+      cpSync(join(fixture, "NuGet.config"), config);
+    }
+    const source = readFileSync(join(root, "app/Program.cs"), "utf8")
+      .replace("builder.Build().Run();", "var worker = resource;\nbuilder.Build().Run();");
     writeFileSync(join(root, "app/Program.cs"),
-      source.replace("builder.Build().Run();", `${currentResource}\n${recipes.join("\n\n")}\n\nbuilder.Build().Run();`));
+      source.replace("builder.Build().Run();", `${resource}\n${recipes.join("\n\n")}\n\nbuilder.Build().Run();`));
     restoreAndBuild(join(root, "app/AppHost.csproj"));
     cpSync(join(fixture, "app"), join(root, "legacy"), { recursive: true });
     const project = readFileSync(join(root, "legacy/AppHost.csproj"), "utf8")

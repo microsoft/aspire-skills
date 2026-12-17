@@ -224,9 +224,10 @@ language-specific mappings.
   A declaration includes its existing fluent statement. Keep inline registrations
   inline and preserve existing diagnostic scopes; when required, add the new
   paired scope around the statement rather than extracting its creation call.
-  The `AddEFMigrations` overload selected for `IDotnetProgramResource` also requires
-  a paired `ASPIREPROJECTS001` suppression around that EF declaration; the legacy
-  overload did not. Include this compilation-required edit in the approval scope.
+  When the selected compiler reports `ASPIREPROJECTS001` for the
+  `IDotnetProgramResource` `AddEFMigrations` overload, include a paired suppression
+  around that declaration in the approval scope. Do not add it on versions that
+  no longer emit the diagnostic.
   Preserve existing `ASPIREBLAZOR001` scopes where the client/gateway calls need them.
 
 ### 4. Clean project references conservatively

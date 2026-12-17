@@ -36,8 +36,8 @@ stimuli:
   - name: aspireify-ts-fluent-resources-001
     prompt: >
       Use the aspireify skill before answering. Show a read-only TypeScript AppHost
-      example for ts-apphost/apphost.mts with Postgres database `appdb`, Redis
-      `cache`, API project `../Api/Api.csproj`, and Vite frontend `../web`. Wire the
+      example for our Aspire 17 ts-apphost/apphost.mts with Postgres database
+      `appdb`, Redis `cache`, API project `../Api/Api.csproj`, and Vite frontend `../web`. Wire the
       API to both dependencies, wait for the database, and pass the API's http
       endpoint reference directly to the frontend's VITE_API_URL environment
       variable. Include builder creation and run.
@@ -54,9 +54,9 @@ stimuli:
       max_agent_duration: 150s
     environment:
       files:
-        - src: ../../../evals/ts-apphost/apphost.mts
+        - src: ../../../evals/ts-apphost-17/apphost.mts
           dest: ts-apphost/apphost.mts
-        - src: ../../../evals/ts-apphost/aspire.config.json
+        - src: ../../../evals/ts-apphost-17/aspire.config.json
           dest: ts-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -65,15 +65,16 @@ stimuli:
           scoring: binary
           prompt: >
             Does the example declare Postgres, Redis, API, and Vite resources as
-            fluent chains, wire the API to both dependencies, wait for the
-            database, pass the API's http endpoint (api.getEndpoint('http'),
-            awaited or not) to the frontend's VITE_API_URL, and await
+            fluent chains, register the API with addDotnetProject, wire the API
+            to both dependencies, wait for the database, pass the API's http
+            endpoint (api.getEndpoint('http'), awaited or not) to the frontend's
+            VITE_API_URL, and await
             createBuilder() and builder.build().run()? Accept either awaiting the
             whole chain (for example
-            `const api = await builder.addProject(...).withReference(db)`) or
+            `const api = await builder.addDotnetProject(...).withReference(db)`) or
             chaining without await. Fail only if it parenthesizes an awaited
             resource to continue chaining, such as
-            `(await builder.addProject(...)).withReference(db)`, or omits a
+            `(await builder.addDotnetProject(...)).withReference(db)`, or omits a
             required element.
       - type: prompt
         name: explains-promise-fluent-types-and-async-boundaries

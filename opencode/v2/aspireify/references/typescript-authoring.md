@@ -109,8 +109,8 @@ Two declaration forms are valid:
 
 | Form | Example | When |
 |------|---------|------|
-| **Await the whole chain (default)** | `const api = await builder.addProject(...).withReference(db);` | Every SDK version. Each declaration completes, and errors surface, at that line |
-| Chain without `await` | `const api = builder.addProject(...).withReference(db);` | Aspire 13.3+ generated SDKs only |
+| **Await the whole chain (default)** | `const api = await builder.addDotnetProject(...).withReference(db);` | Each declaration completes, and errors surface, at that line |
+| Chain without `await` | `const api = builder.addDotnetProject(...).withReference(db);` | Aspire 13.3+ generated SDKs only, using the registration method supported by the selected SDK |
 
 Default to awaiting the whole chain, as in the skeleton above. Never parenthesize an
 `await` to keep chaining — `(await builder.addViteApp(...)).withReference(api)` is

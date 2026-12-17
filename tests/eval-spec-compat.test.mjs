@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { parse } from "yaml";
@@ -162,7 +162,10 @@ test("shared AppHost fixtures keep separate 13.x history and 17.0 current baseli
   ));
 
   assert.match(csharp17, /Aspire\.AppHost\.Sdk" Version="17\.0\.0"/);
-  assert.match(serviceDefaults17, /Aspire\.ServiceDefaults" Version="17\.0\.0"/);
+  assert.match(csharp17, /Aspire\.Hosting\.PostgreSQL" Version="17\.0\.0"/);
+  assert.match(csharp17, /Aspire\.Hosting\.Redis" Version="17\.0\.0"/);
+  assert.match(serviceDefaults17, /<IsAspireSharedProject>true<\/IsAspireSharedProject>/);
+  assert.doesNotMatch(serviceDefaults17, /PackageReference Include="Aspire\.ServiceDefaults"/);
   assert.deepEqual(ts17.packages, {
     "Aspire.Hosting.Dotnet": "17.0.0",
     "Aspire.Hosting.JavaScript": "17.0.0",
@@ -249,12 +252,16 @@ test("remaining shared-fixture evals use 17.0 baselines except explicit historic
     return stimulus.environment.files.map(file => file.src);
   };
   const assertFixture = (spec, evaluation, names, expectedPath) => {
+    const specDirectory = join(root, "skills", spec, "evals");
+    const expectedRoot = resolve(root, expectedPath);
     for (const name of names) {
       const sources = sourcesFor(evaluation, name);
       assert.ok(sources.length > 0, `${name} should include fixture files`);
-      assert.ok(sources.every(source => source.includes(expectedPath)), `${spec}: ${name}`);
       for (const source of sources) {
-        assert.ok(existsSync(resolve(join(root, "skills", spec, "evals"), source)), `Missing fixture: ${source}`);
+        const path = resolve(specDirectory, source);
+        assert.ok(path === expectedRoot || path.startsWith(`${expectedRoot}${sep}`),
+          `${spec}: ${name} should use ${expectedPath}, not ${source}`);
+        assert.ok(existsSync(path), `Missing fixture: ${source}`);
       }
     }
   };
@@ -290,6 +297,7 @@ test("remaining shared-fixture evals use 17.0 baselines except explicit historic
     "aspireify-stale-bind-mount-001",
   ], "evals/csharp-apphost-17/");
   assertFixture(authoringSpec, authoring, [
+    "aspireify-ts-fluent-resources-001",
     "aspireify-modules-001",
     "aspireify-unified-env-001",
     "aspireify-ts-001",

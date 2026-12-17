@@ -83,7 +83,7 @@ stimuli:
   - name: project-v2-qualified-17-0-edit
     prompt: |
       Use the Project v2 migration skill. I approve only migrating api in
-      app/Migration.AppHost/AppHost.csproj: replace AddProject("api", "../Migration.Api/Migration.Api.csproj") with
+      app/Migration.AppHost/Program.cs: replace AddProject("api", "../Migration.Api/Migration.Api.csproj") with
       AddDotnetProject("api", "../Migration.Api/Migration.Api.csproj"). The resolved
       Aspire.Hosting.AppHost and Aspire.Hosting.Dotnet packages are both 17.0.0.
       Keep the already-present Dotnet package at 17.0.0 and remove only api's

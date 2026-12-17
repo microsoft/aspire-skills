@@ -15,7 +15,7 @@ node --test tests/terminal-skill.test.mjs tests/router-eval-contract.test.mjs te
 
 Compile the actual documentation examples (downloads real packages to the normal
 NuGet cache, creates and removes a fixture in the system temporary directory).
-Aspire CLI 17.0.1 must be installed and available on `PATH`:
+Use an Aspire CLI bundle compatible with the fixture's pinned 17.0.1 packages:
 
 ```sh
 node evals/terminals/qualify-examples.mjs
@@ -24,7 +24,7 @@ node evals/terminals/qualify-examples.mjs
 The fixture pins Aspire 17.0.1 and restores from the dnceng `dotnet-public` Azure
 Artifacts mirror (preserving the `dotnet9` preview feed). If the mirror's
 redirected package download host is unreachable, `ASPIRE_TERMINAL_NUGET_SOURCE`
-can temporarily override the restore source for diagnosis. It compiles the resource,
+can temporarily replace both configured feeds for diagnosis. The script compiles the resource,
 dock/manual-prompt/Work-prompt/headless recipes. It also compiles the resource
 recipe against the legacy 13.5.3 package to retain the supported 13.x compatibility
 check. Resource `WithTerminal` no longer requires `ASPIRETERMINAL001` suppression
@@ -52,7 +52,7 @@ version and must not be run as a service.
 
 ## Previous 13.6 runtime qualification
 
-On macOS, the four AppHost recipes compiled against that real 13.6 hosting build.
+On macOS, the four AppHost recipes compiled against `13.6.0-preview.1.26474.10`.
 An isolated disposable fixture, started/stopped via Aspire CLI
 `14.0.0-preview.1.26473.9`, additionally exercised:
 

@@ -58,7 +58,7 @@
     },
     {
       "name": "aspire-project-v2-migration",
-      "version": "sha512-fed15bffed45cc6204e1dd79fe9c8bddb461b121b27f176fc1a94eb4e1f8a5ab1181aa399d2799c5bcb0a814a035e393056bdfa2bb065f4a3540eb351c808630",
+      "version": "sha512-636bbd1ad98bd0d1fab1d9fc1011b0802cf082d0fea6967551c6e9b03157ab39206bb11e89894d04bff1f65b32e8343ca3bed8ccbe460fe1d344ac4b970b1bc3",
       "files": [
         "aspire-project-v2-migration.md",
         "references/compatibility-and-validation.md",
@@ -78,7 +78,7 @@
     },
     {
       "name": "aspireify",
-      "version": "sha512-078c8311f597de2d71bc90296af8c596876ec2a3cc36d89a1d5f01c9e0285ebc58f6a349633339efa595bfbc40bd727e7a0261a6577cfc85eeaac83d618a6871",
+      "version": "sha512-05618bfe581b65450b9b3c6056240d91eb11b6bd23f05d886c12b5777530a4f1518457c98cb2e7bb9354b4aa7bdb53e2540d6396ba8bae0e6446e7c440c72314",
       "files": [
         "aspireify.md",
         "references/apphost-wiring.md",

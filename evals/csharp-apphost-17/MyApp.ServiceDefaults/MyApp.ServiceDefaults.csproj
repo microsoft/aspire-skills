@@ -1,8 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <IsAspireSharedProject>true</IsAspireSharedProject>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="Aspire.ServiceDefaults" Version="17.0.0" />
-  </ItemGroup>
 </Project>

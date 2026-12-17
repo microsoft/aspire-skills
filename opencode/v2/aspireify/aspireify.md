@@ -334,8 +334,8 @@ the legacy call.
 ## ServiceDefaults Wiring
 
 Each project should call `builder.AddServiceDefaults();` to opt into OpenTelemetry,
-health checks, and service discovery. Add the `Aspire.ServiceDefaults` project
-reference (or NuGet for non-monorepo). See
+health checks, and service discovery. Reference the repository's shared
+ServiceDefaults project or its existing shared package. See
 [references/service-defaults.md](references/service-defaults.md).
 
 ServiceDefaults also adds standard HTTP resilience, including retries, to every
@@ -347,7 +347,7 @@ APIs and override resilience for that client only; see
 
 ```csharp
 // Public-facing API. Mark "admin" endpoint as not-for-consumers.
-var api = builder.AddProject<Projects.Api>("api")
+var api = builder.AddDotnetProject("api", "../Api/Api.csproj")
     .WithExternalHttpEndpoints()
     .WithEndpoint("admin", e => e.ExcludeReferenceEndpoint = true);
 

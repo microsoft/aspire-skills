@@ -76,6 +76,10 @@ package use the same release family. Do not mix incompatible package versions.
 | Existing .NET project by path | In Aspire 17+, use `AddDotnetProject` from the stable `Aspire.Hosting.Dotnet` package. For 13.6 development builds, verify the exact resolved package/API; a source snapshot or CLI version does not prove package availability. |
 | Dev tunnel region | Use normalized names such as `DevTunnelRegion.UKSouth` and `SoutheastAsia`. |
 
+Examples that use `AddCSharpApp` or `addCSharpApp` show the legacy registration
+shape. For Aspire 17, use `AddDotnetProject` or `addDotnetProject` with the
+actual `.csproj` path and the matching `Aspire.Hosting.Dotnet` package.
+
 For all 13.5 breaking changes and patch caveats, see
 [aspire-13-5-breaking-changes.md](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire/references/aspire-13-5-breaking-changes.md).
 

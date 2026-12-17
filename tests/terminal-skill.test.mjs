@@ -47,13 +47,21 @@ test("published examples satisfy fixture edit contracts with version-scoped warn
     .match(/```csharp\n([\s\S]*?)\n```/)[1].replace("worker.WithTerminal", "resource.WithTerminal");
   assert.doesNotMatch(resource, /#pragma warning/);
   assertTerminalEdit(candidate(resource), diff, "resource");
-  const resourceFor136 = `#pragma warning disable ASPIRETERMINAL001\n${resource}\n#pragma warning restore ASPIRETERMINAL001`;
-  assertTerminalEdit(candidate(resourceFor136), diff, "resource");
   const fluent = base.replace(
     'var resource = builder.AddExecutable("worker", "dotnet", builder.AppHostDirectory, toolPath);',
-    '#pragma warning disable ASPIRETERMINAL001\nvar resource = builder.AddExecutable("worker", "dotnet", builder.AppHostDirectory, toolPath)\n    .WithTerminal();\n#pragma warning restore ASPIRETERMINAL001'
+    'var resource = builder.AddExecutable("worker", "dotnet", builder.AppHostDirectory, toolPath)\n    .WithTerminal();'
   );
   assertTerminalEdit(fluent, diff, "resource");
+});
+
+test("resource edits on Aspire 17 reject warning pragmas", () => {
+  for (const recipe of [
+    "#pragma warning disable\nresource.WithTerminal();",
+    "#pragma warning disable ASPIRETERMINAL001\nresource.WithTerminal();",
+    "#pragma warning disable ASPIRETERMINAL001\nresource.WithTerminal();\n#pragma warning restore ASPIRETERMINAL001"
+  ]) {
+    assert.throws(() => assertTerminalEdit(candidate(recipe), diff, "resource"), /does not need warning pragmas/);
+  }
 });
 
 test("edit grading rejects prose, unrelated edits and dangerous lifetime mutations", () => {

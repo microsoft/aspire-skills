@@ -39,7 +39,7 @@ Shared fixtures live at the **repo-root** `evals/` directory and are referenced 
 ```
 evals/
 ├── csharp-apphost/      # Aspire 13.5.3 C# baseline, retained for historical-version tests
-├── csharp-apphost-17/   # Aspire 17.0.0 C# AppHost baseline
+├── csharp-apphost-17/   # C# AppHost upgraded to 17.0.0, retaining the legacy SDK shape
 ├── ts-apphost/          # Aspire 13.5.3 TypeScript baseline, retained for historical-version tests
 ├── ts-apphost-17/       # Aspire 17.0.0 TypeScript AppHost with current .NET project registration
 ├── go-apphost/          # Go AppHost shaped like aspire-go-starter (apphost.go + aspire.config.json + go.mod; no api/ service or generated .aspire/modules/)
@@ -49,6 +49,10 @@ evals/
 ├── terminals/           # Terminal authoring fixtures, captured-edit checks and example compilation
 └── version-preservation/ # C# external-package AppHost: 13.6.0 history and 17.0.0 current baseline
 ```
+
+The C# baseline retains the legacy SDK and `AddProject<T>` deliberately to
+represent an upgraded AppHost, not the recommended registration style for new
+Aspire 17 projects. Its ServiceDefaults project is a lightweight fixture stub.
 
 `version-preservation/csharp-apphost-17/` is distinct from the common TypeScript
 AppHost: it tests a C# AppHost whose AppHost, Redis, and Docker hosting packages

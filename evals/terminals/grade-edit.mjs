@@ -17,6 +17,8 @@ export function assertTerminalEdit(source, diff, mode) {
   if (mode === "resource") {
     assert.match(code, /(?:resource|builder\.AddExecutable\("worker",\s*"dotnet",\s*builder\.AppHostDirectory,\s*toolPath\))\s*\.WithTerminal\(/);
     assert.doesNotMatch(code, /CreateTerminal|TerminalPlacement/);
+    assert.doesNotMatch(code, /^[ \t]*#[ \t]*pragma[ \t]+warning\b/m,
+      "The Aspire 17 resource terminal fixture does not need warning pragmas");
     return;
   }
   assert.match(code, /#pragma warning disable ASPIRETERMINAL001/);
