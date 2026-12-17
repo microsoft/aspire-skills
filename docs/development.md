@@ -73,11 +73,13 @@ reusable workflows:
   `package.json`, the catalog scripts, `ci.yml`, or the catalog workflow.
 - **Skill Lint** validates skills and eval specs on pushes and on PRs that
   change `SKILL.md`, a `.yaml` file, `ci.yml`, or the lint workflow.
-- **Skill Eval** runs the model-backed `ci-gate` evals on pushes and on PRs
-  that change `SKILL.md`, `eval.yaml`, `.vally.yaml`, the eval workflow, or
-  eval grading and redaction helpers. Each skill the change touches gets its
-  own job and check, such as `Skill Eval / aspire-init`, so "Re-run failed
-  jobs" retries only the skills that failed.
+- **Skill Eval** runs the model-backed `ci-gate` evals on pushes and on
+  same-repository, non-Dependabot PRs that change any file under `skills/`,
+  `.vally.yaml`, the eval workflow, or the eval grading, results-check, or
+  redaction helpers. Each changed skill that has eval specs gets its own job
+  and check, such as `Skill Eval / aspire-init`, so "Re-run failed jobs"
+  retries only the skills that failed. A change to only the eval workflow or
+  its helpers runs a router smoke eval instead.
 
 The **Detect required checks** job logs a notice for each check it skips.
 **Final Results** always runs and fails unless every check the run needed

@@ -95,7 +95,7 @@ owner, so the evaluation still measures owner selection and router handoff rathe
 than parroting a requested skill name. Negative cases omit it.
 
 The router spec deliberately uses `gpt-5.6-sol` instead of the legacy capability
-specs' `gpt-5-mini` executor so single-trial PR gates can enforce owner activation
+specs' `gpt-5-mini` executor so single-trial CI gates (PRs and pushes) can enforce owner activation
 without naming the owner in prompts. This increases router-suite cost, but avoids
 weakening policy checks to accommodate small-model routing variance.
 The terminal suite uses the same executor for exact experimental APIs and real
@@ -164,7 +164,7 @@ vally experiment run skill-lift.experiment.yaml --dry-run
 vally experiment run skill-lift.experiment.yaml --output-dir ./results
 ```
 
-The `with-skills` − `no-skills` pass-rate delta is the measured lift. The experiment is **informational, never a gate**: the no-skills baseline is *expected* to fail grading, so `vally experiment run` exits non-zero by design. The PR gate in `skill-eval.yml` discovers the changed skill specs and runs their p0 + p1 stimuli directly; CI runs the experiment weekly via [`skill-experiment.yml`](../.github/workflows/skill-experiment.yml).
+The `with-skills` − `no-skills` pass-rate delta is the measured lift. The experiment is **informational, never a gate**: the no-skills baseline is *expected* to fail grading, so `vally experiment run` exits non-zero by design. The CI gate in `skill-eval.yml` (PRs and pushes) discovers the changed skills and runs their specs' p0 + p1 stimuli directly; CI runs the experiment weekly via [`skill-experiment.yml`](../.github/workflows/skill-experiment.yml).
 
 ## Quick commands
 
@@ -177,7 +177,7 @@ The `with-skills` − `no-skills` pass-rate delta is the measured lift. The expe
 | Run one stimulus by tag | `vally eval --eval-spec skills/aspire/evals/eval.yaml --tag area=routing` |
 | Run the skill-lift baseline experiment | `vally experiment run skill-lift.experiment.yaml --output-dir ./results` |
 | Plan the experiment (no model calls) | `vally experiment run skill-lift.experiment.yaml --dry-run` |
-| Save PR-gate results for one spec | `vally eval --eval-spec skills/<skill>/evals/eval.yaml --tag priority=p0,p1 --output-dir ./results` |
+| Save CI-gate results for one spec | `vally eval --eval-spec skills/<skill>/evals/eval.yaml --tag priority=p0,p1 --output-dir ./results` |
 | Emit JUnit XML for the all-skill p0 + p1 suite | `vally eval --suite ci-gate --junit --output-dir ./results` |
 | Browse results in the dashboard | `vally serve ./results` |
 | Persist runs to a SQLite store | `vally ingest ./results --store ./vally.sqlite` |
@@ -186,10 +186,10 @@ The `with-skills` − `no-skills` pass-rate delta is the measured lift. The expe
 | Execute agents without grading (not a dry run) | `vally eval --eval-spec skills/<skill>/evals/eval.yaml --skip-grade` |
 | Validate actual Project v2 source edits | See the [migration fixture guide](./project-v2-migration/README.md#source-and-approval-gates) |
 
-The skill-tag command selects tests by `tags.skill`. The PR workflow instead
+The skill-tag command selects tests by `tags.skill`. The CI gate workflow instead
 selects all root and nested eval specs in the changed skill's directory and sets
 `--workers 1` and a per-skill `--output-dir`, so this command is not an exact
-reproduction of the PR gate.
+reproduction of the CI gate.
 
 ## Key flags
 
@@ -349,10 +349,10 @@ suites:
       priority: [p0, p1, p2]
 ```
 
-The PR gate and main nightly suite use `vally eval --require-pass` so failed
+The CI gate (PRs and pushes) and main nightly suite use `vally eval --require-pass` so failed
 evaluations, including authentication errors, fail their gated run. Because `--suite`
-cannot be combined with explicit `-e` specs, the PR workflow discovers changed skill
-specs and applies the `ci-gate`-equivalent `priority=p0,p1` filter only to them. PR
+cannot be combined with explicit `-e` specs, the CI gate discovers the changed skills
+and runs their specs with the `ci-gate`-equivalent `priority=p0,p1` filter. CI gate
 evaluations override the run count to one and allow two bounded retries so transient
 executor timeouts and rate limits can recover; Vally intentionally disables those
 retries for multi-trial plans. The comprehensive `nightly` suite keeps each spec's
@@ -379,18 +379,18 @@ permissions:
 
 ### Vally authentication compatibility
 
-Use `COPILOT_GITHUB_TOKEN: ${{ github.token }}` rather than exposing a `GITHUB_TOKEN` environment variable to Vally. Vally 0.16.0's LLM grader passes `GITHUB_TOKEN` (or `GITHUB_COPILOT_API_TOKEN`) through the SDK's explicit `gitHubToken` option. That option is for user tokens; installation tokens must use [runtime environment authentication](https://github.com/github/copilot-sdk/blob/main/docs/auth/server-to-server-tokens.md). Evaluation steps unset those overrides and `GH_TOKEN` before launching Vally. The separate skill-selection step still uses `GH_TOKEN` to list PR files through the paginated pull request files API (`gh api .../pulls/<number>/files`).
+Use `COPILOT_GITHUB_TOKEN: ${{ github.token }}` rather than exposing a `GITHUB_TOKEN` environment variable to Vally. Vally 0.16.0's LLM grader passes `GITHUB_TOKEN` (or `GITHUB_COPILOT_API_TOKEN`) through the SDK's explicit `gitHubToken` option. That option is for user tokens; installation tokens must use [runtime environment authentication](https://github.com/github/copilot-sdk/blob/main/docs/auth/server-to-server-tokens.md). Evaluation steps unset those overrides and `GH_TOKEN` before launching Vally. The separate skill-selection step needs no token: it lists changed files with `git diff --no-renames` over the same range as CI change detection, so a file moved out of a skill still selects that skill.
 
 The workflows pin Vally 0.16.0 and its matching Copilot runtime 1.0.80, install them with npm lifecycle scripts disabled, and retain commit-SHA-pinned Actions. When updating these versions, exercise both the agent executor and the LLM judge; a successful CLI version check alone does not prove authentication works.
 
 ### Maintainer rollout and billing
 
 1. Confirm the organization's **Copilot CLI > Allow use of Copilot CLI billed to the organization** policy is enabled. See [Using Copilot CLI in GitHub Actions with GITHUB_TOKEN](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli-in-actions).
-2. Confirm organization-level spending controls before enabling or merging the migration. These workflows retain their automatic PR, push, scheduled, and manual triggers; there is no new repository opt-in. The CI gate evaluates the changed skills on every same-repository PR and every push to `main`, `dev` and `release/**`, and a branch-creating push (for example cutting a release branch) evaluates every skill with eval specs. **User-level Copilot budgets do not apply to organization-billed requests.** Use organization usage monitoring and cost-center budgets, and review the existing eval run counts and concurrency. This change does not introduce a hard AI-credit cap.
+2. Confirm organization-level spending controls before enabling or merging the migration. There is no new repository opt-in, but this migration adds a new trigger: the CI gate now also evaluates on pushes, not only on PRs. The nightly and experiment workflows keep their scheduled and manual triggers. The CI gate evaluates the changed skills on every same-repository PR and every push to `main`, `dev` and `release/**`, and a branch-creating push (for example cutting a release branch) evaluates every skill with eval specs. **User-level Copilot budgets do not apply to organization-billed requests.** Use organization usage monitoring and cost-center budgets, and review the existing eval run counts and concurrency. This change does not introduce a hard AI-credit cap.
 3. Run a same-repository PR evaluation containing an LLM-graded stimulus, then exercise the nightly and baseline paths. Confirm successful model execution and grading, organization billing attribution, and redacted artifacts. A workflow version check or local offline test cannot verify organization policy or Actions-token authorization.
 4. After successful rollout, remove the obsolete `COPILOT_GITHUB_TOKEN` secret and revoke its underlying PAT if no other consumer needs it. Removing a secret alone does not revoke a token. These workflows never fall back to that PAT.
 
-Missing organization policy, permission, or runtime support is an authentication failure, not a successful soft-skip. The PR gate and nightly suite fail on evaluation errors; the baseline retains its existing informational behavior. `skill-lint.yml` remains independent of Copilot model access.
+Missing organization policy, permission, or runtime support is an authentication failure, not a successful soft-skip. The CI gate (PRs and pushes) and nightly suite fail on evaluation errors; the baseline retains its existing informational behavior. `skill-lint.yml` remains independent of Copilot model access.
 
 ### Trust boundary and published results
 
