@@ -1,3 +1,5 @@
+// Extension: aspireify
+//
 // Aspireify Step 3 canvas: present the proposed AppHost plan and return the
 // user's confirmation. Discovery, proposal logic, wiring, and validation remain
 // in the Aspireify skill.
@@ -627,6 +629,17 @@ function uniqueResourceByName(resources, name) {
     return matches.length === 1 ? matches[0] : null;
 }
 
+function ambiguousEndpointError(resources, from, to) {
+    const names = [...new Set([from, to].filter(
+        (name) => name && resources.filter((resource) => resource.name === name).length > 1,
+    ))];
+    if (!names.length) return "";
+    if (names.length === 1) {
+        return `More than one resource is named "${names[0]}". Give each resource a unique name before saving this connection.`;
+    }
+    return `More than one resource uses the names "${names[0]}" and "${names[1]}". Give each resource a unique name before saving this connection.`;
+}
+
 function proposalEdgeKeyForResources(edge, resources) {
     const fromId = edge.fromId || uniqueResourceByName(resources, edge.from)?.id || edge.from;
     const toId = edge.toId || uniqueResourceByName(resources, edge.to)?.id || edge.to;
@@ -857,7 +870,62 @@ function validateProposalDetails(proposal) {
             issues.push(`Connection "${edge.from}" cannot target itself.`);
         }
     }
+    issues.push(...parentRelationshipIssues(included, proposal.edges, resourceIssues));
     return { issues, resourceIssues };
+}
+
+// Confirmation keeps every edge between included resources, so a child with
+// several parents or a parent cycle would reach the AppHost as written. Block both.
+function parentRelationshipIssues(included, edges, resourceIssues) {
+    const byId = new Map(included.map((resource) => [resource.id, resource]));
+    const byName = new Map(included.map((resource) => [resource.name, resource]));
+    const resolve = (id, name) => (id ? byId.get(id) : byName.get(name));
+    const parentsOf = new Map();
+    for (const edge of edges) {
+        if (edge.kind !== "parent") continue;
+        const child = resolve(edge.fromId, edge.from);
+        const parent = resolve(edge.toId, edge.to);
+        if (!child || !parent || child === parent) continue;
+        if (!parentsOf.has(child.id)) parentsOf.set(child.id, new Map());
+        parentsOf.get(child.id).set(parent.id, parent);
+    }
+    const issues = [];
+    const flag = (resource, message) => {
+        (resourceIssues[resource.id] ??= []).push(message);
+    };
+    const parentOf = new Map();
+    for (const [childId, parents] of parentsOf) {
+        if (parents.size > 1) {
+            const child = byId.get(childId);
+            const names = [...parents.values()].map((parent) => `"${parent.name}"`).join(", ");
+            const message = `Has more than one parent (${names}); keep one.`;
+            flag(child, message);
+            issues.push(`Resource "${child.name}": ${message}`);
+        } else {
+            parentOf.set(childId, [...parents.keys()][0]);
+        }
+    }
+    const settled = new Set();
+    for (const start of parentOf.keys()) {
+        const path = [];
+        let current = start;
+        while (parentOf.has(current) && !settled.has(current) && !path.includes(current)) {
+            path.push(current);
+            current = parentOf.get(current);
+        }
+        if (path.includes(current)) {
+            const cycle = path.slice(path.indexOf(current)).map((id) => byId.get(id));
+            const message = "Parent connections form a cycle; remove one of them.";
+            for (const resource of cycle) flag(resource, message);
+            issues.push(
+                `Parent connections form a cycle: ${[...cycle, cycle[0]]
+                    .map((resource) => `"${resource.name}"`)
+                    .join(" → ")}.`,
+            );
+        }
+        for (const id of path) settled.add(id);
+    }
+    return issues;
 }
 
 function validateProposal(proposal) {
@@ -982,6 +1050,8 @@ function proposalForClient(proposal) {
                 ...edge
             }) => ({
                 ...edge,
+                fromId,
+                toId,
                 origin: userAdded ? "user" : "generated",
                 edited: edgeDiffersFromGenerated({
                     ...edge,
@@ -2058,6 +2128,18 @@ async function handlePost(entry, path, body, response) {
         const fromResource = uniqueResourceByName(resources, nextFrom);
         const toResource = uniqueResourceByName(resources, nextTo);
         if (
+            ["reference", "waitFor", "parent"].includes(nextKind) &&
+            nextFrom !== nextTo &&
+            resourceNames.has(nextFrom) &&
+            resourceNames.has(nextTo) &&
+            (!fromResource || !toResource)
+        ) {
+            return sendJson(response, 409, {
+                ok: false,
+                error: ambiguousEndpointError(resources, nextFrom, nextTo),
+            });
+        }
+        if (
             !resourceNames.has(nextFrom) ||
             !resourceNames.has(nextTo) ||
             !fromResource ||
@@ -2179,6 +2261,17 @@ async function handlePost(entry, path, body, response) {
             : "reference";
         const fromResource = uniqueResourceByName(resources, from);
         const toResource = uniqueResourceByName(resources, to);
+        if (
+            from !== to &&
+            resourceNames.has(from) &&
+            resourceNames.has(to) &&
+            (!fromResource || !toResource)
+        ) {
+            return sendJson(response, 409, {
+                ok: false,
+                error: ambiguousEndpointError(resources, from, to),
+            });
+        }
         if (
             !resourceNames.has(from) ||
             !resourceNames.has(to) ||
@@ -2358,7 +2451,7 @@ async function handleRequest(entry, request, response) {
     }
     if (
         request.method === "GET" &&
-        ["/app.js", "/styles.css", "/canvas-theme.css", "/canvas-icons.svg", "/resource-types.js", "/interaction-model.js"].includes(
+        ["/app.js", "/styles.css", "/canvas-theme.css", "/canvas-icons.svg", "/resource-types.js", "/interaction-model.js", "/connections-tree.js"].includes(
             url.pathname,
         )
     ) {
@@ -2451,7 +2544,7 @@ const SERVICE_SCHEMA = {
         type: {
             type: "string",
             description:
-                "Precise discovered service type label, such as .NET project, Vite SPA, Next.js, Python, or Docker Compose service.",
+                "Precise discovered service type label, such as .NET project, Vite SPA, Next.js, Python, Java, Rust, or Docker Compose service.",
         },
         framework: { type: "string" },
         exposesHttp: { type: "boolean" },
@@ -2816,7 +2909,7 @@ const aspireifyCanvas = createCanvas({
                                 type: {
                                     type: "string",
                                     description:
-                                        "Precise Aspire resource type label, such as .NET project, Vite SPA, Next.js, Postgres, Redis, or Container.",
+                                        "Precise Aspire resource type label, such as .NET project, Vite SPA, Next.js, Python, Java, Rust, Postgres, Redis, or Container.",
                                 },
                                 serviceId: {
                                     type: "string",

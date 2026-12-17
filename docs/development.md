@@ -10,12 +10,40 @@ Before opening a PR, run:
 
 ```powershell
 npm ci --ignore-scripts
-npm test
+npm run ci:local
 ```
+
+`ci:local` runs `npm test` and `npm run catalog:check` on Windows, macOS, and
+Linux, failing on any executed check failure. On Windows it also runs CI's
+detached Git symlink-placeholder checkout checks; other platforms explicitly
+skip that Windows-only check.
+
+When `gh aw` matches the compiler version pinned in the **Tests** workflow,
+the command compiles workflows with the same flags and rejects generated-file
+drift. Missing GitHub CLI, missing `gh aw`, or a different compiler version
+prints an explicit **skipped** notice with the reason. It does not install or
+upgrade tools. Extension detection and compiler execution errors fail rather
+than being treated as absence.
+
+The compiler runs in a disposable clone of committed `HEAD`, so `--purge`
+cannot overwrite local edits. Like `catalog:check`, it checks the committed
+tree, not staged, unstaged, or untracked edits; commit intended source and
+generated changes before checking parity. The clone sets
+`core.autocrlf=false` locally, so a global `core.autocrlf=true` cannot report
+false drift; your Git config is not changed. The temporary compiler clone and
+Windows placeholder worktree are removed afterward.
+
+This is a local reproduction, not the three-OS CI matrix. It does not install
+prerequisites, run model-billed evals, run `vally lint`, or reproduce other
+workflows such as release/publication checks. Browser-dependent tests still
+require `CHROME_BIN`; their skips remain visible in `npm test` output.
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for skill formatting and agent-host checks.
 Set `CHROME_BIN` to a Chromium executable when running `npm test` to include the
 AppHosts native-browser number-input regression; without it, that check is skipped.
+Provider tests that assert post-command refresh state must await initial stream
+delivery before executing the command; a later valid stream snapshot can clear
+the refresh error.
 Dev retains `CHANGELOG.md` and generated `opencode/` catalogs. Regenerate catalogs
 with `npm run catalog` after changing shipped skills, references, or assets,
 and commit them with the source changes. Run `npm run catalog:check` to check
@@ -29,12 +57,26 @@ synchronization step is needed.
 See [Shared canvas UI](canvas-ui.md) for token ownership, typography, icons,
 standalone packages, plugin mirrors, and visual review.
 
-The **Tests** workflow runs its three-OS matrix on PRs targeting main, dev, or
-release branches, and on pushes to main or dev. Release-branch pushes rely on PR
-checks instead of triggering a duplicate matrix.
+The **CI** workflow (`ci.yml`) runs on PRs into main, dev, or release branches,
+on pushes to those branches, and on merge-queue candidates. PRs into other
+branches, such as stacked PRs, get no CI run. Editing a PR's title or
+description doesn't start a run. Retargeting a PR to main, dev, or a release
+branch doesn't itself queue a run either. `Final Results` may already have a
+result from an earlier run, or may wait until you push a commit.
 
-The **OpenCode catalog check** runs on every PR, including stacked PRs, on
-main/dev/release pushes, and on merge-queue candidates.
+The first CI job decides which checks the run needs, then CI calls these
+reusable workflows:
+
+- **Tests** runs its three-OS matrix on every CI run.
+- **OpenCode catalogs** runs on every CI run.
+- **Skill Lint** validates skills and eval specs on pushes, merge-queue
+  candidates, and PRs that change `SKILL.md`, a `.yaml` file, `ci.yml`, or the
+  lint workflow.
+
+The **Detect required checks** job logs a notice for each check it skips.
+**Final Results** always runs and fails unless every check the run needed
+succeeded. Branch rulesets require only `Final Results`, so gating a new check
+means adding it to `ci.yml` and to `Final Results`, not to the ruleset.
 
 The **Release branch check** fails any PR into main unless its head is a
 `release/<version>` branch in this repository.

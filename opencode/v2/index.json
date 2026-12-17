@@ -36,7 +36,7 @@
     },
     {
       "name": "aspire-monitoring",
-      "version": "sha512-e246c0f1bfe0fcea7208ac60df0170416923e97683e8ae87f803a082fe9c87cf7386f683aea98ab84db1f7caf2d82dad31dc62be1b76c2d6b6baba008a741f12",
+      "version": "sha512-4aee6bbb771e1b051a9a475a567594938279a15e458d5ab985d2d869614a9bc86695095533d26187c20bf38c5b0cba6bd5191b798bd6db32baf7964fcde67b4e",
       "files": [
         "aspire-monitoring.md",
         "references/diagnostics-bridge.md",
@@ -78,7 +78,7 @@
     },
     {
       "name": "aspireify",
-      "version": "sha512-9f2cefd2cd63fb25306e527bab25979e352364fb9481756380654808921c18cbaf67a70f4a85576b7b3310512ebb0458b9c2cea7434c0537a3d33dc4441ce27d",
+      "version": "sha512-a6e9b833dad1e99f01ddbcdef7928c23a80d68b87727c93f5425e42240be6545a6deb4c209342317d4847b2bf6e4bee501b974a13d5085e4df216263c6821940",
       "files": [
         "aspireify.md",
         "references/apphost-wiring.md",
