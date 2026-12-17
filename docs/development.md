@@ -68,7 +68,9 @@ The first CI job decides which checks the run needs, then CI calls these
 reusable workflows:
 
 - **Tests** runs its three-OS matrix on every CI run.
-- **OpenCode catalogs** runs on every CI run.
+- **OpenCode catalogs** checks that the committed `opencode/` catalogs match
+  the skills on pushes and on PRs that change `skills/`, `opencode/`,
+  `package.json`, the catalog scripts, `ci.yml`, or the catalog workflow.
 - **Skill Lint** validates skills and eval specs on pushes and on PRs that
   change `SKILL.md`, a `.yaml` file, `ci.yml`, or the lint workflow.
 - **Skill Eval** runs the model-backed `ci-gate` evals on pushes and on PRs

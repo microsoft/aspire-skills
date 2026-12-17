@@ -29,6 +29,7 @@ jobs:
     name: Detect required checks
     runs-on: ubuntu-latest
     outputs:
+      run_catalogs: ${{ steps.detect.outputs.run_catalogs }}
       run_skill_lint: ${{ steps.detect.outputs.run_skill_lint }}
       run_skill_eval: ${{ steps.detect.outputs.run_skill_eval }}
     steps:
@@ -50,6 +51,7 @@ jobs:
           BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
           ACTOR: ${{ github.actor }}
         run: |
+          run_catalogs=true
           run_skill_lint=true
           run_skill_eval=true
           if [ "$EVENT_NAME" = pull_request ]; then
@@ -65,6 +67,16 @@ jobs:
               echo "::error::Could not compare the pull request base and head."
               exit "$status"
             }
+
+            # The catalog check regenerates opencode/ from skills/ with these
+            # scripts, so any of them can make the committed catalog stale.
+            if ! changed 'skills' 'opencode' 'package.json' \
+                'scripts/build-opencode-catalog.mjs' 'scripts/check-opencode-catalog.mjs' \
+                'scripts/release-catalog.mjs' 'scripts/release-git.mjs' \
+                '.github/workflows/ci.yml' '.github/workflows/catalog-check.yml'; then
+              run_catalogs=false
+              echo "::notice::No skill, catalog, or catalog tooling changes; skipping OpenCode catalogs."
+            fi
 
             if ! changed ':(glob)**/SKILL.md' ':(glob)**/*.yaml' '.vally.yaml' \
                 '.github/workflows/ci.yml' '.github/workflows/skill-lint.yml'; then
@@ -90,6 +102,7 @@ jobs:
               echo "::notice::Skill Eval makes organization-billed model requests and does not run for fork PRs or Dependabot; skipping Skill Eval."
             fi
           fi
+          echo "run_catalogs=$run_catalogs" >> "$GITHUB_OUTPUT"
           echo "run_skill_lint=$run_skill_lint" >> "$GITHUB_OUTPUT"
           echo "run_skill_eval=$run_skill_eval" >> "$GITHUB_OUTPUT"
 
@@ -99,6 +112,8 @@ jobs:
 
   catalogs:
     name: OpenCode catalogs
+    needs: changes
+    if: needs.changes.outputs.run_catalogs == 'true'
     uses: ./.github/workflows/catalog-check.yml
 
   skill-lint:
@@ -131,6 +146,7 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           TESTS_RESULT: ${{ needs.tests.result }}
+          RUN_CATALOGS: ${{ needs.changes.outputs.run_catalogs }}
           CATALOGS_RESULT: ${{ needs.catalogs.result }}
           RUN_SKILL_LINT: ${{ needs.changes.outputs.run_skill_lint }}
           SKILL_LINT_RESULT: ${{ needs.skill-lint.result }}
@@ -149,7 +165,7 @@ jobs:
             status=1
           }
           require "Detect required checks" true "$CHANGES_RESULT"
-          require "OpenCode catalogs" true "$CATALOGS_RESULT"
+          require "OpenCode catalogs" "$RUN_CATALOGS" "$CATALOGS_RESULT"
           require "Tests" true "$TESTS_RESULT"
           require "Skill Lint" "$RUN_SKILL_LINT" "$SKILL_LINT_RESULT"
           require "Skill Eval" "$RUN_SKILL_EVAL" "$SKILL_EVAL_RESULT"

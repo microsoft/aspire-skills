@@ -25,7 +25,6 @@ function runBash(script, cwd, env) {
 
 test("CI runs only for PRs into protected branches and calls each check only through ci.yml", () => {
   assert.deepEqual(ci.on.pull_request, { branches: ["main", "dev", "release/**"] });
-  assert.equal(ci.jobs.catalogs.if, undefined);
   for (const job of ["tests", "catalogs", "skill-lint", "skill-eval"]) {
     const callee = readWorkflow(ci.jobs[job].uses.replace("./.github/workflows/", ""));
     assert.deepEqual(Object.keys(callee.on), ["workflow_call"], job);
@@ -79,25 +78,36 @@ test("CI detects which checks each event needs", async t => {
     return detect({ EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: commit(path), ...sameRepo, ...env });
   };
 
-  for (const [path, runSkillLint, runSkillEval] of [
-    ["README.md", false, false],
-    ["skills/example/SKILL.md", true, true],
-    ["skills/example/evals/scenario/eval.yaml", true, true],
-    ["skills/example/evals/fixture.yaml", true, false],
-    [".vally.yaml", true, true],
-    [".github/workflows/skill-lint.yml", true, false],
-    [".github/workflows/ci.yml", true, false],
-    [".github/workflows/skill-eval.yml", false, true],
-    ["scripts/redact-eval-artifacts.mjs", false, true],
-    ["scripts/check-eval-results.mjs", false, true],
-    ["evals/grade-routing-entry.mjs", false, true],
-    ["evals/grade-external-handoff.mjs", false, true],
-    ["evals/external-dependencies-python/worker.py", false, true]
+  for (const [path, runCatalogs, runSkillLint, runSkillEval] of [
+    ["README.md", false, false, false],
+    ["skills/example/SKILL.md", true, true, true],
+    ["skills/example/evals/scenario/eval.yaml", true, true, true],
+    ["skills/example/evals/fixture.yaml", true, true, false],
+    ["skills/example/references/guide.md", true, false, false],
+    [".vally.yaml", false, true, true],
+    [".github/workflows/skill-lint.yml", false, true, false],
+    [".github/workflows/ci.yml", true, true, false],
+    [".github/workflows/skill-eval.yml", false, false, true],
+    ["scripts/redact-eval-artifacts.mjs", false, false, true],
+    ["scripts/check-eval-results.mjs", false, false, true],
+    ["evals/grade-routing-entry.mjs", false, false, true],
+    ["evals/grade-external-handoff.mjs", false, false, true],
+    ["evals/external-dependencies-python/worker.py", false, false, true],
+    ["opencode/v1/index.json", true, false, false],
+    ["package.json", true, false, false],
+    ["scripts/build-opencode-catalog.mjs", true, false, false],
+    ["scripts/check-opencode-catalog.mjs", true, false, false],
+    ["scripts/release-catalog.mjs", true, false, false],
+    ["scripts/release-git.mjs", true, false, false],
+    [".github/workflows/catalog-check.yml", true, false, false]
   ]) {
     await t.test(`PR changing ${path}`, () => {
       const result = pullRequest(path);
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.output, [`run_skill_lint=${runSkillLint}`, `run_skill_eval=${runSkillEval}`]);
+      assert.deepEqual(result.output, [
+        `run_catalogs=${runCatalogs}`, `run_skill_lint=${runSkillLint}`, `run_skill_eval=${runSkillEval}`
+      ]);
+      if (!runCatalogs) assert.match(result.stdout, /::notice::.*skipping OpenCode catalogs/);
       if (!runSkillLint) assert.match(result.stdout, /::notice::.*skipping Skill Lint/);
       if (!runSkillEval) assert.match(result.stdout, /::notice::.*skipping Skill Eval/);
     });
@@ -110,7 +120,7 @@ test("CI detects which checks each event needs", async t => {
     await t.test(`${name} skips Skill Eval`, () => {
       const result = pullRequest("skills/example/SKILL.md", env);
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.output, ["run_skill_lint=true", "run_skill_eval=false"]);
+      assert.deepEqual(result.output, ["run_catalogs=true", "run_skill_lint=true", "run_skill_eval=false"]);
       assert.match(result.stdout, /::notice::.*fork PRs or Dependabot; skipping Skill Eval/);
     });
   }
@@ -119,7 +129,7 @@ test("CI detects which checks each event needs", async t => {
     await t.test(`push to ${ref}`, () => {
       const result = detect({ EVENT_NAME: "push", GITHUB_REF: ref });
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.output, ["run_skill_lint=true", "run_skill_eval=true"]);
+      assert.deepEqual(result.output, ["run_catalogs=true", "run_skill_lint=true", "run_skill_eval=true"]);
       assert.doesNotMatch(result.stdout, /::notice::/);
     });
   }
@@ -141,7 +151,8 @@ test("CI detects which checks each event needs", async t => {
 
 test("Final Results passes only when every needed check succeeded", async t => {
   const passing = {
-    CHANGES_RESULT: "success", CATALOGS_RESULT: "success",
+    CHANGES_RESULT: "success",
+    RUN_CATALOGS: "false", CATALOGS_RESULT: "skipped",
     TESTS_RESULT: "success",
     RUN_SKILL_LINT: "false", SKILL_LINT_RESULT: "skipped",
     RUN_SKILL_EVAL: "false", SKILL_EVAL_RESULT: "skipped"
@@ -158,8 +169,11 @@ test("Final Results passes only when every needed check succeeded", async t => {
     ["tests failed", { TESTS_RESULT: "failure" }, 1],
     ["tests cancelled", { TESTS_RESULT: "cancelled" }, 1],
     ["tests skipped", { TESTS_RESULT: "skipped" }, 1],
-    ["catalogs failed", { CATALOGS_RESULT: "failure" }, 1],
-    ["detection failed with no outputs", { CHANGES_RESULT: "failure", RUN_SKILL_LINT: "", RUN_SKILL_EVAL: "" }, 1],
+    ["catalogs ran and passed", { RUN_CATALOGS: "true", CATALOGS_RESULT: "success" }, 0],
+    ["catalogs needed but failed", { RUN_CATALOGS: "true", CATALOGS_RESULT: "failure" }, 1],
+    ["catalogs needed but skipped", { RUN_CATALOGS: "true", CATALOGS_RESULT: "skipped" }, 1],
+    ["detection succeeded without the catalog output", { RUN_CATALOGS: "" }, 1],
+    ["detection failed with no outputs", { CHANGES_RESULT: "failure", RUN_CATALOGS: "", RUN_SKILL_LINT: "", RUN_SKILL_EVAL: "" }, 1],
     ["detection succeeded without outputs", { RUN_SKILL_LINT: "" }, 1],
     ["detection succeeded without the eval output", { RUN_SKILL_EVAL: "" }, 1],
     ["unneeded check failed", { RUN_SKILL_LINT: "false", SKILL_LINT_RESULT: "failure" }, 1],
