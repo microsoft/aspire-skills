@@ -51,7 +51,9 @@ Keep these points in mind:
 
 Use the selected AppHost on **every** proposed command. The optional positional
 argument of `otel logs`, `otel traces` and `otel spans` is a **resource name**,
-never a trace or span ID. All three commands support `--trace-id`; use a full
+never a trace or span ID. To isolate one replica, pass its
+`<resource>-<instance-id>` name (usually the replica's `name` in `aspire describe`);
+`--search` does not match instance IDs. All three commands support `--trace-id`; use a full
 32-hex-character trace ID, not the seven-character dashboard display prefix.
 `otel traces --trace-id` returns that whole trace and ignores resource, search and
 limit filters. Confirm flags with `aspire <command> --help` for the installed CLI.
@@ -62,7 +64,7 @@ aspire otel logs --trace-id <full-trace-id> --apphost <path> --format Json --lim
 aspire otel spans --trace-id <full-trace-id> --apphost <path> --format Json --limit 50 --non-interactive
 aspire otel logs inventory --trace-id <full-trace-id> --search "span-id:<full-span-id>" --apphost <path> --format Json --limit 50 --non-interactive
 aspire otel logs <worker-resource> --search "<message-id>" --apphost <path> --format Json --limit 50 --non-interactive
-aspire otel logs <api-resource> --search "<replica-name>" --apphost <path> --format Json --limit 50 --non-interactive
+aspire otel logs <api-resource>-<instance-id> --apphost <path> --format Json --limit 50 --non-interactive
 aspire otel logs api --search "severity:error" --apphost <path> --format Json --limit 50 --non-interactive
 aspire logs orders-db --search "connection timeout" --tail 200 --apphost <path> --non-interactive
 ```
