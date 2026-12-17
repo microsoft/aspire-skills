@@ -1,12 +1,7 @@
 name: Skill Lint
 
 on:
-  pull_request:
-    paths:
-      - "**/SKILL.md"
-      - "**/*.yaml"
-      - ".vally.yaml"
-      - ".github/workflows/skill-lint.yml"
+  workflow_call:
 
 permissions:
   contents: read
@@ -20,7 +15,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
@@ -36,17 +31,17 @@ jobs:
         run: vally lint skills
 
       - name: Validate eval specs
-        # Each skills/*/evals/eval.yaml uses the canonical vally schema.
+        # Root and nested eval.yaml files use the canonical vally schema.
         # `vally lint --eval-spec` checks shape, stimulus structure, grader
         # config, and resolves environment.files against the working dir.
         # Schema errors fail the check; existing warnings remain visible.
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          specs=(skills/*/evals/eval.yaml)
+          shopt -s globstar nullglob
+          specs=(skills/*/evals/**/eval.yaml)
           if [[ ${#specs[@]} -eq 0 ]]; then
-            echo "::error::No eval specs found under skills/*/evals/eval.yaml" >&2
+            echo "::error::No eval specs found under skills/*/evals/" >&2
             exit 1
           fi
           status=0

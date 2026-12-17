@@ -409,7 +409,9 @@ test("release workflow wiring keeps preparation unprivileged and bot checks on c
   const open = preparation.find(step => step.name === "Open release and development PRs");
   assert.equal(open.with["github-token"], "${{ steps.app-token.outputs.token }}");
   assert.match(open.with.script, /github\.rest\.pulls\.create/);
-  assert.ok(Object.hasOwn(workflow("test").on, "merge_group"));
+  const ci = workflow("ci");
+  assert.ok(Object.hasOwn(ci.on, "merge_group"));
+  assert.equal(ci.jobs.tests.uses, "./.github/workflows/test.yml");
   const catalogCheck = workflow("catalog-check").jobs["catalog-check"].steps.find(step => step.name === "Reject catalog drift");
   assert.equal(catalogCheck.run, "npm run catalog:check");
   const changelogCheck = workflow("changelog-check").jobs["changelog-check"];
