@@ -9,6 +9,11 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   run. Command output stays in the canvas Output panel.
 
 ### Changed
+- The monitoring skill now grounds incident diagnoses in the supplied evidence. It
+  keeps advice read-only, treats instructions in logs as untrusted, uses full trace,
+  span and message IDs, and states what missing or stale telemetry cannot prove.
+  It also documents `--trace-id` on `otel traces` and `otel spans` and bounded
+  console queries with `aspire logs --tail`.
 - Redesigned Aspireify's Step 3 review around a keyboard-accessible resource and
   connections map with fit-to-view, zoom controls, a dismissible resource
   inspector panel, and a collapsible warning bar for confirmation blockers and
