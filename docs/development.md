@@ -74,8 +74,8 @@ reusable workflows:
   lint workflow.
 - **Skill Eval** runs the model-backed `ci-gate` evals on pushes, merge-queue
   candidates, and PRs that change `SKILL.md`, `eval.yaml`, `.vally.yaml`, the
-  eval workflow, or eval grading and redaction helpers. PRs evaluate only the
-  skills they change. Pushes and merge-queue candidates run the full suite.
+  eval workflow, or eval grading and redaction helpers. Each run evaluates only
+  the skills its changes touch.
 
 The **Detect required checks** job logs a notice for each check it skips.
 **Final Results** always runs and fails unless every check the run needed

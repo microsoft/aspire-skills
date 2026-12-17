@@ -419,22 +419,53 @@ test("a PR whose diff exceeds GitHub's 20,000-line limit still selects its chang
     "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
 });
 
-for (const event of ["push", "merge_group"]) {
-  test(`${event}: Skill Eval runs the full ci-gate suite without querying a PR`, t => {
-    const root = mkdtempSync(join(tmpdir(), "aspire-ci-full-selection-"));
-    t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
-    const output = join(root, "outputs");
-    const script = getStepRun(readWorkflow("skill-eval.yml"), "Determine changed skill eval specs")
-      .replaceAll("${{ github.event.pull_request.number }}", "")
-      .replaceAll("${{ github.repository }}", "microsoft/aspire-skills");
+test("pushes and merge-queue candidates evaluate only the skills their diff changes", async t => {
+  const root = mkdtempSync(join(tmpdir(), "aspire-ci-diff-selection-"));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const commit = path => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), "fixture\n");
+    git("add", "--", path);
+    git("-c", "user.name=CI Test", "-c", "user.email=ci@example.test",
+      "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", path);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "--quiet");
+  git("config", "core.autocrlf", "false");
+  commit("skills/aspire/evals/eval.yaml");
+  const base = commit("skills/aspire-init/evals/eval.yaml");
+  const head = commit("skills/aspire-init/SKILL.md");
+  const script = getStepRun(readWorkflow("skill-eval.yml"), "Determine changed skill eval specs")
+    .replaceAll("${{ github.event.pull_request.number }}", "")
+    .replaceAll("${{ github.repository }}", "microsoft/aspire-skills");
+  const select = env => {
+    const output = join(root, "..", `${basename(root)}-outputs`);
+    writeFileSync(output, "");
+    t.after(() => rmSync(output, { force: true }));
     const result = runBash(`gh() { echo "unexpected gh invocation: $*" >&2; return 2; }\n${script}`, root,
-      { GITHUB_OUTPUT: output.replaceAll("\\", "/"), EVENT_NAME: event });
+      { GITHUB_OUTPUT: output.replaceAll("\\", "/"), ...env });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(readFileSync(output, "utf8").replaceAll("\r\n", "\n"),
+    return readFileSync(output, "utf8").replaceAll("\r\n", "\n");
+  };
+  const scoped = "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n";
+
+  await t.test("push", () => {
+    assert.equal(select({ EVENT_NAME: "push", PUSH_BASE_SHA: base, PUSH_HEAD_SHA: head }), scoped);
+  });
+  await t.test("merge group", () => {
+    assert.equal(select({ EVENT_NAME: "merge_group", QUEUE_BASE_SHA: base, QUEUE_HEAD_SHA: head }), scoped);
+  });
+  await t.test("push creating a branch runs the full suite", () => {
+    assert.equal(select({ EVENT_NAME: "push", PUSH_BASE_SHA: "0".repeat(40), PUSH_HEAD_SHA: head }),
       "run_full=true\nhas_specs=false\nexpected_runs=.\n");
   });
-}
+});
 
 test("a global eval config change selects one full-suite expected run", t => {
   const root = mkdtempSync(join(tmpdir(), "aspire-ci-full-selection-"));

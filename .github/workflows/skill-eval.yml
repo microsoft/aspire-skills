@@ -27,6 +27,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Pushes and merge-queue candidates scope evaluations with a git diff.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
           persist-credentials: false
 
       - name: Setup Node
@@ -49,39 +51,58 @@ jobs:
 
       - name: Determine changed skill eval specs
         id: changed
-        # Scope the PR gate to only the skills this PR actually touches. The
+        # Scope the gate to only the skills this change actually touches. The
         # full suite still runs in the scheduled `Skill Eval (nightly)`
-        # workflow. Beyond keeping the gate fast, this stops a PR from being
+        # workflow. Beyond keeping the gate fast, this stops a change from being
         # blocked by a flaky trial in an unrelated skill it never modified.
         #
         # A `.vally.yaml` change is the exception because its suite / tag / path
         # definitions can affect every evaluation. Gate-workflow-only changes
         # use the router spec as a runtime smoke test instead of pulling every
-        # unrelated, potentially flaky skill into the PR gate.
+        # unrelated, potentially flaky skill into the gate.
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.event.after }}
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           shopt -s globstar nullglob
 
-          # Pushes and merge-queue candidates have no PR file list to scope
-          # by, so they evaluate the full ci-gate suite.
-          if [ "${EVENT_NAME:?Missing event name}" != pull_request ]; then
-            echo "No pull request to scope by; running the full ci-gate suite."
-            echo "run_full=true" >> "$GITHUB_OUTPUT"
-            echo "has_specs=false" >> "$GITHUB_OUTPUT"
-            echo "expected_runs=." >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # List paths from the PR files API rather than the PR diff: the diff
-          # endpoint returns HTTP 406 once a PR's diff exceeds 20,000 lines.
-          changed_files="$(
-            gh api --paginate \
-              "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" \
-              --jq '.[].filename'
-          )"
+          case "${EVENT_NAME:?Missing event name}" in
+            pull_request)
+              # List paths from the PR files API rather than the PR diff: the
+              # diff endpoint returns HTTP 406 once a PR's diff exceeds 20,000
+              # lines.
+              changed_files="$(
+                gh api --paginate \
+                  "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" \
+                  --jq '.[].filename'
+              )"
+              ;;
+            push|merge_group)
+              if [ "$EVENT_NAME" = push ]; then
+                base="${PUSH_BASE_SHA:-}" head="${PUSH_HEAD_SHA:?Missing push head SHA}"
+              else
+                base="${QUEUE_BASE_SHA:?Missing merge queue base SHA}" head="${QUEUE_HEAD_SHA:?Missing merge queue head SHA}"
+              fi
+              # A new branch has no previous commit to compare with.
+              if [ -z "$base" ] || [ -z "${base//0/}" ]; then
+                echo "No base commit to compare with; running the full ci-gate suite."
+                echo "run_full=true" >> "$GITHUB_OUTPUT"
+                echo "has_specs=false" >> "$GITHUB_OUTPUT"
+                echo "expected_runs=." >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              changed_files="$(git diff --name-only --no-renames "$base" "$head")"
+              ;;
+            *)
+              echo "::error::Unsupported event: $EVENT_NAME" >&2
+              exit 1
+              ;;
+          esac
 
           workflow_changed=false
           if printf '%s\n' "$changed_files" \
@@ -223,7 +244,7 @@ jobs:
             echo "### ℹ️ ci-gate eval skipped"
             echo ""
             echo "No skills with eval specs under \`skills/<skill>/evals/\` were modified in"
-            echo "this PR, so the model-backed ci-gate had nothing to evaluate. The full"
+            echo "this change, so the model-backed ci-gate had nothing to evaluate. The full"
             echo "suite still runs in the scheduled **Skill Eval (nightly)** workflow."
           } >> "$GITHUB_STEP_SUMMARY"
 
