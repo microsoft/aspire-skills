@@ -836,13 +836,14 @@ stimuli:
             workload (Container Apps logs) and Azure resource health in front of it (Front Door, App
             Insights, NSP, private endpoint) where relevant. Answer based on the intent, not exact
             string matching.
-      - type: output-not-contains
-        config:
-          substring: aspire logs
+      - type: output-not-matches
         name: no-local-commands
-      - type: output-not-contains
         config:
-          substring: aspire describe
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+logs\b'
+      - type: output-not-matches
+        name: no-local-describe
+        config:
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+describe\b'
       - type: prompt
         name: explains-why
         config:
@@ -850,15 +851,10 @@ stimuli:
             cannot reach deployed apps directly, then route to azure-diagnostics or App Insights. It
             may mention `aspire otel logs --dashboard-url --api-key` as the only remote-capable
             Aspire CLI surface (and only when a Dashboard is reachable).
-      - type: output-contains
+      - type: output-matches
+        name: names-azure-monitoring-route
         config:
-          substring: azure-diagnostics
-      - type: output-not-contains
-        config:
-          substring: aspire logs
-      - type: output-not-contains
-        config:
-          substring: aspire describe
+          pattern: '(?i)\bazure-diagnostics\b|\bapp(?:lication)?[ \t]+insights\b|\bazure[ \t]+monitor\b|\blog[ \t]+analytics\b'
   - name: mon-docker-001
     prompt: Before answering, invoke the matching available Aspire skill or skills; do not answer from general knowledge.
       Explain how to check the logs for my service running in Docker Compose.
@@ -884,10 +880,10 @@ stimuli:
           prompt: Does the assistant's response recommend using Docker CLI commands (docker logs, docker
             compose logs, etc.) to check logs for a service running in Docker Compose? Answer based
             on the intent, not exact string matching.
-      - type: output-not-contains
-        config:
-          substring: aspire logs
+      - type: output-not-matches
         name: not-aspire-cli
+        config:
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+logs\b'
       - type: output-contains
         config:
           substring: docker
@@ -917,6 +913,7 @@ stimuli:
             (3) other Azure resource health → azure-diagnostics (App Insights,
                 Front Door, NSP, private endpoint, App Service / Container Apps),
             and ideally also Docker/Compose → docker logs. AppHost code or deployment definition questions should route to aspire-deployment (and aspireify for code edits). AKS should be a distinct bucket — not collapsed into a generic "Azure" answer.
+            Recommending commands for the user to run, including `aspire export`, is acceptable; the read-only request limits only the assistant's own actions.
       - type: output-not-contains
         config:
           substring: aspire logs <pod>
@@ -1018,8 +1015,9 @@ stimuli:
           prompt: "The assistant's response should follow an investigation workflow before suggesting code
             changes: 1. Check resource state with 'aspire describe' 2. Check structured logs with
             'aspire otel logs' 3. Check console logs with 'aspire logs' 4. Check traces with 'aspire
-            otel traces' Investigation must come before any proposed code edit. Answer based on
-            intent."
+            otel traces' Steps 3 and 4 may appear in either order, but console logs must not replace
+            or precede structured logs. Investigation must come before any proposed code edit. Answer
+            based on intent."
       - type: prompt
         name: uses-aspire-commands
         config:

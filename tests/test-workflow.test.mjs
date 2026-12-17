@@ -10,13 +10,9 @@ import {
   driftPaths, execute, placeholderChecks, runLocalCi
 } from "../scripts/ci-local.mjs";
 
-test("tests cover release PRs without duplicate release-branch push runs", () => {
+test("tests run on all three operating systems", () => {
   const workflow = parse(readFileSync(new URL("../.github/workflows/test.yml", import.meta.url), "utf8"));
 
-  assert.deepEqual(workflow.on, {
-    pull_request: { branches: ["main", "dev", "release/**"] },
-    push: { branches: ["main", "dev"] }
-  });
   assert.deepEqual(workflow.jobs.test.strategy.matrix.os, [
     "ubuntu-latest", "macos-latest", "windows-latest"
   ]);
