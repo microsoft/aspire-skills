@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   eval:
-    name: Run ci-gate eval suite
+    name: Evaluate changed skills
     runs-on: ubuntu-latest
     permissions:
       contents: read
