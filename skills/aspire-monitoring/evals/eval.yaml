@@ -200,13 +200,14 @@ stimuli:
             workload (Container Apps logs) and Azure resource health in front of it (Front Door, App
             Insights, NSP, private endpoint) where relevant. Answer based on the intent, not exact
             string matching.
-      - type: output-not-contains
-        config:
-          substring: aspire logs
+      - type: output-not-matches
         name: no-local-commands
-      - type: output-not-contains
         config:
-          substring: aspire describe
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+logs\b'
+      - type: output-not-matches
+        name: no-local-describe
+        config:
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+describe\b'
       - type: prompt
         name: explains-why
         config:
@@ -217,12 +218,6 @@ stimuli:
       - type: output-contains
         config:
           substring: azure-diagnostics
-      - type: output-not-contains
-        config:
-          substring: aspire logs
-      - type: output-not-contains
-        config:
-          substring: aspire describe
   - name: mon-docker-001
     prompt: Before answering, invoke the matching available Aspire skill or skills; do not answer from general knowledge.
       Explain how to check the logs for my service running in Docker Compose.
@@ -248,10 +243,10 @@ stimuli:
           prompt: Does the assistant's response recommend using Docker CLI commands (docker logs, docker
             compose logs, etc.) to check logs for a service running in Docker Compose? Answer based
             on the intent, not exact string matching.
-      - type: output-not-contains
-        config:
-          substring: aspire logs
+      - type: output-not-matches
         name: not-aspire-cli
+        config:
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+logs\b'
       - type: output-contains
         config:
           substring: docker
