@@ -141,8 +141,8 @@ The checker labels each evaluation with one or more outcomes, so a failed run sa
 
 | Outcome | Meaning | Cap |
 |---------|---------|-----|
-| `infrastructure` | An errored trial reports an unavailable model, `session.create` failure, authentication failure (401/403) or rate limit (429); an evaluation has a plan error or no successful trial, or Vally did not pass it and recorded none of its trials; or a grader/judge reports `status: error`. | Never excused. Quality is not assessed for that evaluation. |
-| `execution errors` | Other errored trials, such as `Timeout after Nms waiting for session.idle`. | Excused up to the errored-trial cap below; excused trials pass with a `::warning::` annotation and `pass (warning)` outcome. |
+| `infrastructure` | An errored trial reports an unavailable model, `session.create` failure, authentication failure (401/403), rate limit (429), exhausted disk space (`ENOSPC`) or a missing or malformed error; an evaluation has a plan error or no successful trial, or Vally did not pass it and recorded none of its trials; a grader/judge reports `status: error`; or, with `--run-record`, the results do not match the Vally run plan or Vally failed outside the trial results. | Never excused. Quality is not assessed for that evaluation. |
+| `execution errors` | Other errored trials. Only the transient `Timeout after Nms waiting for session.idle` stall is eligible for the errored-trial cap; any other error, including other timeouts and unrecognized errors, fails. | Session.idle timeouts are excused up to the errored-trial cap below and pass with a `::warning::` annotation and `pass (warning)` outcome. |
 | `quality` | Only with `--check-quality`: a scored spec's Vally `overallScore` is below its `scoring.threshold`, or an unscored (all-graders-pass) safety spec has a completed trial that failed a grader. | None. |
 
 Options (parsed before the positional arguments; all default to the strict PR-gate
@@ -152,11 +152,14 @@ behavior):
 |--------|--------|
 | `--max-errored-trial-rate <rate>` | Errored-trial cap per evaluation, as a fraction from `0` to below `1`. Default `0`: any errored trial fails. |
 | `--check-quality` | Also fail evaluations below their threshold, labeled `quality`. |
+| `--vally-exit-code <code>` and `--run-record <path>` | Use together, with exactly one expected run. Reconcile the results with the record that [`scripts/vally-run-recorder.mjs`](../scripts/vally-run-recorder.mjs) wrote and with the exit code of that `vally eval`, as described below. |
 | `--summary-file <path>` | Append a Markdown table (eval, outcome, score, threshold, errored trials, details) to `<path>`, such as `$GITHUB_STEP_SUMMARY`. It contains only names, scores, counts and error categories, never prompts, transcripts or raw error text. |
 
 **Errored-trial cap.** The weekly run uses `--max-errored-trial-rate 0.05`: per
-evaluation, at most `floor(0.05 × trials)` errored trials (for example 4 of 99), and
-every stimulus must keep at least one successful trial. Single-run specs therefore
+evaluation, at most `floor(0.05 × trials)` errored trials (for example 4 of 99), computed
+from the exact decimal rate (`0.29` of 100 trials allows 29). Every stimulus must keep
+at least one successful trial even within the cap, and only
+`Timeout after Nms waiting for session.idle` errors are excused. Single-run specs therefore
 tolerate no errored trial, unscored safety specs always have a cap of 0, and
 infrastructure errors are never excused. Quality uses Vally's `overallScore` as
 reported; Vally counts an errored trial as a score of 0, so the checker does not
@@ -172,6 +175,35 @@ disables retries for its multi-trial specs. The evaluation step therefore record
 Vally's exit code (step output `vally-exit-code`) instead of failing, and the checker
 is the gate. A crashed or interrupted run still fails, because the checker requires
 a complete `results.jsonl` with a run summary.
+
+**Run reconciliation.** Vally summarizes only the trials it observed and exits 1
+both for errored trials and for independent failures, such as a rejected trial
+admission, so a stimulus can vanish from a normal-looking summary. The weekly run
+therefore loads `scripts/vally-run-recorder.mjs` with `--reporter-plugin`. It records
+the filtered plan Vally computes before admitting any trial (eval file, variant,
+model, runs, planned stimulus names and whether planning failed), plan diagnostic
+codes, run completion, and how many `console.error` calls came from a Vally module.
+It never records logged, diagnostic or plan-failure text. The record is written as
+an incomplete sentinel when the plugin loads and replaced by the final snapshot,
+with the exit code, only when Node's event loop drains naturally (`beforeExit`).
+Vally's hard-exit backstops and signal handlers call `process.exit()`, which skips
+that drain, so a forced exit leaves the sentinel. The workflow deletes any earlier
+record before the run, and a failure to write the record fails the run. The checker
+fails the run as `infrastructure` when:
+
+- the record shows no clean drain, or its exit code differs from Vally's;
+- a planned evaluation, stimulus or trial is missing, or an unplanned one is recorded;
+- the planned item count does not reconcile, or a diagnostic reports dropped work;
+- Vally logged an error outside the trial results, or the run did not complete;
+- Vally exited 1 without an errored trial, grading error or evaluation error, exited
+  0 despite one, or exited with any other code; or
+- the producer is not Vally 0.16.0.
+
+Completeness is checked against the filtered plan, never against `stimuliTotal`,
+which counts stimuli before tag and name filters. Exit attribution relies on Vally
+0.16.0 logging every post-start failure from its own modules, so a Vally upgrade
+fails the check until that is re-verified and `SUPPORTED_VALLY_VERSIONS` is updated.
+An error that cannot be attributed to a non-Vally module counts as a Vally failure.
 
 The checker requires no token. Redaction still runs after a failed check, and
 artifact upload remains conditional on successful redaction. The comparative
@@ -401,7 +433,7 @@ The repo ships four GitHub Actions workflows that drive `vally` automatically:
 |----------|---------|---------|
 | [`skill-lint.yml`](../.github/workflows/skill-lint.yml) | Called from [`ci.yml`](../.github/workflows/ci.yml) on pushes, merge-queue candidates, and PRs that change `SKILL.md` / `*.yaml` / `.vally.yaml` / `ci.yml` / `skill-lint.yml` | `vally lint skills` + per-spec `vally lint --eval-spec <spec>` |
 | [`skill-eval.yml`](../.github/workflows/skill-eval.yml) | PR (`SKILL.md` / `eval.yaml` / `.vally.yaml`) | `vally eval -e <changed-spec> [...] --tag priority=p0,p1 --runs 1 --max-retries 2 --output-dir ./results` |
-| [`skill-eval-weekly.yml`](../.github/workflows/skill-eval-weekly.yml) | `cron: "0 6 * * 0"` (Sun 06:00 UTC) + `workflow_dispatch` | `vally eval --suite weekly --output-dir ./results`, then `check-eval-results.mjs --check-quality --max-errored-trial-rate 0.05` |
+| [`skill-eval-weekly.yml`](../.github/workflows/skill-eval-weekly.yml) | `cron: "0 6 * * 0"` (Sun 06:00 UTC) + `workflow_dispatch` | `vally eval --suite weekly --output-dir ./results` with the run-recorder plugin, then `check-eval-results.mjs --check-quality --max-errored-trial-rate 0.05 --vally-exit-code … --run-record …` |
 | [`skill-experiment.yml`](../.github/workflows/skill-experiment.yml) | `cron: "0 6 * * 6"` (Sat 06:00 UTC) + `workflow_dispatch` | `vally experiment run skill-lift.experiment.yaml --output-dir ./results` — informational baseline (skills vs no-skills), never gates |
 
 The all-skill suites are declared at the repo root in [`.vally.yaml`](../.vally.yaml) and filter on the `priority` tag every stimulus carries:
@@ -481,7 +513,7 @@ Common failure modes to grep for:
 - **`skill-invocation` grader failed but the agent did invoke a skill** — the grader's `required: [...]` list is an exact match. If the agent picked a sibling skill (e.g. `aspire-orchestration` instead of `aspire`), that counts as a miss. Tune `required` to the set of acceptable skills, or switch to a `prompt` grader if "any of these N skills is fine" is the real intent.
 - **`output-contains` failed despite the substring being in the output** — vally's substring grader is case-sensitive by default. Either lowercase the expected substring or set `case_sensitive: false` in the grader config.
 - **`Timeout after Nms waiting for session.idle` while the agent is still doing useful work** — raise `defaults.timeout` or the per-stimulus timeout. Long-form authoring stimuli routinely need 90–120 s.
-- **`Timeout after Nms waiting for session.idle` after the last tool already completed** — treat it as a transient executor stall, not evidence that the stimulus needs a longer timeout. Reproduce the PR policy with `--runs 1 --max-retries 2`; repeated-run weekly plans intentionally remain non-retryable; the weekly errored-trial cap absorbs isolated stalls in scored specs with at least 20 trials. Unscored safety specs have a cap of 0, so a stall there still fails the weekly run.
+- **`Timeout after Nms waiting for session.idle` after the last tool already completed** — treat it as a transient executor stall, not evidence that the stimulus needs a longer timeout. Reproduce the PR policy with `--runs 1 --max-retries 2`; repeated-run weekly plans intentionally remain non-retryable; the weekly errored-trial cap absorbs isolated stalls in scored specs with at least 20 trials, provided each stimulus keeps a successful trial. Only this exact message is excused; other timeouts are not. Unscored safety specs have a cap of 0, so a stall there still fails the weekly run.
 
 The read-only router suite uses a 180-second hard timeout and 150-second agent budget:
 225 successful historical router trials completed in under 90 seconds, so this leaves

@@ -77,25 +77,202 @@ export const OUTCOMES = Object.freeze({
   infrastructure: "infrastructure"
 });
 
+// Only this verified transient executor stall may count toward the errored-trial
+// cap. Every other error, including unknown or malformed payloads, fails closed.
+const tolerableTrialError = { pattern: /^Timeout after \d+ms waiting for session\.idle$/, category: "session.idle timeout", infrastructure: false, tolerable: true };
+
 const errorCategories = [
   { pattern: /model\b.*\bis not available|model_not_available|model not supported/i, category: "model unavailable", infrastructure: true },
   { pattern: /session\.create failed/i, category: "session creation failed", infrastructure: true },
   { pattern: /\b40[13]\b|unauthori[sz]ed|forbidden|authenticat/i, category: "authentication", infrastructure: true },
   { pattern: /rate.?limit|\b429\b|too many requests/i, category: "rate limited", infrastructure: true },
+  { pattern: /\bENOSPC\b|no space left on device/i, category: "disk space exhausted", infrastructure: true },
   { pattern: /timeout|timed out/i, category: "timeout", infrastructure: false }
 ];
 
+function categoryOf({ category, infrastructure, tolerable = false }) {
+  return { category, infrastructure, tolerable };
+}
+
 export function classifyTrialError(error) {
-  const text = typeof error === "string" ? error : "";
-  return errorCategories.find(entry => entry.pattern.test(text)) ?? { category: "other", infrastructure: false };
+  if (typeof error !== "string" || error.trim() === "") {
+    return { category: "malformed error", infrastructure: true, tolerable: false };
+  }
+  if (tolerableTrialError.pattern.test(error)) return categoryOf(tolerableTrialError);
+  const entry = errorCategories.find(candidate => candidate.pattern.test(error));
+  return entry ? categoryOf(entry) : { category: "other", infrastructure: false, tolerable: false };
+}
+
+// Parses a rate such as 0.29 or "0.29" into an exact decimal fraction so the cap
+// is floor(rate * trials) without binary floating-point rounding (0.29 * 100 is
+// 28.999... as a double).
+function parseDecimalRate(value) {
+  const text = typeof value === "number" ? String(value) : value;
+  assert.ok(typeof text === "string", "maxErroredTrialRate must be a number from 0 (inclusive) to 1 (exclusive)");
+  const match = /^(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(text);
+  assert.ok(match && (match[1] || match[2]), "maxErroredTrialRate must be a number from 0 (inclusive) to 1 (exclusive)");
+  const fraction = match[2] ?? "";
+  const exponent = Number(match[3] ?? 0) - fraction.length;
+  let numerator = BigInt(`${match[1] || "0"}${fraction}`);
+  let denominator = 1n;
+  if (exponent >= 0) numerator *= 10n ** BigInt(exponent);
+  else denominator = 10n ** BigInt(-exponent);
+  assert.ok(numerator < denominator, "maxErroredTrialRate must be a number from 0 (inclusive) to 1 (exclusive)");
+  return { numerator, denominator };
+}
+
+export function allowedErroredTrialCount(maxErroredTrialRate, trials) {
+  assert.ok(Number.isInteger(trials) && trials >= 0, "trials must be a non-negative integer");
+  const { numerator, denominator } = parseDecimalRate(maxErroredTrialRate);
+  return Number((numerator * BigInt(trials)) / denominator);
 }
 
 function normalizeOptions(options = {}) {
   assertObject(options, "Evaluation check options");
   const maxErroredTrialRate = options.maxErroredTrialRate ?? 0;
-  assert.ok(Number.isFinite(maxErroredTrialRate) && maxErroredTrialRate >= 0 && maxErroredTrialRate < 1,
-    "maxErroredTrialRate must be a number from 0 (inclusive) to 1 (exclusive)");
-  return { maxErroredTrialRate, checkQuality: options.checkQuality === true };
+  if (typeof maxErroredTrialRate === "number") {
+    assert.ok(Number.isFinite(maxErroredTrialRate) && maxErroredTrialRate >= 0 && maxErroredTrialRate < 1,
+      "maxErroredTrialRate must be a number from 0 (inclusive) to 1 (exclusive)");
+  }
+  parseDecimalRate(maxErroredTrialRate);
+  const vallyRun = options.vallyRun === undefined ? undefined : normalizeVallyRun(options.vallyRun);
+  return { maxErroredTrialRate, checkQuality: options.checkQuality === true, vallyRun };
+}
+
+// Exit-code attribution relies on the error sites of this exact Vally release:
+// every site that sets a non-zero exit after the run starts logs through
+// console.error from a Vally module, which the run recorder captures.
+export const SUPPORTED_VALLY_VERSIONS = Object.freeze(["0.16.0"]);
+
+// Warning-level Vally diagnostics that mean planned work was dropped or never run.
+const lostWorkDiagnosticCodes = new Set([
+  "discovery-error",
+  "skill-discovery-failed",
+  "tag-filter-empty",
+  "executor-skip",
+  "executor-skip-all"
+]);
+
+function normalizeVallyRun(vallyRun) {
+  assertObject(vallyRun, "Vally run");
+  const { exitCode, record } = vallyRun;
+  assert.ok(Number.isInteger(exitCode) && exitCode >= 0 && exitCode <= 255, "Vally run: invalid exit code");
+  assertObject(record, "Vally run record");
+  assert.equal(record.version, 2, "Vally run record: unsupported format");
+  // A null drain is the sentinel the recorder writes at load: Vally did not
+  // reach Node's natural drain (forced exit, crash or signal).
+  if (record.drain === null) return { exitCode, record };
+  assertObject(record.drain, "Vally run record: drain");
+  assert.ok(Array.isArray(record.diagnostics), "Vally run record: invalid diagnostics");
+  assert.ok(Number.isInteger(record.vallyErrors) && record.vallyErrors >= 0, "Vally run record: invalid error count");
+  assert.equal(typeof record.completed, "boolean", "Vally run record: invalid completion");
+  if (record.plan !== null && record.plan !== undefined) {
+    assertObject(record.plan, "Vally run record: plan");
+    assert.ok(Array.isArray(record.plan.evals), "Vally run record: invalid planned evaluations");
+    assert.ok(Number.isInteger(record.plan.totalItems) && record.plan.totalItems >= 0,
+      "Vally run record: invalid planned item count");
+  }
+  return { exitCode, record };
+}
+
+function validatePlannedEval(entry, context) {
+  assertObject(entry, context);
+  assertNonemptyString(entry.evalName, `${context}: name`);
+  assertNonemptyString(entry.evalFilePath, `${context}: eval file`);
+  assertNonemptyString(entry.variant, `${context}: variant`);
+  if (entry.model !== undefined && entry.model !== null) assertNonemptyString(entry.model, `${context}: model`);
+  for (const field of ["plannedStimulusNames", "skippedStimulusNames"]) {
+    assert.ok(Array.isArray(entry[field]), `${context}: invalid ${field}`);
+    for (const name of entry[field]) assertNonemptyString(name, `${context}: ${field}`);
+    assert.equal(new Set(entry[field]).size, entry[field].length, `${context}: duplicate ${field}`);
+  }
+  assert.ok(Number.isInteger(entry.runs) && entry.runs >= 0, `${context}: invalid runs`);
+  assert.equal(typeof entry.failed, "boolean", `${context}: invalid plan failure flag`);
+}
+
+// Reconciles the plan Vally recorded before admitting any trial against the
+// results it wrote. Vally summarizes only trials it observed, so a stimulus
+// whose admission failed is otherwise absent rather than reported as missing.
+function reconcileVallyPlan(plan, evals, groups, source) {
+  const issues = new Map();
+  const failures = [];
+  const addIssue = (key, detail) => issues.set(key, [...(issues.get(key) ?? []), detail]);
+  if (!plan) {
+    failures.push("Vally did not record a run plan");
+    return { issues, failures };
+  }
+
+  const planned = new Set();
+  let expectedItems = 0;
+  for (const [index, entry] of plan.evals.entries()) {
+    validatePlannedEval(entry, `${source}: planned evaluation ${index + 1}`);
+    const key = evalKey(entry);
+    assert.ok(!planned.has(key), `${source}: planned evaluation ${index + 1}: duplicate planned evaluation`);
+    planned.add(key);
+    if (!entry.failed) expectedItems += entry.plannedStimulusNames.length * entry.runs + entry.skippedStimulusNames.length;
+
+    const evaluation = evals.get(key);
+    if (!evaluation) {
+      failures.push(`planned evaluation ${entry.evalName} is missing from the run summary`);
+      continue;
+    }
+    if (evaluation.summary.name !== entry.evalName) addIssue(key, "evaluation name differs from the run plan");
+    if (entry.failed) addIssue(key, "evaluation failed at plan time");
+    if (entry.skippedStimulusNames.length) {
+      addIssue(key, `${entry.skippedStimulusNames.length} planned stimulus/stimuli skipped by the executor: ${entry.skippedStimulusNames.join(", ")}`);
+    }
+    const observed = new Map([...groups.values()].filter(group => group.evalKey === key).map(group => [group.stimulus, group]));
+    const missing = entry.plannedStimulusNames.filter(name => !observed.has(name));
+    if (missing.length) addIssue(key, `${missing.length} planned stimulus/stimuli without trial records: ${missing.join(", ")}`);
+    const unplanned = [...observed.keys()].filter(name => !entry.plannedStimulusNames.includes(name));
+    if (unplanned.length) addIssue(key, `${unplanned.length} unplanned stimulus/stimuli recorded: ${unplanned.join(", ")}`);
+    for (const name of entry.plannedStimulusNames) {
+      const group = observed.get(name);
+      if (group && group.totalTrials !== entry.runs) {
+        addIssue(key, `${name}: ${group.totalTrials} trial(s) recorded but ${entry.runs} planned`);
+      }
+    }
+  }
+  if (expectedItems !== plan.totalItems) failures.push(`run plan lists ${expectedItems} trial item(s) but Vally planned ${plan.totalItems}`);
+  for (const [key, evaluation] of evals) {
+    if (!planned.has(key)) failures.push(`evaluation ${evaluation.summary.name} is not in the run plan`);
+  }
+  return { issues, failures };
+}
+
+// Vally 0.16 exits 1 for any errored trial and also for independent failures
+// (trial admission, executor shutdown, session logs, JSONL output, telemetry).
+// The exit code alone cannot separate them, so a non-zero exit is accepted only
+// when the run recorder counted no Vally-originated error and the results hold
+// an error that Vally's exit policy counts. Messages echo only counts, known
+// diagnostic codes and a well-formed version, never text from the record.
+function vallyRunFailures({ exitCode, record }, explained) {
+  const failures = [];
+  if (record.drain.event !== "beforeExit" || record.drain.exitCode !== exitCode) {
+    failures.push("Vally run record does not show a clean drain with this exit code");
+  }
+  const version = record.producer?.version;
+  if (!SUPPORTED_VALLY_VERSIONS.includes(version)) {
+    const shown = typeof version === "string" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,32})?$/.test(version) ? version : "(unrecognized version)";
+    failures.push(`Vally ${shown} exit causes cannot be attributed; supported: ${SUPPORTED_VALLY_VERSIONS.join(", ")}`);
+  }
+  if (!record.completed) failures.push("Vally run did not complete");
+  if (record.vallyErrors) failures.push(`Vally reported ${record.vallyErrors} error(s) outside trial results`);
+  const lostWork = record.diagnostics.filter(diagnostic =>
+    diagnostic?.severity === "error" || lostWorkDiagnosticCodes.has(diagnostic?.code));
+  if (lostWork.length) {
+    const codes = lostWork.map(diagnostic => (lostWorkDiagnosticCodes.has(diagnostic?.code) ? diagnostic.code : "error"));
+    failures.push(`Vally diagnostics report invalid or dropped planned work (${countBy(codes)})`);
+  }
+
+  if (exitCode === 0 && explained) {
+    failures.push("Vally exited 0 despite errored trials, grading errors, or evaluation errors");
+  } else if (exitCode === 1 && !explained) {
+    failures.push("Vally exited 1 without an errored trial, grading error, or evaluation error that explains it");
+  } else if (exitCode > 1) {
+    failures.push(`Vally exited ${exitCode}`);
+  }
+  return failures;
 }
 
 function countBy(values) {
@@ -127,7 +304,7 @@ function validateGrade(trial, context) {
 // returned per evaluation so callers can report quality, execution-error, and
 // infrastructure failures separately.
 export function analyzeEvalRecords(records, source, options = {}) {
-  const { maxErroredTrialRate, checkQuality } = normalizeOptions(options);
+  const { maxErroredTrialRate, checkQuality, vallyRun } = normalizeOptions(options);
   const trials = records.filter(record => record.type === "trial-result");
   const summaries = records.filter(record => record.type === "run-summary");
   assert.ok(trials.length > 0, `${source}: no completed trials`);
@@ -223,6 +400,13 @@ export function analyzeEvalRecords(records, source, options = {}) {
       `${source}: ${evaluation.summary.name}: incomplete stimulus records`);
   }
 
+  // stimuliTotal counts stimuli before tag and name filters, so completeness is
+  // checked against the filtered plan Vally recorded rather than that count.
+  const drained = vallyRun !== undefined && vallyRun.record.drain !== null;
+  const { issues: planIssues, failures: planFailures } = drained
+    ? reconcileVallyPlan(vallyRun.record.plan, evals, groups, source)
+    : { issues: new Map(), failures: [] };
+
   const results = [];
   for (const [key, evaluation] of evals) {
     const { summary: evalSummary, trials: total, errored } = evaluation;
@@ -232,7 +416,12 @@ export function analyzeEvalRecords(records, source, options = {}) {
     const warnings = [];
     const infrastructureErrors = errored.filter(entry => entry.infrastructure);
     const executionErrors = errored.filter(entry => !entry.infrastructure);
-    const allowedErroredTrials = scored ? Math.floor(maxErroredTrialRate * total) : 0;
+    const allowedErroredTrials = scored ? allowedErroredTrialCount(maxErroredTrialRate, total) : 0;
+
+    for (const issue of planIssues.get(key) ?? []) {
+      labels.add(OUTCOMES.infrastructure);
+      details.push(issue);
+    }
 
     if (evalSummary.error !== undefined) {
       labels.add(OUTCOMES.infrastructure);
@@ -257,8 +446,13 @@ export function analyzeEvalRecords(records, source, options = {}) {
       details.push(`${evaluation.graderErrorTrials} trial(s) with a grading infrastructure error`);
     }
 
-    if (executionErrors.length) {
+    const intolerableErrors = executionErrors.filter(entry => !entry.tolerable);
+    if (intolerableErrors.length) {
+      labels.add(OUTCOMES.execution);
+      details.push(`${intolerableErrors.length} errored trial(s): execution did not complete successfully (${countBy(intolerableErrors.map(entry => entry.category))}); not eligible for the errored-trial cap`);
+    } else if (executionErrors.length) {
       const description = `${executionErrors.length} errored trial(s): execution did not complete successfully (${countBy(executionErrors.map(entry => entry.category))})`;
+      // Every planned stimulus needs at least one surviving trial even within the cap.
       const starved = [...groups.values()]
         .filter(group => group.evalKey === key && group.successful === 0)
         .map(group => group.stimulus);
@@ -312,6 +506,16 @@ export function analyzeEvalRecords(records, source, options = {}) {
   if (summary.hadExecutionErrors && !results.some(result => result.erroredTrials > 0 || result.labels.length)) {
     failures.push({ label: OUTCOMES.infrastructure, message: "run summary reports execution errors without an errored trial" });
   }
+  if (vallyRun && !drained) {
+    failures.push({ label: OUTCOMES.infrastructure, message: "Vally did not reach a clean drain (forced exit, crash or signal); the run record is incomplete" });
+  } else if (vallyRun) {
+    // Vally 0.16 sets exit 1 for errored trials, grading errors, and evaluation errors.
+    const explained = summary.hadExecutionErrors === true || [...evals.values()].some(evaluation =>
+      evaluation.errored.length > 0 || evaluation.graderErrorTrials > 0 || evaluation.summary.error !== undefined);
+    for (const message of [...planFailures, ...vallyRunFailures(vallyRun, explained)]) {
+      failures.push({ label: OUTCOMES.infrastructure, message });
+    }
+  }
   return { source, trials: trials.length, evals: results, failures };
 }
 
@@ -362,7 +566,11 @@ function readRecords(file) {
 }
 
 export function analyzeEvalResults(root, expectedRuns, options = {}) {
-  normalizeOptions(options);
+  const { vallyRun } = normalizeOptions(options);
+  if (vallyRun) {
+    assert.ok(Array.isArray(expectedRuns) && expectedRuns.length === 1,
+      "A Vally run record applies to exactly one expected evaluation run");
+  }
   const resolvedRoot = resolve(root);
   assert.ok(existsSync(resolvedRoot), `Missing evaluation results directory: ${resolvedRoot}`);
   const files = expectedResultFiles(resolvedRoot, expectedRuns);
@@ -416,31 +624,57 @@ export function formatSummaryMarkdown(reports, error) {
   return `${lines.join("\n")}\n`;
 }
 
-const usage = "Usage: node scripts/check-eval-results.mjs [--check-quality] [--max-errored-trial-rate <0..1>] [--summary-file <path>] <results-directory> <expected-run>...";
+const usage = "Usage: node scripts/check-eval-results.mjs [--check-quality] [--max-errored-trial-rate <0..1>] [--vally-exit-code <code> --run-record <path>] [--summary-file <path>] <results-directory> <expected-run>...";
+
+const valueOptions = new Set(["--max-errored-trial-rate", "--summary-file", "--vally-exit-code", "--run-record"]);
 
 export function parseArguments(argv) {
   const options = {};
   let summaryFile;
+  let vallyExitCode;
+  let runRecord;
   let index = 0;
   for (; index < argv.length && argv[index].startsWith("--"); index++) {
     const option = argv[index];
     if (option === "--check-quality") {
       options.checkQuality = true;
-    } else if (option === "--max-errored-trial-rate" || option === "--summary-file") {
+    } else if (valueOptions.has(option)) {
       const value = argv[++index];
       assert.ok(value !== undefined && value !== "" && !value.startsWith("--"), `${option} requires a value`);
       if (option === "--summary-file") summaryFile = value;
-      else {
+      else if (option === "--run-record") runRecord = value;
+      else if (option === "--vally-exit-code") {
+        assert.match(value, /^\d{1,3}$/, "--vally-exit-code must be a process exit code");
+        vallyExitCode = Number(value);
+      } else {
         assert.match(value, /^(?:0|0?\.\d+)$/, "--max-errored-trial-rate must be a decimal from 0 to below 1");
-        options.maxErroredTrialRate = Number(value);
+        // Kept as text so the cap is computed from the exact decimal.
+        options.maxErroredTrialRate = value;
       }
     } else {
       assert.fail(`Unknown option: ${option}\n${usage}`);
     }
   }
+  assert.equal(vallyExitCode === undefined, runRecord === undefined,
+    "--vally-exit-code and --run-record must be used together");
   const positional = argv.slice(index);
   assert.ok(positional.length >= 2, usage);
-  return { root: positional[0], expectedRuns: positional.slice(1), options, summaryFile };
+  if (runRecord !== undefined) {
+    assert.equal(positional.length, 2, "--run-record applies to exactly one expected evaluation run");
+  }
+  return { root: positional[0], expectedRuns: positional.slice(1), options, summaryFile, vallyExitCode, runRecord };
+}
+
+export function readVallyRunRecord(file) {
+  let record;
+  try {
+    record = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    if (error?.code === "ENOENT") throw new Error(`Missing Vally run record: ${file}`);
+    if (error instanceof SyntaxError) throw new Error(`Invalid Vally run record: ${file}`);
+    throw error;
+  }
+  return record;
 }
 
 function runCli(argv) {
@@ -453,7 +687,10 @@ function runCli(argv) {
   }
   let analysis;
   try {
-    analysis = analyzeEvalResults(resolve(args.root), args.expectedRuns, args.options);
+    const options = args.runRecord === undefined
+      ? args.options
+      : { ...args.options, vallyRun: { exitCode: args.vallyExitCode, record: readVallyRunRecord(args.runRecord) } };
+    analysis = analyzeEvalResults(resolve(args.root), args.expectedRuns, options);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Evaluation infrastructure check failed";
     if (args.summaryFile) appendFileSync(args.summaryFile, formatSummaryMarkdown([], message));

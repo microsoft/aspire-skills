@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  allowedErroredTrialCount,
   analyzeEvalRecords,
   checkEvalRecords,
   checkEvalResults,
   classifyTrialError,
   evalOutcome,
-  formatSummaryMarkdown
+  formatSummaryMarkdown,
+  parseArguments
 } from "../scripts/check-eval-results.mjs";
 
 const evalFilePath = "/repo/skills/fixture/evals/eval.yaml";
@@ -97,7 +99,8 @@ test("one scoped run can contain root and nested evaluations", () => {
 for (const [name, mutate, expected] of [
   ["unavailable judge despite a passing aggregate", data => { data[0].gradeResult.details[0].status = "error"; }, /grading infrastructure error/],
   ["aggregate grader error", data => { data[0].gradeResult.status = "error"; }, /grading infrastructure error/],
-  ["execution error", data => { data[0].status = "error"; }, /execution did not complete/],
+  ["execution error", data => { Object.assign(data[0], { status: "error", error: "Error: executor crashed" }); }, /execution did not complete/],
+  ["malformed execution error", data => { data[0].status = "error"; }, /\[infrastructure\].*malformed error/],
   ["summary execution error", data => { data.at(-1).hadExecutionErrors = true; }, /execution errors/],
   ["evaluation plan error", data => { data.at(-1).evals[0].error = "invalid spec"; }, /evaluation plan error/],
   ["ungraded trial", data => { delete data[0].gradeResult; }, /missing grading result/],
@@ -307,6 +310,177 @@ test("errored trials fail by default", () => {
   erroredTrial(data[0]);
   assert.deepEqual(evalResult(data).labels, ["execution errors"]);
   assert.throws(() => checkEvalRecords(data, "fixture"), /exceeds cap of 0/);
+});
+
+test("only the documented session.idle timeout is eligible for the errored-trial cap", () => {
+  const tolerated = weeklyRecords();
+  erroredTrial(tolerated[0], timeout);
+  assert.deepEqual(evalResult(tolerated, weekly).labels, []);
+  assert.equal(checkEvalRecords(tolerated, "fixture", weekly), 60);
+
+  const diskFull = weeklyRecords();
+  erroredTrial(diskFull[0], "ENOSPC: no space left on device, write");
+  const result = evalResult(diskFull, weekly);
+  assert.deepEqual(result.labels, ["infrastructure"]);
+  assert.match(result.details[0], /disk space exhausted/);
+
+  for (const error of ["Error: something unexpected", "Timeout after 5000ms waiting for tool call", `${timeout} (retrying)`]) {
+    const data = weeklyRecords();
+    erroredTrial(data[0], error);
+    const unknown = evalResult(data, weekly);
+    assert.deepEqual(unknown.labels, ["execution errors"], error);
+    assert.match(unknown.details[0], /not eligible for the errored-trial cap/);
+  }
+  for (const error of [undefined, "", { message: timeout }]) {
+    const data = weeklyRecords();
+    erroredTrial(data[0]);
+    data[0].error = error;
+    assert.deepEqual(evalResult(data, weekly).labels, ["infrastructure"]);
+  }
+});
+
+test("the errored-trial cap uses the exact decimal rate", () => {
+  assert.equal(allowedErroredTrialCount(0.29, 100), 29, "0.29 * 100 is 28.999... in binary floating point");
+  assert.equal(allowedErroredTrialCount("0.29", 100), 29);
+  assert.equal(allowedErroredTrialCount(0.05, 60), 3);
+  assert.equal(allowedErroredTrialCount(0, 60), 0);
+  assert.equal(allowedErroredTrialCount(1e-7, 10_000_000), 1);
+  assert.equal(parseArguments(["--max-errored-trial-rate", ".29", "results", "."]).options.maxErroredTrialRate, ".29");
+  for (const rate of [1, -0.1, Number.NaN, "1.0", "abc"]) {
+    assert.throws(() => analyzeEvalRecords(records(), "fixture", { maxErroredTrialRate: rate }), /maxErroredTrialRate/);
+  }
+
+  const data = records({ stimuli: Array.from({ length: 50 }, (_, index) => `stimulus-${index}`), totalTrials: 2 });
+  for (let index = 0; index < 29; index++) erroredTrial(data[index * 2], timeout);
+  data.at(-1).hadExecutionErrors = true;
+  assert.equal(evalResult(data, { maxErroredTrialRate: 0.29 }).allowedErroredTrials, 29);
+  assert.equal(checkEvalRecords(data, "fixture", { maxErroredTrialRate: 0.29 }), 100);
+});
+
+// The run record scripts/vally-run-recorder.mjs writes for weeklyRecords().
+function runRecord(data = weeklyRecords()) {
+  const summary = data.at(-1).evals[0];
+  return {
+    version: 2,
+    drain: { event: "beforeExit", exitCode: 0 },
+    producer: { name: "vally", version: "0.16.0" },
+    plan: {
+      totalItems: 60,
+      evals: [{
+        evalName: summary.name,
+        evalFilePath: summary.evalFilePath,
+        variant: summary.variant,
+        model: summary.model,
+        runs: 3,
+        plannedStimulusNames: Array.from({ length: 20 }, (_, index) => `stimulus-${index}`),
+        skippedStimulusNames: [],
+        failed: false
+      }]
+    },
+    diagnostics: [],
+    vallyErrors: 0,
+    completed: true
+  };
+}
+
+// The recorder snapshots the exit code Vally drained with.
+function withRun(exitCode, record = runRecord()) {
+  if (record.drain) record.drain.exitCode = exitCode;
+  return { ...weekly, vallyRun: { exitCode, record } };
+}
+
+function runFailures(data, exitCode, record) {
+  return analyzeEvalRecords(data, "fixture", withRun(exitCode, record)).failures.map(failure => failure.message);
+}
+
+test("a Vally exit explained by tolerated timeouts passes", () => {
+  const data = weeklyRecords();
+  erroredTrial(data[0]);
+  data.at(-1).hadExecutionErrors = true;
+  assert.deepEqual(runFailures(data, 1), []);
+  assert.equal(checkEvalRecords(data, "fixture", withRun(1)), 60);
+  assert.equal(checkEvalRecords(weeklyRecords(), "fixture", withRun(0)), 60);
+});
+
+test("a planned stimulus without results fails despite a normal run summary", () => {
+  // Vally rejected the admission of every stimulus-19 trial: it exits 1 and
+  // summarizes only the 19 stimuli it observed, so the summary looks complete.
+  const data = weeklyRecords().filter(record => record.stimulus !== "stimulus-19");
+  data.at(-1).evals[0].stimuliRun = 19;
+  erroredTrial(data[0]);
+  data.at(-1).hadExecutionErrors = true;
+  const record = runRecord();
+  record.vallyErrors = 1;
+  const report = analyzeEvalRecords(data, "fixture", withRun(1, record));
+  assert.deepEqual(report.evals[0].labels, ["infrastructure"]);
+  assert.match(report.evals[0].details[0], /1 planned stimulus\/stimuli without trial records: stimulus-19/);
+  assert.equal(report.failures[0].message, "Vally reported 1 error(s) outside trial results");
+  assert.throws(() => checkEvalRecords(data, "fixture", withRun(1, record)), /stimulus-19/);
+});
+
+test("a non-zero Vally exit fails unless trial results explain it", () => {
+  assert.match(runFailures(weeklyRecords(), 1).join(), /exited 1 without an errored trial/);
+  assert.match(runFailures(weeklyRecords(), 2).join(), /Vally exited 2/);
+
+  const tolerated = weeklyRecords();
+  erroredTrial(tolerated[0]);
+  tolerated.at(-1).hadExecutionErrors = true;
+  assert.match(runFailures(tolerated, 0).join(), /exited 0 despite errored trials/);
+  // Errored trials explain exit 1, but not a concurrent Vally-logged failure
+  // such as a JSONL write error.
+  const record = runRecord();
+  record.vallyErrors = 1;
+  assert.deepEqual(runFailures(tolerated, 1, record), ["Vally reported 1 error(s) outside trial results"]);
+  assert.deepEqual(runFailures(tolerated, 1), []);
+});
+
+test("the run record must come from a cleanly drained, completed run of a supported Vally release", () => {
+  const data = weeklyRecords();
+  const cases = [
+    [record => { record.producer.version = "0.17.0"; }, /Vally 0\.17\.0 exit causes cannot be attributed/],
+    [record => { record.producer.version = "Error: secret text"; }, /Vally \(unrecognized version\) exit causes/],
+    [record => { record.completed = false; }, /Vally run did not complete/],
+    [record => { record.drain.event = "exit"; }, /does not show a clean drain/],
+    [record => { record.drain.exitCode = 1; }, /does not show a clean drain with this exit code/],
+    [record => { record.plan = null; }, /did not record a run plan/],
+    [record => { record.plan.totalItems = 59; }, /Vally planned 59/],
+    [record => { record.plan.evals[0].failed = true; }, /Vally planned 60/],
+    [record => { record.diagnostics.push({ severity: "warning", code: "executor-skip" }); }, /dropped planned work \(executor-skip\)/],
+    [record => { record.diagnostics.push({ severity: "error", code: "Error: secret text" }); }, /dropped planned work \(error\)$/],
+    [record => { record.plan.evals[0].model = null; }, /missing from the run summary/],
+    [record => { record.plan.evals[0].variant = "other"; }, /not in the run plan/]
+  ];
+  for (const [mutate, expected] of cases) {
+    const record = runRecord();
+    mutate(record);
+    const failures = analyzeEvalRecords(data, "fixture", { ...weekly, vallyRun: { exitCode: 0, record } }).failures;
+    assert.match(failures.map(failure => failure.message).join("\n"), expected);
+    assert.doesNotMatch(failures.map(failure => failure.message).join("\n"), /secret/);
+  }
+  const sentinel = { version: 2, drain: null, producer: null, plan: null, diagnostics: [], vallyErrors: 0, completed: false };
+  assert.deepEqual(runFailures(data, 0, sentinel), ["Vally did not reach a clean drain (forced exit, crash or signal); the run record is incomplete"]);
+  assert.throws(() => runFailures(data, 0, { ...runRecord(), version: 1 }), /unsupported format/);
+  const filtered = runRecord();
+  filtered.diagnostics.push({ severity: "warning", code: "stimuli-filtered" });
+  assert.deepEqual(runFailures(data, 0, filtered), [], "filtering is reconciled against the plan, not stimuliTotal");
+
+  const extraTrials = runRecord();
+  extraTrials.plan.evals[0].runs = 5;
+  extraTrials.plan.totalItems = 100;
+  const report = analyzeEvalRecords(data, "fixture", withRun(0, extraTrials));
+  assert.match(report.evals[0].details.join(), /stimulus-0: 3 trial\(s\) recorded but 5 planned/);
+  assert.throws(() => analyzeEvalRecords(data, "fixture", withRun(-1)), /invalid exit code/);
+});
+
+test("the CLI requires the Vally exit code and run record together for one expected run", () => {
+  const parsed = parseArguments(["--vally-exit-code", "1", "--run-record", "record.json", "results", "."]);
+  assert.equal(parsed.vallyExitCode, 1);
+  assert.equal(parsed.runRecord, "record.json");
+  assert.throws(() => parseArguments(["--vally-exit-code", "1", "results", "."]), /must be used together/);
+  assert.throws(() => parseArguments(["--run-record", "record.json", "results", "."]), /must be used together/);
+  assert.throws(() => parseArguments(["--vally-exit-code", "", "--run-record", "r.json", "results", "."]), /requires a value/);
+  assert.throws(() => parseArguments(["--vally-exit-code", "x", "--run-record", "r.json", "results", "."]), /process exit code/);
+  assert.throws(() => parseArguments(["--vally-exit-code", "0", "--run-record", "r.json", "results", "a", "b"]), /exactly one expected/);
 });
 
 test("summary shows score, threshold, and errored trials as separate fields", () => {

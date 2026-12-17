@@ -25,6 +25,8 @@ const infrastructureCommands = {
     "node scripts/check-eval-results.mjs \\",
     "  --check-quality \\",
     "  --max-errored-trial-rate 0.05 \\",
+    '  --vally-exit-code "$VALLY_EXIT_CODE" \\',
+    '  --run-record "$RUNNER_TEMP/vally-run-record.json" \\',
     '  --summary-file "$GITHUB_STEP_SUMMARY" \\',
     "  ./results ."
   ].join("\n")
@@ -97,6 +99,31 @@ function guardRecords(verdict) {
 function infrastructureCommand(name, expectedRuns = "router") {
   return getStepRun(readWorkflow(name), "Check evaluation infrastructure")
     .replaceAll("${{ steps.changed.outputs.expected_runs }}", expectedRuns);
+}
+
+// The run record the weekly reporter plugin writes for guardRecords().
+function guardRunRecord(exitCode) {
+  return {
+    version: 2,
+    drain: { event: "beforeExit", exitCode },
+    producer: { name: "vally", version: "0.16.0" },
+    plan: {
+      totalItems: 1,
+      evals: [{
+        evalName: "router-eval",
+        evalFilePath: "/repo/skills/router/evals/eval.yaml",
+        variant: "main",
+        model: "model",
+        runs: 1,
+        plannedStimulusNames: ["fixture"],
+        skippedStimulusNames: [],
+        failed: false
+      }]
+    },
+    diagnostics: [],
+    vallyErrors: 0,
+    completed: true
+  };
 }
 
 for (const name of workflows) {
@@ -186,6 +213,14 @@ test("gated evaluations fail closed while the comparative baseline remains infor
   const check = getStepRun(weekly, "Check evaluation infrastructure");
   assert.match(check, /--check-quality/);
   assert.match(check, /--max-errored-trial-rate 0\.05/);
+  assert.match(evaluation, /ASPIRE_EVAL_RUN_RECORD: \$\{\{ runner\.temp \}\}\/vally-run-record\.json/);
+  assert.match(evaluation, /--reporter-plugin "\$GITHUB_WORKSPACE\/scripts\/vally-run-recorder\.mjs"/,
+    "the run record supplies the filtered plan and Vally errors that explain its exit code");
+  assert.match(evaluation, /rm -f "\$ASPIRE_EVAL_RUN_RECORD"\r?\n\s+set \+e\r?\n\s+vally eval/,
+    "a record left by an earlier run is never read");
+  assert.match(evaluation, /echo "vally-exit-code=\$vally_status" >> "\$GITHUB_OUTPUT"/);
+  assert.match(check, /--vally-exit-code "\$VALLY_EXIT_CODE"/);
+  assert.match(check, /--run-record "\$RUNNER_TEMP\/vally-run-record\.json"/);
   assert.doesNotMatch(weekly, /\|\| true|continue-on-error/);
 
   const baseline = readWorkflow("skill-experiment.yml");
@@ -222,16 +257,21 @@ for (const [name, condition] of Object.entries(infrastructureConditions)) {
     assert.ok(steps.indexOf(check) > steps.findLastIndex(step => step.includes("vally eval")));
     assert.ok(steps.indexOf(check) < steps.indexOf(redact));
     assert.match(redact, /if: \$\{\{ !cancelled\(\) &&/);
-    assert.doesNotMatch(check, /env:|TOKEN|continue-on-error|\|\| true/);
+    assert.doesNotMatch(check, /TOKEN|continue-on-error|\|\| true/);
+    if (name === "skill-eval-weekly.yml") {
+      assert.match(check, /^        env:\r?\n          VALLY_EXIT_CODE: \$\{\{ steps\.evals\.outputs\.vally-exit-code \}\}\r?\n        run:/m);
+    } else {
+      assert.doesNotMatch(check, /env:/);
+    }
     assert.equal(getStepRun(workflow, "Check evaluation infrastructure").trim(),
       infrastructureCommands[name]);
   });
 
-  for (const [scenario, verdict, expectedStatus] of [
-    ["valid results", "valid", 0],
-    ["passing average with nested judge error", "judge-error", 1],
-    ["valid negative verdict", "negative", negativeVerdictStatus[name]],
-    ["missing artifacts after an attempted run", "missing", 1]
+  for (const [scenario, verdict, expectedStatus, vallyExitCode] of [
+    ["valid results", "valid", 0, 0],
+    ["passing average with nested judge error", "judge-error", 1, 1],
+    ["valid negative verdict", "negative", negativeVerdictStatus[name], 0],
+    ["missing artifacts after an attempted run", "missing", 1, 1]
   ]) {
     test(`${name}: actual guard command handles ${scenario}`, t => {
       const root = mkdtempSync(join(tmpdir(), "aspire-ci-guard-"));
@@ -245,8 +285,15 @@ for (const [name, condition] of Object.entries(infrastructureConditions)) {
         writeFileSync(join(directory, "results.jsonl"),
           guardRecords(verdict).map(record => JSON.stringify(record)).join("\n"));
       }
+      const runnerTemp = join(root, "runner-temp");
+      mkdirSync(runnerTemp);
+      writeFileSync(join(runnerTemp, "vally-run-record.json"), JSON.stringify(guardRunRecord(vallyExitCode)));
       const summaryFile = join(root, "step-summary.md");
-      const result = runBash(infrastructureCommand(name), root, { GITHUB_STEP_SUMMARY: summaryFile });
+      const result = runBash(infrastructureCommand(name), root, {
+        GITHUB_STEP_SUMMARY: summaryFile,
+        RUNNER_TEMP: runnerTemp,
+        VALLY_EXIT_CODE: vallyExitCode
+      });
       assert.ifError(result.error);
       assert.equal(result.status, expectedStatus, result.stderr);
       if (verdict === "judge-error") assert.match(result.stderr, /grading infrastructure error/);
