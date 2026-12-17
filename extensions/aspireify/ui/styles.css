@@ -1,0 +1,2554 @@
+body {
+    --review-max-width: 1320px;
+    --resource-detail-max-width: 780px;
+    --text-resource-title: var(--text-heading);
+    --leading-resource-title: var(--leading-heading);
+    --kind-project: var(--brand);
+    --kind-frontend: var(--true-color-pink, light-dark(#bf3989, #db61a2));
+    --kind-database: var(--true-color-cyan, light-dark(#0a7ea4, #39c5cf));
+    --kind-cache: var(--true-color-teal, light-dark(#1b7c83, #39c5cf));
+    --kind-broker: var(--true-color-yellow, var(--warning));
+    --kind-container: var(--true-color-brown, light-dark(#8c5e24, #c69026));
+    --kind-external: var(--muted);
+    --relation-reference: var(--accent);
+    --relation-wait: var(--warning);
+    --relation-parent: var(--brand);
+}
+
+.compact-resource-actions {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+}
+
+.resource-remove {
+    color: var(--danger);
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.btn {
+    height: 32px;
+}
+
+.btn-sm {
+    height: 28px;
+}
+
+.btn-icon {
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
+    padding: 0;
+}
+
+.add-icon-button {
+    display: inline-grid;
+    place-items: center;
+}
+
+input,
+select {
+    width: 100%;
+    min-width: 0;
+    height: 32px;
+    padding: 0 9px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-raised);
+    color: inherit;
+}
+
+input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+input[aria-invalid="true"] {
+    border-color: var(--danger);
+}
+
+input[aria-invalid="true"]:focus-visible {
+    outline-color: var(--danger);
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+    background: var(--surface-inset);
+    color: inherit;
+    cursor: default;
+    opacity: 1;
+}
+
+/* Keep the sticky header above the map toolbar and snapshot row (z-index 6 and 7) on scroll. */
+.canvas-toolbar {
+    z-index: 10;
+}
+
+.tb-row {
+    display: flex;
+    width: 100%;
+    max-width: var(--review-max-width);
+    align-items: center;
+    gap: 10px;
+    margin-inline: auto;
+    padding: 10px var(--gutter);
+}
+
+.tb-title {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 9px;
+}
+
+.tb-title-copy {
+    min-width: 0;
+}
+
+.tb-sub {
+    display: -webkit-box;
+    overflow: hidden;
+    max-width: 72ch;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    text-overflow: clip;
+    white-space: normal;
+}
+
+.tb-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+}
+
+.btn-ico {
+    display: inline-flex;
+    flex: 0 0 auto;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.apphost-select {
+    display: inline-flex;
+    height: 32px;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-raised);
+    color: var(--muted);
+    font-size: var(--text-meta);
+    white-space: nowrap;
+}
+
+.apphost-path {
+    max-width: 36ch;
+    overflow: hidden;
+    color: var(--text);
+    text-overflow: ellipsis;
+}
+
+.apphost-separator {
+    color: var(--muted);
+}
+
+.apphost-label {
+    font-weight: var(--font-weight-normal, 400);
+}
+
+.apphost-value {
+    color: var(--text);
+    font-weight: var(--weight-semibold);
+}
+
+.progress {
+    height: 2px;
+    overflow: hidden;
+}
+
+.progress > span {
+    display: block;
+    width: 40%;
+    height: 100%;
+    border-radius: 99px;
+    background: var(--accent);
+    transform: translateX(-100%);
+}
+
+body.is-busy .progress > span,
+body.is-loading .progress > span {
+    animation: indeterminate 1.1s ease-in-out infinite;
+}
+
+@keyframes indeterminate {
+    to {
+        transform: translateX(320%);
+    }
+}
+
+.content {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow: auto;
+    padding: 12px var(--gutter) 16px;
+}
+
+.review-groups,
+.review-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.review-groups,
+.plan {
+    width: 100%;
+    max-width: var(--review-max-width);
+    margin-inline: auto;
+}
+
+.review-groups {
+    gap: 16px;
+}
+
+.review-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.review-section-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 2px 0;
+}
+
+.review-section-heading h2 {
+    margin: 0;
+    font-size: var(--text-meta);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.review-section-heading p {
+    margin: 1px 0 0;
+    font-size: var(--text-meta);
+}
+
+.review-list {
+    gap: 8px;
+}
+
+.review-item {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 8px;
+    padding: 11px 14px;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+}
+
+.review-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+}
+
+.skeleton-copy {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 2px;
+}
+
+.skeleton-card {
+    min-height: 58px;
+    justify-content: center;
+}
+
+/* These never shrink below their content, so a long resource panel scrolls the
+   page rather than its own box. */
+.plan,
+#plan-content {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.plan-workspace {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.resource-plan {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    overflow: visible;
+}
+
+/* One dashboard-style command bar: title on the left, tools on the right. */
+.plan-toolbar {
+    position: relative;
+    z-index: 6;
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    margin-bottom: 8px;
+}
+
+.plan-title {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 2px;
+}
+
+.plan-title h1 {
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--text-heading);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-heading);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.plan-add {
+    position: relative;
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    margin-left: 6px;
+    white-space: nowrap;
+}
+
+/* Names the button on hover or focus once narrow screens hide its label. */
+.plan-add-tip {
+    display: none;
+}
+
+.plan-toolbar-spacer {
+    flex: 1 1 0;
+}
+
+/*
+ * Help tooltips: hover or keyboard focus shows them; a click pins them for
+ * touch. Escape dismisses until the pointer or focus leaves.
+ */
+.toolbar-tip {
+    position: relative;
+    display: inline-flex;
+    flex: 0 0 auto;
+}
+
+.toolbar-tip-trigger {
+    display: inline-flex;
+    min-height: 28px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--text-detail);
+    line-height: var(--leading-detail);
+    cursor: help;
+}
+
+.toolbar-tip-icon {
+    width: 28px;
+    padding: 0;
+}
+
+.toolbar-tip-trigger:hover,
+.toolbar-tip.is-open > .toolbar-tip-trigger {
+    background: var(--surface-muted);
+    color: var(--text);
+}
+
+.toolbar-tip-trigger:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+}
+
+.toolbar-tip-body {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + 6px);
+    left: 0;
+    display: none;
+    width: max-content;
+    max-width: min(360px, calc(100vw - 32px));
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+    box-shadow: 0 8px 24px var(--shadow-medium);
+    color: var(--text);
+    font-size: var(--text-meta);
+    font-weight: var(--font-weight-normal, 400);
+    line-height: var(--leading-meta);
+    text-align: left;
+    white-space: normal;
+}
+
+/* Bridges the gap so the pointer can travel into the tooltip. */
+.toolbar-tip-body::before {
+    position: absolute;
+    inset: -8px 0 auto;
+    height: 8px;
+    content: "";
+}
+
+.toolbar-tip.tip-end > .toolbar-tip-body {
+    right: 0;
+    left: auto;
+}
+
+.toolbar-tip:not(.is-dismissed):hover > .toolbar-tip-body,
+.toolbar-tip:not(.is-dismissed):has(> .toolbar-tip-trigger:focus-visible) > .toolbar-tip-body,
+.toolbar-tip:not(.is-dismissed).is-open > .toolbar-tip-body {
+    display: block;
+}
+
+.toolbar-tip-body > p {
+    margin: 0;
+    color: var(--muted);
+    text-wrap: pretty;
+}
+
+.toolbar-tip-body > p + p {
+    margin-top: 6px;
+}
+
+.editing-guidance strong {
+    color: var(--text);
+}
+
+.is-confirmed .editing-guidance {
+    display: none;
+}
+
+/* Stacks above the map toolbar so the Snapshot details tooltip is never covered. */
+.proposal-state {
+    position: relative;
+    z-index: 7;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 36px;
+    padding: 0 0 8px;
+    border-bottom: 1px solid var(--border-soft);
+}
+
+.proposal-state-main {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 10px;
+}
+
+.proposal-state strong {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--text-detail);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-detail);
+}
+
+.proposal-state strong::before {
+    content: none;
+}
+
+.proposal-state .muted {
+    max-width: 68ch;
+    margin-top: 2px;
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+    text-wrap: pretty;
+}
+
+.proposal-identity {
+    flex-direction: column;
+    gap: 2px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.toolbar-tip:not(.is-dismissed):hover > .proposal-identity,
+.toolbar-tip:not(.is-dismissed):has(> .toolbar-tip-trigger:focus-visible) > .proposal-identity,
+.toolbar-tip:not(.is-dismissed).is-open > .proposal-identity {
+    display: flex;
+}
+
+.proposal-identity code {
+    padding: 1px 5px;
+    border-radius: var(--radius-inline);
+    background: var(--surface-muted);
+    color: var(--text);
+}
+
+.compact-resources {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow: visible;
+}
+
+.empty-proposal {
+    display: flex;
+    min-height: 132px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 24px;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface-inset);
+    text-align: center;
+}
+
+.empty-proposal strong {
+    font-size: var(--text-detail);
+}
+
+.empty-proposal .muted {
+    max-width: 34ch;
+    font-size: var(--text-meta);
+}
+
+.compact-resource {
+    padding: 12px 14px;
+}
+
+.compact-resource-header {
+    display: flex;
+    min-width: 0;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    margin: -12px -14px 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-soft);
+    border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+    background: var(--surface-inset);
+}
+
+.compact-resource-identity {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.compact-resource h2 {
+    margin: 0;
+    font-size: var(--text-resource-title);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-resource-title);
+}
+
+.resource-title-line {
+    display: flex;
+    min-width: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 8px;
+}
+
+.resource-title-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.resource-type-badge {
+    display: inline-flex;
+    min-height: 22px;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 8px;
+    border: 1px solid
+        color-mix(
+            in srgb,
+            var(--resource-kind-color, var(--kind-external)) 42%,
+            var(--border-soft)
+        );
+    border-radius: 999px;
+    background: color-mix(
+        in srgb,
+        var(--resource-kind-color, var(--kind-external)) 12%,
+        var(--surface-raised)
+    );
+    color: var(--text);
+    font-size: var(--text-meta);
+    font-weight: var(--font-weight-normal, 400);
+    line-height: var(--leading-meta);
+}
+
+.resource-type-badge::before {
+    width: 7px;
+    height: 7px;
+    flex: 0 0 7px;
+    border-radius: 50%;
+    background: var(--resource-kind-color, var(--kind-external));
+    content: "";
+}
+
+.resource-project {
+    --resource-kind-color: var(--kind-project);
+}
+
+.resource-frontend {
+    --resource-kind-color: var(--kind-frontend);
+}
+
+.resource-database {
+    --resource-kind-color: var(--kind-database);
+}
+
+.resource-cache {
+    --resource-kind-color: var(--kind-cache);
+}
+
+.resource-broker {
+    --resource-kind-color: var(--kind-broker);
+}
+
+.resource-container {
+    --resource-kind-color: var(--kind-container);
+}
+
+.resource-external {
+    --resource-kind-color: var(--kind-external);
+}
+
+/*
+ * One framed box holds the map and, on request, the resource panel on its
+ * right. The frame fills the remaining height and grows to fit the panel, so
+ * the map always matches the panel and the panel never scrolls on its own.
+ */
+.relationship-workspace {
+    display: flex;
+    min-height: 220px;
+    flex: 1 0 auto;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+}
+
+/* Review warning: one compact message bar above the map, like the dashboard's
+   "parameters need values" bar. Clicking the bar expands the details in place. */
+.review-warning {
+    --review-tone: var(--warning);
+    flex: 0 0 auto;
+    margin-bottom: 8px;
+    border: 1px solid color-mix(in srgb, var(--review-tone) 45%, var(--border));
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--review-tone) 10%, var(--surface));
+    scroll-margin-block: 12px;
+}
+
+.review-warning.has-blockers {
+    --review-tone: var(--danger);
+}
+
+.review-warning-bar {
+    display: flex;
+    width: 100%;
+    min-height: 36px;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    color: var(--text);
+    font-size: var(--text-detail);
+    line-height: var(--leading-detail);
+    text-align: left;
+    cursor: pointer;
+}
+
+.review-warning-bar:hover {
+    background: color-mix(in srgb, var(--review-tone) 8%, transparent);
+}
+
+.review-warning-bar:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+}
+
+.review-warning-bar[aria-expanded="true"] {
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.review-warning-icon {
+    flex: 0 0 auto;
+    color: var(--review-tone);
+}
+
+.review-warning-summary {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    font-weight: var(--weight-semibold);
+}
+
+.review-warning-chevron {
+    flex: 0 0 auto;
+    color: var(--muted);
+    transform: rotate(90deg);
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.review-warning-bar[aria-expanded="true"] .review-warning-chevron {
+    transform: rotate(-90deg);
+}
+
+.review-warning-panel {
+    display: grid;
+    gap: 10px;
+    padding: 8px 10px 10px 34px;
+    border-top: 1px solid color-mix(in srgb, var(--review-tone) 30%, var(--border-soft));
+}
+
+.review-warning-panel[hidden] {
+    display: none;
+}
+
+.review-warning-group:empty {
+    display: none;
+}
+
+.review-warning-group h3 {
+    margin: 0 0 2px;
+    font-size: var(--text-detail);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-detail);
+}
+
+.review-warning.has-blockers #attention-blockers h3 {
+    color: var(--danger);
+}
+
+.review-warning-group > p {
+    margin: 0 0 4px;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.review-warning-list {
+    display: grid;
+    gap: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.review-warning-item {
+    display: flex;
+    min-height: 32px;
+    align-items: center;
+    gap: 12px;
+    padding: 2px 0;
+    font-size: var(--text-detail);
+    line-height: var(--leading-detail);
+    scroll-margin-block: 12px;
+}
+
+.review-warning-item + .review-warning-item {
+    border-top: 1px solid color-mix(in srgb, var(--review-tone) 18%, transparent);
+}
+
+.review-warning-item:focus-visible {
+    outline: 2px solid var(--focus, var(--accent));
+    outline-offset: -2px;
+}
+
+.review-warning-copy {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: baseline;
+    min-width: 0;
+    gap: 0 8px;
+    overflow-wrap: anywhere;
+}
+
+.review-warning-copy > .muted {
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.review-warning-item > .btn {
+    flex: 0 0 auto;
+}
+
+.review-warning-item > .btn + .btn {
+    margin-inline-start: -4px;
+}
+
+/* Legend: a toolbar tooltip naming the line styles on the map. It must not set
+   display, so the hidden tooltip state still applies. */
+.connection-legend {
+    color: var(--muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.connection-legend strong {
+    display: block;
+    color: var(--text);
+    font-weight: var(--weight-semibold);
+}
+
+.connection-legend-kinds {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 6px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.connection-legend-kinds li {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.connection-line {
+    width: 20px;
+    border-top: 2px solid var(--relationship-color);
+}
+
+.connection-wait .connection-line {
+    border-top-style: dashed;
+}
+
+.connection-parent .connection-line {
+    border-top-style: dotted;
+}
+
+/* The map fills whatever the frame leaves after the resource panel. */
+.plan-overview {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+}
+
+.topology-pan {
+    display: flex;
+    gap: 2px;
+}
+
+.topology-zoom {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.topology-zoom output {
+    min-width: 4ch;
+    text-align: center;
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+}
+
+.btn-icon {
+    width: 28px;
+    padding: 0;
+}
+
+.pan-left-icon {
+    transform: scaleX(-1);
+}
+
+.topology-state {
+    margin: 0;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-soft);
+    font-size: var(--text-meta);
+}
+
+/* The map viewport is a canvas: a faint dot grid that pans with the graph and
+   holds it centered, so space around a short graph reads as canvas. */
+.topology-scroll {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow: auto;
+    /* The zoomed graph never sizes the frame; the frame sizes the fit. */
+    contain: size;
+    background-image: radial-gradient(
+        circle,
+        color-mix(in srgb, var(--text) 18%, transparent) 1px,
+        transparent 1.5px
+    );
+    background-attachment: local;
+    background-size: 20px 20px;
+}
+
+.topology-scroll:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+}
+
+/* The surface takes the zoom and its size from the layout bounds. Auto margins
+   center it in both axes and fall back to the top-left edge when it
+   overflows, so every part stays reachable. */
+.topology-surface {
+    position: relative;
+    flex: 0 0 auto;
+    margin: auto;
+}
+
+.topology-lines {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+}
+
+/*
+ * Lines stay neutral except the selected resource's connections, which take
+ * their relationship color. Shape (solid or dashed) always carries the kind.
+ */
+.topology-edge {
+    --edge-color: color-mix(in srgb, var(--text) 50%, var(--surface));
+    fill: none;
+    stroke: var(--edge-color);
+    stroke-width: 1.5;
+}
+
+.topology-edge-wait {
+    stroke-dasharray: 5 4;
+}
+
+.topology-edge-parent {
+    stroke-dasharray: 0.1 5;
+    stroke-linecap: round;
+    stroke-width: 2;
+}
+
+.topology-edge.is-highlighted {
+    --edge-color: var(--relation-reference);
+    stroke-width: 2;
+}
+
+.topology-edge-wait.is-highlighted {
+    --edge-color: var(--relation-wait);
+}
+
+.topology-edge-parent.is-highlighted {
+    --edge-color: var(--relation-parent);
+    stroke-width: 2.5;
+}
+
+/* Nodes sit at layout coordinates; the list nesting only carries parent and child structure. */
+.topology-nodes,
+.topology-children {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.topology-nodes {
+    position: absolute;
+    inset: 0;
+}
+
+/*
+ * A node is a disc with its kind glyph, then the name and type beneath it, like
+ * the Aspire dashboard graph. The whole stack is one button.
+ */
+.topology-node {
+    position: absolute;
+    z-index: 2;
+    display: flex;
+    width: 136px;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: center;
+    cursor: pointer;
+}
+
+.topology-node-disc {
+    position: relative;
+    display: grid;
+    width: 56px;
+    height: 56px;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 1.5px solid color-mix(in srgb, var(--resource-kind-color) 55%, var(--border));
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--resource-kind-color) 10%, var(--surface-raised));
+    color: var(--resource-kind-color);
+    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.topology-node-glyph {
+    width: 24px;
+    height: 24px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.4;
+}
+
+.topology-node:hover .topology-node-disc {
+    border-color: var(--resource-kind-color);
+    background: color-mix(in srgb, var(--resource-kind-color) 18%, var(--surface-raised));
+}
+
+.topology-node.is-isolated .topology-node-disc {
+    border-style: dashed;
+}
+
+.topology-node.is-connected .topology-node-disc {
+    border-color: var(--resource-kind-color);
+}
+
+.topology-node.is-selected .topology-node-disc {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.topology-node.has-issues .topology-node-disc {
+    border-color: var(--danger);
+}
+
+.topology-node:focus-visible {
+    outline: none;
+}
+
+.topology-node:focus-visible .topology-node-disc {
+    outline: 2px solid var(--focus);
+    outline-offset: 3px;
+}
+
+.topology-node-badge {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--surface-raised);
+    border-radius: 50%;
+}
+
+.topology-node-badge.is-danger {
+    background: var(--danger);
+}
+
+.topology-node-badge.is-warning {
+    background: var(--warning);
+}
+
+.topology-node-badge.is-accent {
+    background: var(--accent);
+}
+
+/* Labels sit on a backing so any passing lines stay clear of the text. */
+.topology-node-copy {
+    display: grid;
+    max-width: 100%;
+    min-width: 0;
+    padding: 2px 7px;
+    border-radius: var(--radius-sm, 4px);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+}
+
+.topology-node .resource-title-line {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0;
+}
+
+.topology-node .resource-title-name {
+    max-width: 100%;
+    overflow: hidden;
+    font-size: var(--text-detail);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-detail);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.topology-node.is-selected .resource-title-name {
+    color: var(--accent);
+}
+
+.topology-node .resource-type-badge {
+    max-width: 100%;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.topology-node .resource-type-badge::before,
+.topology-node .resource-type-badge > [aria-hidden="true"] {
+    display: none;
+}
+
+.overview-role {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+}
+
+.overview-role-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-soft);
+    background: var(--surface-inset);
+}
+
+.overview-role-heading h2 {
+    margin: 0;
+    font-size: var(--text-detail);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-detail);
+}
+
+.overview-role-heading p {
+    margin: 1px 0 0;
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.overview-role-count {
+    min-width: 24px;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-semibold);
+    text-align: center;
+}
+
+.overview-node-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px;
+}
+
+.overview-node {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    grid-template-columns: 4px minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    padding: 9px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+}
+
+button.overview-node {
+    cursor: pointer;
+}
+
+button.overview-node:hover {
+    background: var(--surface-inset);
+}
+
+.overview-node.is-selected {
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--border-soft));
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface-raised));
+}
+
+.overview-node.has-issues {
+    border-color: color-mix(in srgb, var(--danger) 50%, var(--border-soft));
+}
+
+.overview-kind-marker {
+    width: 4px;
+    height: 32px;
+    border-radius: 99px;
+    background: var(--resource-kind-color, var(--kind-external));
+}
+
+.overview-node-copy {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.overview-node-copy .resource-title-line {
+    gap: 4px 6px;
+}
+
+.overview-node-copy .resource-title-name {
+    font-size: var(--text-detail);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-detail);
+}
+
+.overview-node-copy .resource-type-badge {
+    min-height: 20px;
+    padding-inline: 6px;
+}
+
+.overview-source {
+    overflow: hidden;
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.overview-node-meta {
+    display: flex;
+    max-width: 13ch;
+    flex-direction: column;
+    align-items: flex-end;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+    text-align: right;
+}
+
+.connection-counts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.connection-count {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.overview-edited {
+    color: var(--accent);
+    font-weight: var(--weight-semibold);
+}
+
+.overview-invalid {
+    color: var(--danger);
+    font-weight: var(--weight-semibold);
+}
+
+/* The resource panel docks inside the frame at its natural height. */
+.plan-inspector {
+    width: 360px;
+    max-width: 48%;
+    min-width: 0;
+    flex: 0 0 auto;
+    border-left: 1px solid var(--border);
+    container-type: inline-size;
+}
+
+/* Beside the map the inspector is narrow, so labels sit above their values. */
+@container (max-width: 460px) {
+    .plan-inspector .resource-fact,
+    .plan-inspector .resource-fact.is-code {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 4px;
+    }
+
+    .plan-inspector .resource-fact.is-detail dt {
+        padding-top: 0;
+    }
+}
+
+.resource-inspector {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 14px;
+    padding: 12px 16px 16px;
+}
+
+.inspector-close {
+    flex: 0 0 auto;
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+    justify-content: center;
+}
+
+.inspector-header {
+    display: flex;
+    min-width: 0;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border-soft);
+}
+
+.inspector-identity {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.inspector-header h2 {
+    margin: 0;
+    /* Centers the 22px title line on the 28px Remove and Close buttons. */
+    padding-block: 3px;
+    font-size: var(--text-resource-title);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-resource-title);
+}
+
+.plan-inspector .resource-facts,
+.plan-inspector .resource-connections,
+.plan-inspector .resource-validation {
+    width: 100%;
+}
+
+.connection-add-labeled {
+    width: auto;
+}
+
+.relationship-help {
+    width: 300px;
+}
+
+.not-proposed {
+    margin: 0;
+}
+
+.not-proposed > p {
+    margin: 0 0 4px;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.not-proposed-list {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.not-proposed-item {
+    display: flex;
+    min-height: 32px;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px 12px;
+    padding: 4px 0;
+    font-size: var(--text-detail);
+    line-height: var(--leading-detail);
+}
+
+.not-proposed-item + .not-proposed-item {
+    border-top: 1px solid color-mix(in srgb, var(--review-tone, var(--warning)) 18%, transparent);
+}
+
+.not-proposed-item strong {
+    font-weight: var(--weight-semibold);
+}
+
+.not-proposed-identity {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 16rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    overflow-wrap: anywhere;
+}
+
+.not-proposed-identity code,
+.not-proposed-status {
+    color: var(--muted);
+    font-size: var(--text-meta);
+}
+
+.not-proposed-reason,
+.not-proposed-unresolved {
+    flex-basis: 100%;
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.not-proposed-unresolved {
+    color: var(--muted);
+}
+
+.external-dependency-kind,
+.external-dependency-details {
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.external-dependency-mapping {
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
+.external-dependency-details {
+    flex-basis: 100%;
+    min-width: 0;
+}
+
+.external-dependency-details > summary {
+    min-height: 32px;
+    padding-block: 6px;
+    cursor: pointer;
+}
+
+.external-dependency-facts {
+    display: flex;
+    flex-direction: column;
+    gap: 4px 8px;
+    margin: 4px 0;
+    overflow-wrap: anywhere;
+}
+
+.external-dependency-facts dt {
+    color: var(--muted);
+}
+
+.external-dependency-facts dd {
+    min-width: 0;
+    margin: 0;
+}
+
+@media (pointer: coarse) {
+    .external-dependency-details > summary {
+        min-height: 44px;
+    }
+
+    /* Keyboard shortcuts stay in the map's description but leave the touch toolbar. */
+    .topology-keys {
+        display: none;
+    }
+}
+
+.resource-mapping {
+    display: flex;
+    min-width: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    margin: 3px 0 0;
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.resource-mapping-value {
+    color: var(--text);
+    font-weight: var(--weight-semibold);
+    overflow-wrap: anywhere;
+}
+
+.mapping-arrow {
+    color: var(--muted);
+}
+
+.resource-facts {
+    display: flex;
+    width: min(100%, var(--resource-detail-max-width));
+    flex-direction: column;
+    gap: 0;
+    margin: 0 auto;
+    overflow: hidden;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius);
+    background: var(--surface-inset);
+}
+
+.resource-field-editor {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.resource-field-control {
+    min-width: 0;
+}
+
+.resource-field-meta {
+    display: flex;
+    min-height: 18px;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.resource-field-status {
+    min-width: 0;
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.resource-field-status.is-dirty,
+.resource-field-status.is-saving {
+    color: var(--muted);
+}
+
+.resource-field-status.is-invalid,
+.resource-field-status.is-error {
+    color: var(--danger);
+}
+
+.resource-field-reset {
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+    cursor: pointer;
+}
+
+.resource-field-reset:hover {
+    text-decoration: underline;
+}
+
+.resource-fact {
+    display: grid;
+    grid-template-columns: minmax(128px, 160px) minmax(0, 1fr);
+    gap: 12px;
+    min-width: 0;
+    padding: 7px 10px;
+    border: 0;
+    border-bottom: 1px solid var(--border-soft);
+    border-radius: 0;
+    background: transparent;
+    font-size: var(--text-detail);
+    line-height: var(--leading-detail);
+}
+
+.resource-fact:last-child {
+    border-bottom: 0;
+}
+
+.resource-fact dt {
+    color: var(--muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.resource-fact dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.resource-fact.is-editable {
+    background: transparent;
+}
+
+.inline-resource-input {
+    height: 28px;
+    padding: 0 7px;
+    border-color: var(--border);
+    background: var(--surface-raised);
+}
+
+.inline-resource-input:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.inline-resource-input:focus {
+    border-color: var(--accent);
+    background: var(--surface-raised);
+}
+
+select.inline-resource-input {
+    appearance: none;
+    padding-right: 36px;
+}
+
+.inline-select-wrap {
+    position: relative;
+    display: block;
+}
+
+.inline-select-chevron {
+    position: absolute;
+    top: 50%;
+    right: 13px;
+    width: 7px;
+    height: 7px;
+    border-right: 1.5px solid var(--muted);
+    border-bottom: 1.5px solid var(--muted);
+    pointer-events: none;
+    transform: translateY(-70%) rotate(45deg);
+}
+
+.inline-select-wrap:has(select:disabled) .inline-select-chevron {
+    opacity: 0.55;
+}
+
+.resource-fact.is-detail {
+    align-items: start;
+}
+
+.resource-fact.is-detail dt {
+    padding-top: 6px;
+}
+
+.proposal-detail-input {
+    display: block;
+    width: 100%;
+    max-width: 68ch;
+    min-width: 0;
+    height: auto;
+    min-height: 44px;
+    padding: 5px 7px;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-raised);
+    color: inherit;
+    line-height: var(--leading-detail);
+    overflow-wrap: anywhere;
+    resize: none;
+    white-space: pre-wrap;
+}
+
+.inline-defaults-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 28px;
+    cursor: pointer;
+}
+
+.inline-defaults-control input {
+    flex: 0 0 auto;
+}
+
+.inline-defaults-control:has(input:disabled) {
+    cursor: default;
+}
+
+.resource-fact-value {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.resource-fact-path dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.resource-fact-path .resource-fact-value {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.copy-path-button {
+    flex: 0 0 auto;
+}
+
+.copy-path-button.is-copy-confirmed {
+    border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+    color: var(--ok);
+}
+
+.copy-path-button.is-copy-failed {
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+    color: var(--danger);
+}
+
+.compact-connections {
+    display: flex;
+    align-items: stretch;
+    flex-direction: column;
+    gap: 5px;
+    padding-top: 2px;
+    font-size: var(--text-meta);
+}
+
+.connection-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.connection-add {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    font-size: var(--text-section);
+    font-weight: var(--font-weight-normal, 400);
+}
+
+.connection-add.connection-add-labeled {
+    width: auto;
+    padding-inline: 10px;
+    font-size: var(--text-meta);
+    font-weight: var(--weight-semibold);
+}
+
+.review-item p {
+    margin: 0;
+    font-size: var(--text-meta);
+}
+
+.resource-validation {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    width: min(100%, var(--resource-detail-max-width));
+    margin-inline: auto;
+    color: var(--danger);
+    font-size: var(--text-meta);
+    line-height: 18px;
+}
+
+.resource-validation-icon {
+    flex: 0 0 14px;
+    margin-top: 1px;
+    color: var(--danger);
+}
+
+.resource-metadata,
+.connection-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.metadata-chip,
+.connection-chip {
+    display: inline-flex;
+    min-width: 0;
+    min-height: 23px;
+    align-items: center;
+    padding: 2px 8px;
+    border: 1px solid var(--border-soft);
+    border-radius: 999px;
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.metadata-chip {
+    background: var(--surface-inset);
+    color: var(--muted);
+}
+
+.resource-path {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: var(--text-meta);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.resource-detail {
+    font-size: var(--text-detail);
+}
+
+.resource-connections {
+    display: flex;
+    min-width: 0;
+    width: min(100%, var(--resource-detail-max-width));
+    flex-direction: column;
+    gap: 5px;
+    margin: auto auto 0;
+    padding-top: 9px;
+    border-top: 1px solid var(--border-soft);
+}
+
+.connection-label {
+    color: var(--text);
+    font-size: var(--text-detail);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-detail);
+}
+
+.connection-chip {
+    --relationship-color: var(--relation-reference);
+    min-height: 28px;
+    border-color: color-mix(
+        in srgb,
+        var(--relationship-color) 58%,
+        var(--border-soft)
+    );
+    background: color-mix(
+        in srgb,
+        var(--relationship-color) 11%,
+        var(--surface-raised)
+    );
+    color: var(--text);
+    cursor: pointer;
+}
+
+.connection-reference {
+    --relationship-color: var(--relation-reference);
+}
+
+.connection-wait {
+    --relationship-color: var(--relation-wait);
+}
+
+.connection-parent {
+    --relationship-color: var(--relation-parent);
+}
+
+.connection-chip:hover {
+    border-color: var(--relationship-color);
+    background: color-mix(
+        in srgb,
+        var(--relationship-color) 18%,
+        var(--surface-raised)
+    );
+}
+
+.connection-chip-affordance {
+    margin-inline-start: 4px;
+    padding-inline-start: 6px;
+    border-inline-start: 1px solid
+        color-mix(in srgb, var(--relationship-color) 45%, transparent);
+    color: color-mix(in srgb, var(--relationship-color), var(--text) 25%);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-semibold);
+}
+
+.connection-chip:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+}
+
+.resource-independent {
+    font-size: var(--text-meta);
+}
+
+.action-footer {
+    position: sticky;
+    z-index: 8;
+    bottom: 0;
+    display: flex;
+    min-height: 52px;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+}
+
+body:has(dialog[open]) .action-footer {
+    visibility: hidden;
+}
+
+.action-footer-inner {
+    display: flex;
+    width: 100%;
+    max-width: var(--review-max-width);
+    min-height: 52px;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-inline: auto;
+    padding: 6px var(--gutter);
+}
+
+.history-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.confirm-summary,
+.footer-note {
+    min-width: 0;
+    flex: 1 1 auto;
+    margin-right: auto;
+    font-size: var(--text-meta);
+    line-height: var(--leading-meta);
+}
+
+.confirm-summary {
+    max-width: 68ch;
+}
+
+.action-footer .btn-primary {
+    min-width: 96px;
+    height: 40px;
+}
+
+.footer-note:not([hidden]) {
+    color: var(--danger);
+}
+
+body.is-confirmed .footer-note:not([hidden]) {
+    color: var(--muted);
+}
+
+.state-card {
+    display: flex;
+    max-width: 620px;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin: auto;
+    padding: 32px 20px;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+    text-align: center;
+}
+
+.state-card p {
+    margin: 0;
+}
+
+.state-icon {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    font-weight: var(--weight-semibold);
+}
+
+.skeleton {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius);
+    background: var(--surface-muted);
+}
+
+.skeleton::after {
+    position: absolute;
+    inset: 0;
+    content: "";
+    background: linear-gradient(
+        90deg,
+        transparent,
+        color-mix(in srgb, var(--text) 10%, transparent),
+        transparent
+    );
+    transform: translateX(-100%);
+    animation: shimmer 1.25s ease-in-out infinite;
+}
+
+.sk-line {
+    height: 11px;
+    border-radius: 5px;
+}
+
+@keyframes shimmer {
+    to {
+        transform: translateX(100%);
+    }
+}
+
+dialog {
+    width: min(440px, calc(100vw - 24px));
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-raised);
+    color: inherit;
+    box-shadow: var(--shadow-floating-large, 0 12px 32px rgb(31 35 40 / 0.22));
+}
+
+dialog::backdrop {
+    background: rgb(31 35 40 / 0.35);
+}
+
+dialog form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-height: calc(100vh - 24px);
+    overflow: auto;
+    padding: 16px;
+}
+
+.dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.dialog-head > div {
+    min-width: 0;
+}
+
+.dialog-close {
+    position: relative;
+    flex: 0 0 auto;
+    margin: -8px -8px 0 0;
+}
+
+.dialog-head h2 {
+    margin: 0;
+    font-size: var(--text-heading);
+}
+
+.dialog-head p {
+    margin: 2px 0 0;
+    font-size: var(--text-meta);
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: var(--text-meta);
+    font-weight: var(--weight-semibold);
+}
+
+.field small {
+    font-size: var(--text-meta);
+    font-weight: var(--font-weight-normal, 400);
+}
+
+.check-field {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 9px;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-lg);
+}
+
+.check-field input {
+    flex: 0 0 auto;
+    margin-top: 2px;
+}
+
+.check-field span {
+    display: flex;
+    flex-direction: column;
+}
+
+.check-field small {
+    font-size: var(--text-meta);
+    font-weight: var(--font-weight-normal, 400);
+}
+
+.dialog-section {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 10px;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-lg);
+}
+
+.dialog-section-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--text-meta);
+}
+
+.dialog-add-connection {
+    width: 28px;
+    height: 28px;
+    font-size: var(--text-section);
+    font-weight: var(--font-weight-normal, 400);
+}
+
+.add-resource-connections {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.add-connection-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.8fr) minmax(0, 1fr) 28px;
+    gap: 6px;
+    align-items: center;
+}
+
+.add-connection-row select {
+    min-width: 0;
+}
+
+.add-connection-remove {
+    width: 28px;
+    height: 28px;
+    color: var(--danger);
+    font-size: var(--text-section);
+}
+
+.dialog-connection-empty {
+    font-size: var(--text-meta);
+}
+
+.dialog-connection-empty {
+    padding: 3px 1px;
+}
+
+.dialog-error {
+    margin: 0;
+    color: var(--danger);
+    font-size: var(--text-meta);
+    line-height: 18px;
+}
+
+.dialog-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 4px;
+}
+
+.dialog-spacer {
+    flex: 1 1 auto;
+}
+
+.dialog-secondary-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+#snapshot:not([hidden]) .resource-plan,
+#snapshot:not([hidden]) .review-section,
+#snapshot:not([hidden]) .proposal-state {
+    /* Backwards fill drops the transform afterward, so no stacking context lingers. */
+    animation: rise 0.24s ease backwards;
+}
+
+@keyframes rise {
+    from {
+        opacity: 0;
+        transform: translateY(5px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@media (max-width: 719px) {
+    body {
+        height: auto;
+        min-height: 100dvh;
+        overflow: auto;
+    }
+
+    .content {
+        flex: 0 0 auto;
+        overflow: visible;
+    }
+
+    .action-footer {
+        position: static;
+    }
+
+    /* Narrow screens stack the panel under a fixed-height map, still inside the
+       frame; the page scrolls to the panel instead of the panel scrolling. */
+    .relationship-workspace {
+        flex: 0 0 auto;
+        flex-direction: column;
+    }
+
+    .plan-overview {
+        height: min(70dvh, 560px);
+        flex: 0 0 auto;
+    }
+
+    .plan-inspector {
+        width: auto;
+        max-width: none;
+        flex: 0 0 auto;
+        border-top: 1px solid var(--border);
+        border-left: 0;
+    }
+
+    .inspector-close {
+        width: 44px;
+        min-width: 44px;
+        margin: -8px -8px 0 0;
+    }
+
+    /* 44px touch targets overhang the 28px title line so their labels stay centered on it. */
+    .inspector-header > .compact-resource-actions {
+        margin-top: -8px;
+    }
+
+    .review-warning-copy {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .review-warning-panel {
+        padding-left: 10px;
+    }
+
+    .btn,
+    .btn-icon,
+    .connection-add:not(.connection-add-labeled),
+    .dialog-add-connection,
+    .add-connection-remove {
+        min-height: 44px;
+    }
+
+    .btn-icon,
+    .connection-add:not(.connection-add-labeled),
+    .dialog-add-connection,
+    .add-connection-remove {
+        width: 44px;
+        height: 44px;
+    }
+
+    .btn-sm,
+    input,
+    select {
+        min-height: 44px;
+    }
+
+    .resource-field-reset {
+        display: inline-flex;
+        min-height: 44px;
+        align-items: center;
+    }
+
+    .connection-chip,
+    .toolbar-tip-trigger,
+    .review-warning-bar {
+        min-height: 44px;
+    }
+
+    .toolbar-tip-icon {
+        width: 44px;
+    }
+}
+
+@media (max-width: 560px) {
+    .tb-row {
+        align-items: flex-start;
+    }
+
+    .tb-actions {
+        align-self: flex-start;
+    }
+
+    .apphost-select {
+        max-width: 174px;
+    }
+
+    /* The add button stays beside the title at every width; only its label hides. */
+    .plan-add > span:not(.plan-add-tip) {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+    }
+
+    .plan-add {
+        width: 44px;
+        justify-content: center;
+        padding: 0;
+    }
+
+    .plan-add-tip {
+        position: absolute;
+        z-index: 30;
+        top: calc(100% + 6px);
+        left: 0;
+        width: max-content;
+        padding: 6px 10px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        background: var(--surface-raised);
+        box-shadow: 0 8px 24px var(--shadow-medium);
+        color: var(--text);
+        font-size: var(--text-meta);
+        font-weight: var(--font-weight-normal, 400);
+        line-height: var(--leading-meta);
+        cursor: default;
+    }
+
+    /* Bridges the gap so the pointer can travel into the tip. */
+    .plan-add-tip::before {
+        position: absolute;
+        inset: -8px 0 auto;
+        height: 8px;
+        content: "";
+    }
+
+    .plan-add:not(.is-dismissed):hover > .plan-add-tip,
+    .plan-add:not(.is-dismissed):focus-visible > .plan-add-tip {
+        display: block;
+    }
+
+    /* Zoom and pan share their own row below the title and help tips. */
+    .plan-toolbar {
+        row-gap: 0;
+    }
+
+    .plan-toolbar::after {
+        content: "";
+        order: 1;
+        flex: 0 0 100%;
+        height: 6px;
+    }
+
+    .topology-zoom,
+    .topology-pan {
+        order: 2;
+    }
+
+    .action-footer {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .proposal-state {
+        flex-wrap: wrap;
+        gap: 4px 12px;
+    }
+
+    .proposal-identity {
+        justify-content: flex-start;
+    }
+
+    .resource-fact {
+        grid-template-columns: minmax(96px, 0.36fr) minmax(0, 1fr);
+        gap: 8px;
+    }
+
+    .resource-fact.is-code {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2px;
+    }
+
+    .action-footer-inner {
+        display: grid;
+        min-height: 84px;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 6px 10px;
+    }
+
+    .confirm-summary,
+    .footer-note {
+        grid-column: 1 / -1;
+        grid-row: 1;
+        margin: 0;
+    }
+
+    .history-actions {
+        grid-column: 1;
+        grid-row: 3;
+    }
+
+    .action-footer .btn-primary {
+        grid-column: 3;
+        grid-row: 3;
+        width: auto;
+        min-width: 104px;
+    }
+
+    .add-connection-row {
+        grid-template-columns: minmax(0, 1fr) 28px;
+    }
+
+    .add-connection-row [data-add-connection-direction],
+    .add-connection-row [data-add-connection-kind],
+    .add-connection-row [data-add-connection-target] {
+        grid-column: 1;
+    }
+
+    .add-connection-remove {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+}
+
+@media (max-width: 419px) {
+    .tb-row {
+        flex-wrap: wrap;
+    }
+
+    .tb-actions {
+        width: 100%;
+    }
+
+    .apphost-select {
+        width: 100%;
+        max-width: none;
+    }
+
+    .apphost-path {
+        flex: 1 1 auto;
+        max-width: none;
+    }
+
+    .resource-fact,
+    .resource-fact.is-code {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 3px;
+    }
+
+    .resource-fact.is-detail dt {
+        padding-top: 0;
+    }
+
+    .overview-node {
+        grid-template-columns: 4px minmax(0, 1fr);
+    }
+
+    .overview-node-meta {
+        grid-column: 2;
+        max-width: none;
+        flex-direction: row;
+        align-items: center;
+        gap: 8px;
+        text-align: left;
+    }
+
+    .overview-source {
+        white-space: normal;
+    }
+
+    .resource-inspector {
+        padding: 12px;
+    }
+}
+
+@media (max-width: 480px) {
+    #add-resource-dialog,
+    #connection-dialog {
+        inset: 0;
+        width: 100vw;
+        max-width: none;
+        height: 100dvh;
+        max-height: none;
+        margin: 0;
+        border: 0;
+        border-radius: 0;
+    }
+
+    #add-resource-dialog form,
+    #connection-dialog form {
+        min-height: 100dvh;
+        max-height: 100dvh;
+    }
+
+    #add-resource-dialog .dialog-actions,
+    #connection-dialog .dialog-actions {
+        margin-top: auto;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body.is-busy .progress > span,
+    body.is-loading .progress > span,
+    .skeleton::after,
+    #snapshot:not([hidden]) .resource-plan,
+    #snapshot:not([hidden]) .review-section,
+    #snapshot:not([hidden]) .proposal-state {
+        animation: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .topology-scroll {
+        background-image: none;
+    }
+
+    .topology-node-disc,
+    .topology-node.is-selected .topology-node-disc {
+        border-color: CanvasText;
+        color: CanvasText;
+    }
+
+    .topology-node.is-selected .topology-node-disc {
+        border-width: 3px;
+        border-color: Highlight;
+    }
+
+    .topology-node-badge {
+        forced-color-adjust: none;
+        background: Mark;
+    }
+
+    .topology-node-copy {
+        background: Canvas;
+    }
+}

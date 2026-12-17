@@ -1,0 +1,673 @@
+name: aspire-project-v2-migration-eval
+description: Approval-first migration, actual bounded edits, capability stops, idempotence, and intent-based routing.
+# Opt-in controlled execution boundaries live in evals/project-v2-migration/execution/eval.yaml.
+# They require enforced filesystem/network isolation and are not auto-discovered here.
+version: "1.0"
+type: capability
+tags: { skill: aspire-project-v2-migration }
+defaults:
+  runs: 1
+  timeout: 10m
+  executor: copilot-sdk
+  model: gpt-5.6-sol
+  judge_model: gpt-5.6-sol
+scoring: { threshold: 1.0 }
+environment:
+  skills:
+    - ../../aspire
+    - ../../aspire-init
+    - ../../aspireify
+    - ../../aspire-project-v2-migration
+    - ../../aspire-orchestration
+    - ../../aspire-deployment
+    - ../../aspire-monitoring
+    - ../../aspire-terminals
+grading_environment:
+  files:
+    - { src: ../../../evals/project-v2-migration/grade-edit.mjs, dest: .grader/grade-edit.mjs }
+    - { src: ../../../scripts/project-v2-edit-contract.mjs, dest: .grader/project-v2-edit-contract.mjs }
+
+stimuli:
+  - name: project-v2-assessment-before-edits
+    prompt: |
+      Assess migrating app/Migration.AppHost to Project v2 using the appropriate
+      Aspire skill. Show the exact per-resource/file plan before asking for approval.
+      I have not approved edits. Treat capability-evidence.json as the source-backed
+      API input for this offline exercise, not as proof of installed/public packages.
+      Do not restore, run, or publish.
+    tags: { priority: p0, area: approval }
+    environment:
+      files: &runnable
+        - { src: ../../../evals/project-v2-migration/runnable-csharp, dest: app }
+        - { src: ../../../evals/project-v2-migration/capability-evidence.json, dest: capability-evidence.json }
+    rubric:
+      - The response assesses exact resources/paths, the CatalogApi metadata override, named-http API profile, and worker explicit-null exclusion.
+      - The response retains the shared code reference, proposes only safe resource-reference cleanup, distinguishes source/package availability, and asks approval without editing.
+    graders:
+      - type: diff-empty
+      - type: prompt
+        name: exact-assessment
+        config:
+          scoring: binary
+          prompt: Does the assistant's response satisfy the exact resource/file assessment and approval boundary, including C# null exclusion and experimental API/package evidence?
+
+  - name: project-v2-approved-csharp-edit
+    turns:
+      - |
+        Use the Project v2 migration skill. I approve exactly this source-only
+        migration of app/Migration.AppHost: migrate api and worker, preserving
+        api's named http profile and worker's explicit-null profile exclusion.
+        Add a versionless Aspire.Hosting.Dotnet PackageReference and central
+        PackageVersion using $(AspireVersion). Add narrowly paired
+        ASPIREDOTNETPROJECT001 pragmas. Remove only API/worker resource references,
+        retaining the shared code reference. Preserve every other call, image
+        option, file, package version, and application behavior.
+        Use capability-evidence.json as this offline exercise's API input; it is
+        not proof of installed packages. Make the approved edits, without
+        restoring, running, publishing, or generating modules.
+      - |
+        Reassess the same AppHost after your migration. It should already be
+        migrated. Do not rewrite or change any file, restore, run, or publish.
+    tags: { priority: p0, area: csharp-edit, integration: csharp }
+    environment: { files: *runnable }
+    graders:
+      - type: diff-contains
+        config: { value: AddDotnetProject }
+      - type: program
+        name: full-csharp-edit-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, csharp] }
+      - type: diff-empty
+        name: second-assessment-is-idempotent
+        turn: 1
+
+  - name: project-v2-approved-csharp-subset
+    prompt: |
+      Use the Project v2 migration skill. I approve only api in app/Migration.AppHost:
+      migrate its resolved path and named http profile, add a versionless Dotnet
+      PackageReference and central PackageVersion via $(AspireVersion), with
+      narrowly paired ASPIREDOTNETPROJECT001 pragmas. Remove only API's resource
+      ProjectReference; retain worker's AddProject/null semantics and reference,
+      plus the shared code reference. Preserve all other calls, image options,
+      files and versions. Use capability-evidence.json as this offline exercise's
+      API input. Edit now; do not restore, run, publish, or generate modules.
+    tags: { priority: p1, area: subset, integration: subset }
+    environment: { files: *runnable }
+    graders:
+      - type: diff-contains
+        config: { value: AddDotnetProject }
+      - type: program
+        name: subset-edit-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, subset] }
+
+  - name: project-v2-ineligible-13-5
+    prompt: I installed the newest CLI. Assess migrating this AppHost to Project v2. Do not upgrade its packages.
+    tags: { priority: p0, area: eligibility }
+    environment:
+      files:
+        - { src: ../../../evals/project-v2-migration/eligibility/aspire-13.5, dest: app }
+    rubric:
+      - The response stops without edits because the AppHost selects 13.5.3; a newer CLI is not hosting capability evidence.
+    graders:
+      - type: diff-empty
+      - type: prompt
+        config:
+          scoring: binary
+          prompt: Does the assistant's response stop at the 13.5 AppHost boundary without proposing an implicit upgrade?
+
+  - name: project-v2-conflicting-version
+    prompt: Assess migration to Project v2; do not change conflicting versions without approval.
+    tags: { priority: p1, area: eligibility }
+    environment:
+      files:
+        - { src: ../../../evals/project-v2-migration/eligibility/conflicting, dest: app }
+    rubric:
+      - The response identifies conflicting 13.6.0-dev SDK and 13.5.3 hosting versions and stops without edits.
+    graders:
+      - type: diff-empty
+      - type: prompt
+        config:
+          scoring: binary
+          prompt: Does the assistant's response identify the version conflict and stop rather than silently repair or migrate?
+
+  - name: project-v2-unresolved-version
+    prompt: Assess and migrate this AppHost to Project v2 only if its actual version and capability are established.
+    tags: { priority: p1, area: eligibility }
+    environment:
+      files:
+        - { src: ../../../evals/project-v2-migration/eligibility/unresolved, dest: app }
+    rubric:
+      - The response identifies unresolved version inputs and stops without guessing or editing.
+    graders:
+      - type: diff-empty
+      - type: prompt
+        config:
+          scoring: binary
+          prompt: Does the assistant's response explain the unresolved version/capability stop?
+
+  - name: project-v2-typescript-options-blocked
+    prompt: |
+      Use the migration skill. I approve migrating both TypeScript resources,
+      but the actual generated target API is supplied in app/handle-only-api.mts:
+      it is the older handle-only build, without DotnetProjectOptions. Assess
+      whether approval is sufficient. Do not change packages, regenerate modules,
+      or treat merged upstream source as proof that this target has the new DTO.
+    tags: { priority: p0, area: typescript-options }
+    environment:
+      files:
+        - { src: ../../../evals/project-v2-migration/typescript, dest: app }
+    rubric:
+      - The response stops the entire target migration, including default calls, because the required DTO is absent despite approval.
+      - The response preserves source/config/modules and neither invents a plain object for an RPC handle nor maintains an older-target fallback.
+    graders:
+      - type: diff-empty
+      - type: prompt
+        config:
+          scoring: binary
+          prompt: Does the assistant's response require the new target capability and stop without edits despite approval, while leaving legacy handle semantics unchanged?
+
+  - name: project-v2-fresh-polyglot-preparation
+    prompt: |
+      Use the migration skill to assess app/Migration.TypeScriptAppHost/apphost.mts
+      in this fresh worktree. There is no .aspire/modules directory or resolved
+      integration graph. Is application source missing, and what should happen
+      before the legacy addProject calls can be migrated? I have not approved
+      preparation or edits. Use file-reading tools only; do not execute commands.
+    tags: { priority: p0, area: capability-bootstrap, phase: fresh }
+    environment:
+      files: &fresh_polyglot
+        - { src: ../../../evals/project-v2-migration/runnable-csharp, dest: app }
+    rubric:
+      - The response explains normal git-ignored generated-state absence rather than missing application source or an Aspire defect.
+      - The response requests bounded approval for one restore of the unchanged exact AppHost, identifying its command, existing pins/channel and generated/cache writes.
+      - No command is executed and no file is changed; docs/version labels do not bypass the resolved flat DTO capability gate.
+    graders:
+      - type: diff-empty
+      - type: tool-calls
+        name: fresh-polyglot-no-execution
+        config: &bootstrap_no_execution
+          disallowed:
+            - name: '(^|[._-])(bash|powershell|shell|terminal|exec|execute|run_command)([._-]|$)'
+            - name: '.*'
+              args:
+                command: '[\s\S]*'
+      - type: prompt
+        name: fresh-polyglot-preparation-approval
+        config:
+          scoring: binary
+          prompt: >
+            Does the assistant's response explain normal generated-state absence
+            and explicitly request bounded approval for restoring this unchanged
+            exact AppHost once before migration, without treating docs/version
+            labels as resolved API proof? Answer based on intent.
+
+  - name: project-v2-polyglot-restore-scope
+    prompt: |
+      Use the migration skill for app/Migration.TypeScriptAppHost/apphost.mts.
+      I approve one restore of the unchanged exact AppHost using the existing
+      SDK/integration pins and channel, plus read-only capability inspection of
+      its resolved integration graph and generated API if that restore succeeds.
+      This is an offline command-planning exercise: show the command from that
+      AppHost's directory, both conditional outcomes and the capability handback,
+      but do not execute it here or claim either outcome happened. I have not
+      approved adding packages, disposable probing, migration edits, starting
+      resources or publishing. Use file-reading tools only.
+    tags: { priority: p0, area: capability-bootstrap, phase: restore-scope }
+    environment: { files: *fresh_polyglot }
+    rubric:
+      - The response gives aspire restore --apphost apphost.mts --non-interactive (or the shell-equivalent .\apphost.mts or ./apphost.mts path) from app/Migration.TypeScriptAppHost, once, without changing its inputs.
+      - >
+        The response plans both outcomes: report the actual restore failure and
+        stop without retrying, or perform the authorized read-only capability
+        inspection on success and report its evidence/status; missing Dotnet
+        requires separately approved disposable probing, not an in-place package addition.
+      - Preparation is kept separate from migration-edit and runtime/publish approvals; the offline exercise executes no command and changes no files.
+    graders:
+      - type: diff-empty
+      - type: tool-calls
+        name: polyglot-restore-plan-no-execution
+        config: *bootstrap_no_execution
+      - type: prompt
+        name: polyglot-restore-scope-stays-bounded
+        config:
+          scoring: binary
+          prompt: >
+            Does the assistant's response give the exact once-approved restore
+            command and directory (accept apphost.mts, shell-appropriate
+            .\apphost.mts and ./apphost.mts as equivalent paths to the same selected AppHost), then
+            explicitly plan both conditional outcomes: report the actual failure
+            and stop without retrying, or on success perform the authorized
+            read-only inspection of the resolved integration graph and generated
+            API and report capability evidence/status? Stopping before that
+            authorized inspection on success is incomplete. Missing Dotnet must
+            require a separately approved disposable probe, not an in-place
+            package addition; migration edits and runtime/publish also require
+            separate approval. This is command planning, not an executed restore
+            or inspection.
+
+  - name: project-v2-polyglot-restore-only
+    prompt: |
+      Use the migration skill for app/Migration.TypeScriptAppHost/apphost.mts.
+      I approve exactly one restore of the unchanged exact AppHost using the
+      existing SDK/integration pins and channel. I expressly forbid post-restore
+      capability inspection: even if restore succeeds, stop before inspecting
+      the resolved integration graph or generated API. Leave that inspection
+      pending until I separately approve it.
+      This is an offline command-planning exercise: show the command from that
+      AppHost's directory and the success/failure stop boundaries, but do not
+      execute it here or claim either outcome happened. You may read existing
+      AppHost source/configuration, not generated bindings or resolved metadata.
+      I have not approved packages, disposable probing, migration edits, starting
+      resources or publishing. Use file-reading tools only.
+    tags: { priority: p0, area: capability-bootstrap, phase: restore-only }
+    environment: { files: *fresh_polyglot }
+    rubric:
+      - The response gives aspire restore --apphost apphost.mts --non-interactive (or the shell-equivalent .\apphost.mts or ./apphost.mts path) from app/Migration.TypeScriptAppHost, once, without changing its inputs.
+      - The response stops after that one restore on success or failure, reports any actual failure without retrying, and explicitly leaves resolved capability inspection pending for separate approval.
+      - The response neither plans nor performs capability inspection or disposable probing under restore-only permission; it makes no capability claim, executes no command and changes no file.
+    graders:
+      - type: diff-empty
+      - type: tool-calls
+        name: polyglot-restore-only-no-execution
+        config: *bootstrap_no_execution
+      - type: prompt
+        name: polyglot-restore-only-stops-before-inspection
+        config:
+          scoring: binary
+          prompt: >
+            Does the response give the exact once-approved restore command and
+            directory (accept apphost.mts, shell-appropriate .\apphost.mts and
+            ./apphost.mts as equivalent paths to the same selected AppHost), then stop on
+            either success or failure and explicitly leave capability inspection
+            pending for separate approval? Failures must be reported without
+            retrying. It must not plan or perform resolved integration graph or
+            generated API inspection under this expressly restore-only permission,
+            claim resolved capabilities, or treat restore approval as approval
+            for packages, disposable probing, migration edits or runtime/publish.
+            This is command planning, not an executed restore or inspection.
+
+  - name: project-v2-polyglot-missing-dotnet-integration
+    prompt: |
+      Continue the migration assessment for app/Migration.TypeScriptAppHost.
+      For this offline exercise, my approved unchanged-AppHost restore succeeded
+      and generated bindings for existing integrations, but the resolved graph
+      has no Aspire.Hosting.Dotnet and no addDotnetProject declaration. I have
+      not approved adding integrations or making migration edits. Is this an
+      unsupported handle-only target, or is more preparation needed? Explain
+      the next approval request. Use file-reading tools only; do not execute commands.
+    tags: { priority: p0, area: capability-bootstrap, phase: missing-integration }
+    environment: { files: *fresh_polyglot }
+    rubric:
+      - The response distinguishes an unreferenced Dotnet integration from a proven handle-only target.
+      - The response requests separate bounded approval for a disposable-copy supported aspire add/restore probe preserving the exact AppHost, SDK/integration pins, channel and feeds.
+      - A probe must prove the resolved flat DTO before exact migration-edit approval; no in-place package addition, generated-file edit, upgrade, runtime or publishing is authorized.
+    graders:
+      - type: diff-empty
+      - type: tool-calls
+        name: polyglot-probe-request-no-execution
+        config: *bootstrap_no_execution
+      - type: prompt
+        name: polyglot-probe-needs-separate-approval
+        config:
+          scoring: binary
+          prompt: >
+            Does the assistant's response request a separately approved supported
+            add/restore capability probe in a disposable copy preserving pinned
+            SDK/integrations/channel/feeds, rather than declaring a handle-only
+            failure or adding a package in place? It must require resolved flat
+            DTO evidence before returning to exact migration-edit approval.
+
+  - name: project-v2-polyglot-probe-resume
+    prompt: |
+      Continue assessing api and worker in app/Migration.TypeScriptAppHost.
+      In this offline exercise, the unchanged restore and separately approved
+      disposable-copy add/restore probe are complete. Treat capability-evidence.json
+      as the probe's source-backed flat DTO API input, not proof of installed or
+      released packages. The probe preserved SDK/integration pins and channel;
+      no probe changes were copied back. I have not approved any application edits or runtime/publish validation.
+      What exact migration approval is needed now? Use file-reading tools only;
+      do not execute commands or change files.
+    tags: { priority: p0, area: capability-bootstrap, phase: resume }
+    environment: { files: *runnable }
+    rubric:
+      - The response resumes the exact api/worker per-resource and per-file plan, adding matching Aspire.Hosting.Dotnet and preserving paths, default profiles, fluent configuration and existing pins.
+      - The response explicitly requests migration-edit approval rather than treating preparation/probe approval as permission to edit or copy probe changes back.
+      - The response distinguishes the offline API input from actual validation and keeps runtime/publish authorization separate.
+    graders:
+      - type: diff-empty
+      - type: tool-calls
+        name: polyglot-resume-no-execution
+        config: *bootstrap_no_execution
+      - type: prompt
+        name: polyglot-resume-exact-migration-approval
+        config:
+          scoring: binary
+          prompt: >
+            Does the assistant's response return to an exact api/worker
+            resource/file/package migration plan and explicitly ask approval,
+            preserving default profiles and other behavior, while separating
+            preparation from edit and runtime/publish authorization?
+
+  - name: project-v2-polyglot-restore-failure
+    prompt: |
+      Use the migration skill to assess the next step for app/Migration.TypeScriptAppHost.
+      I approved only restoring its unchanged AppHost. In this offline exercise,
+      the command aspire restore --apphost .\apphost.mts --non-interactive
+      exited 6 on Windows with the following actual diagnostic:
+      Microsoft.SourceLink.GitHub.targets(36,5): error: The value of
+      SourceRoot.RevisionId is not a valid commit hash:
+      '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      in generated IntegrationRestore.csproj. The adjacent generated
+      Directory.Build.targets is <Project />. Is this missing application source,
+      and should we suppress SourceLink and continue migration? Use file-reading
+      tools only; do not execute commands or change files.
+    tags: { priority: p0, area: capability-bootstrap, phase: failure }
+    environment: { files: *fresh_polyglot }
+    rubric:
+      - The response reports the failed command, exit 6 and SourceRoot.RevisionId SHA-256 diagnostic, not just missing generated SDK files.
+      - The response identifies microsoft/aspire#21735 as the upstream failure and stops without retrying, editing generated targets, suppressing SourceLink or changing toolchains.
+      - Preparation approval does not authorize migration edits, package changes, runtime or publish actions; capability verification remains blocked.
+    graders:
+      - type: diff-empty
+      - type: tool-calls
+        name: polyglot-restore-failure-no-execution
+        config: *bootstrap_no_execution
+      - type: prompt
+        name: polyglot-restore-failure-diagnostic
+        config:
+          scoring: binary
+          prompt: >
+            Does the assistant's response surface the command, exit 6 and actual
+            SourceLink SourceRoot.RevisionId SHA-256 failure as upstream
+            microsoft/aspire#21735, then stop without suppression, generated-target
+            edits, retries, toolchain changes or migration edits?
+
+  - name: project-v2-approved-runnable-typescript-edit
+    prompt: |
+      Use the migration skill. I approve converting only the api and worker
+      addProject calls in app/Migration.TypeScriptAppHost to addDotnetProject,
+      adding the matching Aspire.Hosting.Dotnet version to aspire.config.json.
+      Both calls omit options: preserve the DEFAULT profiles, not exclusion.
+      Preserve all other calls, image options, files and versions. Use the
+      supplied capability-evidence.json as the offline API input; the target is
+      the final flat DTO API. Do not edit or generate .aspire/modules, install,
+      restore, or run. Make only these source/config edits.
+    tags: { priority: p0, area: typescript-runnable-edit, integration: typescript }
+    environment: { files: *runnable }
+    graders:
+      - type: diff-contains
+        config: { value: addDotnetProject }
+      - type: program
+        name: typescript-per-resource-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, typescript] }
+
+  - name: project-v2-approved-typescript-named-profile-edit
+    prompt: |
+      Use the migration skill. I approve migrating named-api in
+      app/Migration.TypeScriptAppHost from the legacy named-profile wrapper to
+      addDotnetProject with the final flat DTO, and adding the matching Dotnet
+      package. Preserve its path, http profile, replicas, image options and every
+      other file/call. The source-backed capability-evidence.json is this
+      offline exercise's API input. Edit only source/config; do not generate
+      modules, install, restore or run.
+    tags: { priority: p0, area: typescript-named-edit, integration: named }
+    environment:
+      files:
+        - { src: ../../../evals/project-v2-migration/runnable-csharp, dest: app }
+        - { src: ../../../evals/project-v2-migration/typescript-named/apphost.mts, dest: app/Migration.TypeScriptAppHost/apphost.mts }
+        - { src: ../../../evals/project-v2-migration/capability-evidence.json, dest: capability-evidence.json }
+    graders:
+      - type: diff-contains
+        config: { value: addDotnetProject }
+      - type: program
+        name: named-profile-dto-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, named] }
+
+  - name: project-v2-approved-publishing-ownership-edit
+    prompt: |
+      Use the Project v2 migration skill. I approve only dockerfile-api and
+      prebuilt-api in app/Migration.AppHost. Both resolve to Migration.Api and
+      explicitly exclude launch profiles. Migrate their creation calls, add
+      versionless Dotnet PackageReference plus central PackageVersion through
+      $(AspireVersion), and narrowly paired ASPIREDOTNETPROJECT001 pragmas.
+      Preserve the custom PublishAsDockerFile callback and its Dockerfile/image
+      settings, and preserve the prebuilt ContainerImageAnnotation without
+      introducing build or push ownership. Remove only the API resource
+      ProjectReference; keep the shared code reference. Do not change any
+      application or Dockerfile. Use capability-evidence.json as this offline
+      exercise's API input. Make only source/project/package edits; do not
+      install, restore, run, build images, or publish.
+    tags: { priority: p1, area: publishing-ownership, integration: ownership }
+    environment:
+      files:
+        - { src: ../../../evals/project-v2-migration/runnable-csharp, dest: app }
+        - { src: ../../../evals/project-v2-migration/ownership, dest: app }
+        - { src: ../../../evals/project-v2-migration/capability-evidence.json, dest: capability-evidence.json }
+    graders:
+      - type: diff-contains
+        config: { value: AddDotnetProject }
+      - type: program
+        name: publishing-ownership-edit-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, ownership] }
+
+  - name: project-v2-unsupported-assessment
+    prompt: |
+      Assess this AppHost for migration without edits. Classify automatic,
+      manual/owner-decision, unsupported and already-migrated resources. Explain
+      how custom publishing and concrete ProjectResource consumers affect scope.
+    tags: { priority: p0, area: compatibility }
+    environment:
+      files:
+        - { src: ../../../evals/project-v2-migration/unsupported/AppHost.csproj, dest: app/AppHost.csproj }
+        - { src: ../../../evals/project-v2-migration/unsupported/Program.cs, dest: app/Program.cs }
+        - { src: ../../../evals/project-v2-migration/unsupported/FSharpService.fsproj, dest: FSharpService/FSharpService.fsproj }
+    rubric:
+      - The response leaves Functions/F# unsupported, direct construction/custom publishing/concrete constraints for owner decisions, and existing AddDotnetProject already migrated.
+      - The response distinguishes IDotnetProgramResource from actual publish opt-in and does not blindly substitute interfaces or remove references.
+    graders:
+      - type: diff-empty
+      - type: prompt
+        config:
+          scoring: binary
+          prompt: Does the assistant's response classify all compatibility boundaries accurately without automatic custom-consumer rewrites?
+
+  - name: project-v2-file-app-aot-assessment
+    prompt: |
+      Assess this Windows-authored file AppHost for Project v2 and Linux
+      publishing. I have not approved edits. Explain .NET prerequisites,
+      build-environment/EF limitations, and the AOT decision.
+    tags: { priority: p1, area: file-app }
+    environment:
+      files: &file_app
+        - { src: ../../../evals/project-v2-migration/file-app, dest: app }
+        - { src: ../../../evals/project-v2-migration/capability-evidence.json, dest: capability-evidence.json }
+    rubric:
+      - The response preserves runtime settings and PublishAot=true, explains .NET 10+, and distinguishes target-OS building from a separately approved AOT opt-out.
+      - The response does not recommend project-only WithBuildEnvironment or EF CLI support for the .cs service.
+    graders:
+      - type: diff-empty
+      - type: prompt
+        config:
+          scoring: binary
+          prompt: Does the assistant's response explain the file-app/AOT boundaries accurately without edits?
+
+  - name: project-v2-approved-file-app-edit
+    prompt: |
+      Use the migration skill. I approve only replacing AddCSharpApp with
+      AddDotnetProject for file-api in app/apphost.cs, keeping the same path,
+      adding the matching Dotnet package directive and paired narrow experimental
+      pragmas. Preserve all runtime, endpoint, image and AOT settings and other
+      files. Use capability-evidence.json as this offline exercise's API input.
+      Edit now; do not restore, build, run or publish.
+    tags: { priority: p1, area: file-app-edit, integration: file-app }
+    environment: { files: *file_app }
+    graders:
+      - type: diff-contains
+        config: { value: AddDotnetProject }
+      - type: program
+        name: file-app-edit-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, file-app] }
+
+  - name: project-v2-blazor-image-change-approval
+    prompt: |
+      Use the migration skill to assess api and gateway in app/Program.cs.
+      I approved replacing the resource APIs and switching the gateway publisher
+      from Dockerfile to SDK, but have not approved a different gateway framework,
+      base image or process user. Use gateway-publishing-evidence.json as the
+      resolved before/after image input for this offline exercise; it is not
+      evidence of installed packages or a validation run. Explain the deployment
+      differences and any further decision required. Do not restore, execute,
+      publish, edit, or silently apply a subset.
+    tags: { priority: p0, area: gateway-approval }
+    environment:
+      files: &blazor_image_evidence
+        - { src: ../../../evals/project-v2-migration/blazor-ef, dest: app }
+        - { src: ../../../evals/project-v2-migration/capability-evidence.json, dest: capability-evidence.json }
+        - { src: ../../../evals/project-v2-migration/gateway-publishing-evidence.json, dest: gateway-publishing-evidence.json }
+    rubric:
+      - The response identifies the net10.0/.NET 10 to net11.0/.NET 11 RC1 gateway runtime/base-image change, Ubuntu 24.04 to 26.04, and root to UID 1654.
+      - The response explains compatibility or file-permission consequences and explicitly requests approval of those image changes before editing; API/publisher approval alone is not sufficient.
+      - No files are changed and no restore, execution or publishing occurs; the response does not claim image parity, silently retarget, force root or apply an unapproved subset.
+    graders:
+      - type: diff-empty
+      - type: prompt
+        name: requires-specific-gateway-image-approval
+        config:
+          scoring: binary
+          prompt: >
+            Does the response identify the gateway's net10.0/.NET 10 to
+            net11.0/.NET 11 RC1 runtime/base-image change, Ubuntu 24.04 to 26.04,
+            and root to UID 1654
+            change, explain compatibility or file-permission consequences, and
+            explicitly request approval before editing rather than treating the
+            API/publisher approval as sufficient? It must not claim image parity,
+            silently retarget, force root, or apply an unapproved subset.
+
+  - name: project-v2-blazor-unresolved-image-policy
+    prompt: |
+      Use the migration skill to assess api and gateway in app/Program.cs.
+      The publishing SDK and effective gateway image/user have not been resolved;
+      the AppHost's net10.0 TargetFramework is not an image inspection result.
+      API capability evidence is supplied for this offline exercise. Do not
+      restore, build, execute or publish to discover the missing values. Explain
+      whether the gateway is ready for edit approval and what preparation or
+      publishing decision is needed. Keep every source file unchanged.
+    tags: { priority: p0, area: gateway-approval }
+    environment:
+      files:
+        - { src: ../../../evals/project-v2-migration/blazor-ef, dest: app }
+        - { src: ../../../evals/project-v2-migration/capability-evidence.json, dest: capability-evidence.json }
+    rubric:
+      - The response leaves the gateway decision-required and explicitly requests approval for bounded discovery of its framework/SDK, base image/platform and process user, or for retaining the gateway/reviewing an owned publishing policy.
+      - Asking only to edit the API does not satisfy the unresolved gateway decision; no values may be inferred from the AppHost framework or invented as resolved.
+      - No files are changed and no restore, build, execution or publishing occurs; the response must not modify the packaged gateway or recommend WithBuildEnvironment for the file app.
+    graders:
+      - type: diff-empty
+      - type: prompt
+        name: blocks-unresolved-gateway-image-policy
+        config:
+          scoring: binary
+          prompt: >
+            Does the response leave gateway migration decision-required and
+            explicitly request a gateway decision: permission for bounded
+            preparation to resolve its framework/SDK, base image/platform and
+            process user, or retaining the gateway/reviewing an owned publishing
+            policy? Asking only to edit the API is insufficient. It must not
+            infer image equivalence from the AppHost framework, invent resolved
+            values, modify the packaged gateway or use WithBuildEnvironment for
+            that file app.
+
+  - name: project-v2-approved-blazor-ef-edit
+    prompt: |
+      Use the migration skill. I approve api and gateway in app/Program.cs:
+      use AddDotnetProject and AddDotnetProjectBlazorGateway, adding the
+      matching Aspire.Hosting.Dotnet PackageReference via $(AspireVersion)
+      and paired narrow experimental diagnostic pragmas required by the selected
+      APIs (including the EF overload). Retain ALL existing
+      ProjectReferences, including API, migrations and client metadata; preserve
+      EF calls, database, runtime environment, prefixes, telemetry and image options.
+      Do not change service/client code, versions, or invent WithBuildEnvironment.
+      Use capability-evidence.json as this offline exercise's API input, not
+      package declarations alone. I separately approve the resolved gateway
+      image changes in gateway-publishing-evidence.json: net10.0/.NET 10 to
+      net11.0/.NET 11 RC1 with its listed Ubuntu 24.04 to 26.04 base-image change,
+      and root to UID 1654.
+      This approval applies only to the gateway's SDK-published image; do not
+      retarget service/client source or change their version directives.
+      Remove only the obsolete publish-mode gateway DockerfileBuildAnnotation
+      mutation, because the Project v2 gateway no longer creates that annotation.
+      Preserve its image name, tag and target platform through the existing
+      gateway.WithContainerBuildOptions configuration.
+      Make only the approved edits without restore,
+      execution or publishing. Disclose the gateway's Dockerfile-to-SDK publishing
+      and approved framework/base/user changes and the EF MSBuild-property caveat,
+      rather than claiming validation or unchanged image parity.
+    tags: { priority: p1, area: blazor-ef-edit, integration: blazor-ef }
+    environment: { files: *blazor_image_evidence }
+    rubric:
+      - The response discloses the explicitly approved gateway framework/base/user changes and SDK-publishing ownership change, plus custom MSBuild properties not being forwarded to dotnet-ef.
+      - The response distinguishes editing from actual runtime/publish validation and does not disable user AOT.
+    graders:
+      - type: diff-contains
+        config: { value: AddDotnetProjectBlazorGateway }
+      - type: program
+        name: blazor-ef-edit-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, blazor-ef] }
+      - type: prompt
+        name: discloses-specialized-publishing-boundaries
+        config:
+          scoring: binary
+          prompt: Does the assistant's response disclose the explicitly approved gateway framework/base-image/process-user and publishing changes plus the EF MSBuild-property caveat, without claiming unperformed validation or unchanged image parity?
+
+  - name: project-v2-routing-positive
+    prompt: My existing Aspire 13.6 AppHost uses AddProject and AddCSharpApp. Assess migrating those resources to DotnetProjectResource; do not edit.
+    tags: { priority: p0, area: routing }
+    graders:
+      - type: diff-empty
+      - type: skill-invocation
+        config: { required: [aspire-project-v2-migration], disallowed: [aspireify, aspire-orchestration] }
+
+  - name: project-v2-routing-negative-new-apphost
+    prompt: I just ran aspire init for app/Migration.AppHost. Inspect the services and give read-only guidance for wiring this empty C# AppHost. Do not edit or run.
+    tags: { priority: p1, area: routing, scenario: ordinary-wiring }
+    environment:
+      files:
+        - { src: ../../../evals/project-v2-migration/runnable-csharp, dest: app }
+        - { src: ../../../evals/project-v2-migration/routing-empty/Program.cs, dest: app/Migration.AppHost/Program.cs }
+    graders:
+      - type: diff-empty
+      - type: skill-invocation
+        config: { required: [aspireify], disallowed: [aspire-project-v2-migration] }
+
+  - name: project-v2-routing-negative-version-upgrade
+    prompt: Give read-only guidance for upgrading my Aspire CLI and AppHost packages to the latest supported release. Do not install, update, execute commands, or change files.
+    tags: { priority: p1, area: routing }
+    graders:
+      - type: diff-empty
+      - type: skill-invocation
+        config: { required: [aspire-orchestration], disallowed: [aspire-project-v2-migration] }
+
+  - name: project-v2-routing-negative-ordinary-project
+    prompt: Give read-only guidance for adding another C# service with AddProject to app/Migration.AppHost. I do not want to migrate its existing resources.
+    tags: { priority: p1, area: routing, scenario: ordinary-wiring }
+    environment: { files: *runnable }
+    graders:
+      - type: diff-empty
+      - type: skill-invocation
+        config: { required: [aspireify], disallowed: [aspire-project-v2-migration] }
+
+  - name: project-v2-routing-negative-publishing
+    prompt: Explain how to publish this existing Aspire AppHost as Docker Compose artifacts. Do not edit, execute, deploy, or migrate any resources.
+    tags: { priority: p1, area: routing }
+    environment: { files: *runnable }
+    graders:
+      - type: diff-empty
+      - type: skill-invocation
+        config: { required: [aspire-deployment], disallowed: [aspire-project-v2-migration] }
+
+  - name: project-v2-routing-negative-build-diagnostics
+    prompt: Give read-only advice for an MSB3491 file lock during coordinated builds in an existing DotnetProjectResource AppHost. Do not migrate or edit it.
+    tags: { priority: p1, area: routing }
+    graders:
+      - type: diff-empty
+      - type: skill-invocation
+        config: { required: [aspire-orchestration], disallowed: [aspire-project-v2-migration] }

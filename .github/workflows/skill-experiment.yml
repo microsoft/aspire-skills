@@ -1,0 +1,118 @@
+name: Skill Experiment (baseline)
+
+# Informational comparative baseline: runs every skill's eval suite twice via
+# `vally experiment run` — once with the skill(s) loaded (treatment) and once
+# with no skills (baseline) — and reports the per-variant lift.
+#
+# This job is NEVER a gate. The no-skills baseline is *expected* to score low
+# (that's the whole point), so `vally experiment run` returns a non-zero exit
+# code. We deliberately tolerate that and surface the comparison instead of
+# red-X-ing the run. The actual pass/fail gate is `skill-eval.yml` (ci-gate).
+
+on:
+  schedule:
+    # Saturday 06:00 UTC — offset from the Sunday nightly eval so trend data is
+    # captured regularly without competing for the same window.
+    - cron: "0 6 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skill-experiment
+  cancel-in-progress: false
+
+jobs:
+  experiment:
+    name: Run skill-lift experiment
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      copilot-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install vally and Copilot runtime
+        # Keep Vally and its native runtime under one node_modules ancestor so
+        # @github/copilot-sdk can resolve the matching platform package.
+        run: |
+          tools_dir="$RUNNER_TEMP/aspire-eval-tools"
+          npm install --ignore-scripts --prefix "$tools_dir" @microsoft/vally-cli@0.16.0 @github/copilot-linux-x64@1.0.80
+          "$tools_dir/node_modules/.bin/vally" --version
+          cli_path="$tools_dir/node_modules/@github/copilot-linux-x64/index.js"
+          test -f "$cli_path"
+          node "$cli_path" --version
+          echo "$tools_dir/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "COPILOT_CLI_PATH=$cli_path" >> "$GITHUB_ENV"
+
+      - name: Run skill-lift experiment
+        id: experiment
+        # Runtime env auth avoids Vally's explicit SDK user-token override.
+        #
+        # `|| true`: the no-skills baseline is expected to fail grading, so the
+        # experiment exits non-zero by design. This job is informational, not a
+        # gate — we capture the comparison and never fail on a low baseline.
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          unset GITHUB_TOKEN GH_TOKEN GITHUB_COPILOT_API_TOKEN
+          vally experiment run skill-lift.experiment.yaml \
+            --output-dir ./results 2>&1 | tee experiment-output.txt || true
+
+      - name: Redact evaluation artifacts
+        id: redact
+        if: ${{ !cancelled() && (steps.experiment.outcome == 'success' || steps.experiment.outcome == 'failure') }}
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/redact-eval-artifacts.mjs ./results ./experiment-output.txt
+
+      - name: Summarize lift
+        if: ${{ !cancelled() && steps.redact.outcome == 'success' }}
+        run: |
+          {
+            echo "## 📊 Skill-lift baseline"
+            echo ""
+            echo "Per-variant pass summary (\`with-skills\` treatment vs \`no-skills\` baseline):"
+            echo ""
+            echo '```'
+            # The per-variant "✔/✘ <variant>: N/M evals passed" lines. The run
+            # step swallows failures, so the file may be missing/empty if vally
+            # never started — degrade gracefully instead of failing this step.
+            if [ -s experiment-output.txt ]; then
+              grep -E 'evals passed|Run ID' experiment-output.txt || cat experiment-output.txt || true
+            else
+              echo "(no experiment output captured — the run may have failed before writing experiment-output.txt; see the step logs)"
+            fi
+            echo '```'
+            echo ""
+            REPORT="$(find ./results -name report.md 2>/dev/null | head -1)"
+            if [ -n "$REPORT" ]; then
+              echo "<details><summary>Full experiment report</summary>"
+              echo ""
+              cat "$REPORT"
+              echo ""
+              echo "</details>"
+            fi
+            echo ""
+            echo "_Full per-variant trajectories are attached as the \`skill-lift-results\` artifact._"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload experiment results
+        if: ${{ !cancelled() && steps.redact.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: skill-lift-results
+          path: |
+            ./results/
+            ./experiment-output.txt
+          if-no-files-found: warn

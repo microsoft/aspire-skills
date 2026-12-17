@@ -7,6 +7,11 @@ on:
       - "**/eval.yaml"
       - ".vally.yaml"
       - ".github/workflows/skill-eval.yml"
+      - "scripts/redact-eval-artifacts.mjs"
+      - "scripts/check-eval-results.mjs"
+      - "evals/grade-routing-entry.mjs"
+      - "evals/grade-external-handoff.mjs"
+      - "evals/external-dependencies-python/**"
 
 permissions:
   contents: read
@@ -19,73 +24,224 @@ jobs:
   eval:
     name: Run ci-gate eval suite
     runs-on: ubuntu-latest
-    # The Copilot token isn't available to fork PRs (GitHub doesn't expose
-    # secrets to workflows triggered by `pull_request` from a forked repo),
-    # so skip the model-backed eval on those. The skill-lint workflow still
-    # runs on every PR and gates wiring/schema issues without needing a token.
-    if: github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name
+    permissions:
+      contents: read
+      copilot-requests: write
+    # Keep fork code out of the job that can make organization-billed model requests.
+    # Allow maintainer pushes on Dependabot PRs, but not Dependabot-triggered events.
+    # Do not replace pull_request with pull_request_target to bypass this.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name &&
+      github.actor != 'dependabot[bot]'
     steps:
-      # Fail-fast preflight: if the Copilot token isn't provisioned, exit
-      # the job immediately (as a soft-skip, so the PR check stays green)
-      # before wasting CI minutes on checkout / setup-node / install.
-      # The secret must be added once on the repo as `COPILOT_GITHUB_TOKEN`
-      # — see evals/README.md → "CI authentication". We don't red-X the job
-      # because that would block PRs forever until a maintainer notices.
-      - name: Preflight COPILOT_GITHUB_TOKEN
-        id: preflight
-        env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
-        run: |
-          if [ -z "${COPILOT_GITHUB_TOKEN:-}" ]; then
-            echo "::warning title=Eval gate skipped::COPILOT_GITHUB_TOKEN secret is not configured on this repo, so the model-backed eval gate was skipped. A maintainer must add the secret (see evals/README.md → CI authentication) for the gate to run."
-            {
-              echo "### ⚠️ Eval gate skipped"
-              echo ""
-              echo "The \`COPILOT_GITHUB_TOKEN\` repository secret is not configured, so"
-              echo "the model-backed \`ci-gate\` eval suite did not run on this PR."
-              echo ""
-              echo "**To enable the gate**, a maintainer needs to add the secret once —"
-              echo "see [\`evals/README.md\` → CI authentication](../blob/${GITHUB_HEAD_REF:-main}/evals/README.md#ci-authentication)."
-              echo ""
-              echo "Schema and wiring are still gated by the \`Skill Lint\` workflow."
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "has_token=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "has_token=true" >> "$GITHUB_OUTPUT"
-
       - name: Checkout
-        if: steps.preflight.outputs.has_token == 'true'
-        # actions/checkout@v6.0.2
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node
-        if: steps.preflight.outputs.has_token == 'true'
-        # actions/setup-node@v6.4.0
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 
-      - name: Install vally CLI
-        if: steps.preflight.outputs.has_token == 'true'
-        run: npm install -g @microsoft/vally-cli
-
-      - name: Run CI gate evals
-        if: steps.preflight.outputs.has_token == 'true'
-        # COPILOT_GITHUB_TOKEN is read by @github/copilot-sdk (the vally
-        # `copilot-sdk` executor) to invoke Copilot models. It is scoped to
-        # this step only so install / upload never see it.
-        env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+      - name: Install vally and Copilot runtime
+        # Keep Vally and its native runtime under one node_modules ancestor so
+        # @github/copilot-sdk can resolve the matching platform package.
         run: |
+          tools_dir="$RUNNER_TEMP/aspire-eval-tools"
+          npm install --ignore-scripts --prefix "$tools_dir" @microsoft/vally-cli@0.16.0 @github/copilot-linux-x64@1.0.80
+          "$tools_dir/node_modules/.bin/vally" --version
+          cli_path="$tools_dir/node_modules/@github/copilot-linux-x64/index.js"
+          test -f "$cli_path"
+          node "$cli_path" --version
+          echo "$tools_dir/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "COPILOT_CLI_PATH=$cli_path" >> "$GITHUB_ENV"
+
+      - name: Determine changed skill eval specs
+        id: changed
+        # Scope the PR gate to only the skills this PR actually touches. The
+        # full suite still runs in the scheduled `Skill Eval (nightly)`
+        # workflow. Beyond keeping the gate fast, this stops a PR from being
+        # blocked by a flaky trial in an unrelated skill it never modified.
+        #
+        # A `.vally.yaml` change is the exception because its suite / tag / path
+        # definitions can affect every evaluation. Gate-workflow-only changes
+        # use the router spec as a runtime smoke test instead of pulling every
+        # unrelated, potentially flaky skill into the PR gate.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          # List paths from the PR files API rather than the PR diff: the diff
+          # endpoint returns HTTP 406 once a PR's diff exceeds 20,000 lines.
+          changed_files="$(
+            gh api --paginate \
+              "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" \
+              --jq '.[].filename'
+          )"
+
+          workflow_changed=false
+          if printf '%s\n' "$changed_files" \
+              | grep -Eq '^(\.github/workflows/skill-eval\.yml|scripts/redact-eval-artifacts\.mjs|scripts/check-eval-results\.mjs|evals/grade-routing-entry\.mjs)$'; then
+            workflow_changed=true
+          fi
+          routing_helper_changed=false
+          if printf '%s\n' "$changed_files" | grep -Eq '^evals/grade-routing-entry\.mjs$'; then
+            routing_helper_changed=true
+          fi
+          external_helper_changed=false
+          if printf '%s\n' "$changed_files" | grep -Eq '^evals/(grade-external-handoff\.mjs|external-dependencies-python/.*)$'; then
+            external_helper_changed=true
+          fi
+
+          # Global suite config change -> evaluate everything.
+          if printf '%s\n' "$changed_files" | grep -Eq '^\.vally\.yaml$'; then
+            echo "Global eval config changed — running the full ci-gate suite."
+            echo "run_full=true" >> "$GITHUB_OUTPUT"
+            echo "has_specs=false" >> "$GITHUB_OUTPUT"
+            echo "expected_runs=." >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run_full=false" >> "$GITHUB_OUTPUT"
+
+          # Skills whose files changed in this PR, derived from paths of the
+          # form `skills/<skill>/...` and de-duplicated.
+          changed_skills="$(
+            printf '%s\n' "$changed_files" \
+              | sed -n 's#^skills/\([^/]*\)/.*#\1#p' \
+              | sort -u
+          )"
+
+          matched=""
+          for skill in $changed_skills; do
+            if ! printf '%s' "$skill" | grep -Eq '^[a-z0-9][a-z0-9-]*$'; then
+              echo "::error::Invalid skill directory name: $skill" >&2
+              exit 1
+            fi
+            specs=("skills/${skill}/evals"/**/eval.yaml)
+            if [ "${#specs[@]}" -gt 0 ]; then
+              matched="${matched} ${skill}"
+            fi
+          done
+
+          if [ "$routing_helper_changed" = true ] \
+              && ! printf '%s\n' $matched | grep -qx 'aspire'; then
+            matched="${matched} aspire"
+          fi
+          if [ "$external_helper_changed" = true ] \
+              && ! printf '%s\n' $matched | grep -qx 'aspireify'; then
+            matched="${matched} aspireify"
+          fi
+
+          if [ -z "$matched" ] && [ "$workflow_changed" = true ]; then
+            matched=" aspire"
+          fi
+
+          if [ -z "$matched" ]; then
+            echo "has_specs=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_specs=true" >> "$GITHUB_OUTPUT"
+            echo "matched=${matched# }" >> "$GITHUB_OUTPUT"
+            echo "expected_runs=${matched# }" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run full ci-gate suite (global change)
+        if: steps.changed.outputs.run_full == 'true'
+        # A `.vally.yaml` change landed us here. `--suite ci-gate` applies the
+        # p0 + p1 priority filter across every skill. (`--suite` can't be
+        # combined with `-e`, which is why the scoped path below expresses the
+        # same filter with `--tag` instead.) PR runs use one trial so Vally can
+        # retry transient executor timeouts; nightly retains each spec's
+        # repeated-run sampling. Keep one worker because the Copilot session
+        # filesystem provider is process-global.
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          unset GITHUB_TOKEN GH_TOKEN GITHUB_COPILOT_API_TOKEN
+          echo "Global eval config changed — evaluating the full ci-gate suite."
           vally eval \
+            --require-pass \
+            --runs 1 \
+            --max-retries 2 \
             --suite ci-gate \
+            --workers 1 \
             --output-dir ./results
 
+      - name: Run CI gate evals
+        if: steps.changed.outputs.run_full == 'false' && steps.changed.outputs.has_specs == 'true'
+        # Use runtime env auth, not Vally's GITHUB_TOKEN -> SDK gitHubToken
+        # user-token override. The Actions token is not a PAT.
+        #
+        # Run each changed skill's specs in an isolated Vally process. Vally's session
+        # filesystem provider is process-global, so multiple workers can race
+        # while configuring it; one worker per process avoids that race while
+        # the processes still run concurrently. Apply the ci-gate-equivalent
+        # p0 + p1 filter so forward-looking p2 stimuli stay out of the PR gate.
+        # Vally disables per-stimulus retries for multi-trial plans, so the PR
+        # gate uses one trial plus bounded transient retries. Nightly keeps the
+        # eval specs' repeated-run defaults for variance measurement.
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s globstar failglob
+          unset GITHUB_TOKEN GH_TOKEN GITHUB_COPILOT_API_TOKEN
+          pids=()
+
+          for skill in ${{ steps.changed.outputs.matched }}; do
+            echo "Evaluating changed skill: $skill"
+            eval_args=()
+            for spec in "skills/${skill}/evals"/**/eval.yaml; do
+              eval_args+=(--eval-spec "$spec")
+            done
+            vally eval \
+              --require-pass \
+              --runs 1 \
+              --max-retries 2 \
+              "${eval_args[@]}" \
+              --tag priority=p0,p1 \
+              --workers 1 \
+              --output-dir "./results/${skill}" &
+            pids+=("$!")
+          done
+
+          status=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then
+              status=1
+            fi
+          done
+          exit "$status"
+
+      - name: Note no skills changed
+        if: steps.changed.outputs.run_full == 'false' && steps.changed.outputs.has_specs == 'false'
+        run: |
+          {
+            echo "### ℹ️ ci-gate eval skipped"
+            echo ""
+            echo "No skills with eval specs under \`skills/<skill>/evals/\` were modified in"
+            echo "this PR, so the model-backed ci-gate had nothing to evaluate. The full"
+            echo "suite still runs in the scheduled **Skill Eval (nightly)** workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check evaluation infrastructure
+        if: ${{ !cancelled() && (steps.changed.outputs.run_full == 'true' || steps.changed.outputs.has_specs == 'true') }}
+        run: |
+          expected_runs="${{ steps.changed.outputs.expected_runs }}"
+          read -r -a expected_run_args <<< "$expected_runs"
+          node scripts/check-eval-results.mjs ./results "${expected_run_args[@]}"
+
+      - name: Redact evaluation artifacts
+        id: redact
+        if: ${{ !cancelled() && (steps.changed.outputs.run_full == 'true' || steps.changed.outputs.has_specs == 'true') }}
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/redact-eval-artifacts.mjs ./results
+
       - name: Upload trajectories
-        if: always() && steps.preflight.outputs.has_token == 'true'
-        # actions/upload-artifact@v4 (resolved 2026-06-02)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.redact.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eval-results-ci-gate
           path: ./results/

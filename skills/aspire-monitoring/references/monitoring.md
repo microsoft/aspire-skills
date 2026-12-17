@@ -8,7 +8,6 @@ Use these commands when the first job is to inspect current resource state, find
 
 ```bash
 aspire describe
-aspire resources
 aspire describe --apphost <path>
 aspire describe --apphost <path> --format Json
 ```
@@ -16,6 +15,8 @@ aspire describe --apphost <path> --format Json
 Keep these points in mind:
 
 - Use `aspire describe` first when you need the current state of the running app before deciding what to do next.
+- `aspire resources` is a backward-compatible alias; prefer `aspire describe` in new
+  commands. `aspire ps` lists running AppHosts, not their resources.
 - Use `--apphost <path>` when the workspace has multiple AppHosts or discovery is ambiguous.
 - Prefer `--format Json` when another tool or script needs to consume the result, such as a Playwright handoff or endpoint extraction.
 
@@ -45,6 +46,75 @@ Keep these points in mind:
 - Prefer `--format Json` when another tool or script needs to consume the result, such as a Playwright handoff or endpoint extraction.
 - `[resource]` is optional. Include it to filter results to a single resource; omit it to see all resources.
 - `--search` can be combined with other options like `--format Json`, `--trace-id`, `--limit`, and resource filtering.
+
+### Exact-target, bounded incident queries
+
+Use the selected AppHost on **every** proposed command. The optional positional
+argument of `otel logs`, `otel traces` and `otel spans` is a **resource name**,
+never a trace or span ID. To isolate one replica, pass its
+`<resource>-<instance-id>` name (usually the replica's `name` in `aspire describe`);
+`--search` does not match instance IDs. All three commands support `--trace-id`; use a full
+32-hex-character trace ID, not the seven-character dashboard display prefix.
+`otel traces --trace-id` returns that whole trace and ignores resource, search and
+limit filters. Confirm flags with `aspire <command> --help` for the installed CLI.
+
+```bash
+aspire describe api --apphost <path> --format Json --non-interactive
+aspire otel logs --trace-id <full-trace-id> --apphost <path> --format Json --limit 50 --non-interactive
+aspire otel spans --trace-id <full-trace-id> --apphost <path> --format Json --limit 50 --non-interactive
+aspire otel logs inventory --trace-id <full-trace-id> --search "span-id:<full-span-id>" --apphost <path> --format Json --limit 50 --non-interactive
+aspire otel logs <worker-resource> --search "<message-id>" --apphost <path> --format Json --limit 50 --non-interactive
+aspire otel logs <api-resource>-<instance-id> --apphost <path> --format Json --limit 50 --non-interactive
+aspire otel logs api --search "severity:error" --apphost <path> --format Json --limit 50 --non-interactive
+aspire logs orders-db --search "connection timeout" --tail 200 --apphost <path> --non-interactive
+```
+
+Do not invent `--query` or `--span-id`: use `--search` with the documented
+`span-id:` qualifier and a full 16-hex-character span ID. Console search is free
+text and needs `--search`, not an extra positional phrase or `severity:error`.
+Bound finite console queries with `--tail <lines>` and omit `--follow`; do not
+invent an OTel-only option for them.
+
+For a cross-service trace, omit the resource positional argument and resource
+search qualifiers so the slice contains all services in that **one AppHost**.
+For a resource-specific diagnosis, retain that resource or use its positive
+`resource:` qualifier. Negation excludes evidence: `-span-id:<id>` and
+`-severity:error` are not substitutes for the requested positive filters.
+
+For missing or truncated evidence, propose a bounded error/trace query covering
+the missing time slice; do not declare an empty response healthy. The application's
+name can select the AppHost even when its telemetry is incomplete. Diagnose from
+current causal observations, and explicitly distinguish unrelated or recovered
+events rather than silently treating them as the root cause.
+
+## Scenario: I Need Browser Console, Error, Or Network Diagnostics
+
+When a frontend already uses `WithBrowserLogs()`, Aspire creates a normal child resource named
+`<frontend>-browser-logs`. Browser console messages, errors, exceptions, and network diagnostics
+go to that child resource's console log stream.
+
+```bash
+# Discover the BrowserLogs child resource.
+aspire describe
+aspire resources
+
+# Start a tracked browser session for the frontend.
+aspire resource <frontend>-browser-logs open-tracked-browser
+
+# Inspect browser console, error, exception, and network diagnostics.
+aspire logs <frontend>-browser-logs
+```
+
+Keep these points in mind:
+
+- Correlate the child resource to its frontend through the parent relationship and its `Source`
+  property.
+- `<frontend>-browser-logs` is not hidden by default. Start with normal `aspire describe` or
+  its `aspire resources` alias; use `aspire describe --include-hidden` only when the expected
+  resource is unavailable.
+- `aspire otel logs <frontend>` does **not** return browser diagnostics. Use
+  `aspire logs <frontend>-browser-logs` instead.
+- Adding or configuring `WithBrowserLogs()` is AppHost authoring; route that work to `aspireify`.
 
 ## Filtering
 
@@ -108,6 +178,10 @@ Commands like `aspire describe`, `aspire otel logs`, `aspire otel traces`, and `
 
 When a dashboard link is returned alongside a resource or telemetry entry, make the resource name, trace ID, or span ID a clickable markdown link using the returned URL.
 
+On Aspire 13.5.0-13.5.2, a healthy DevTunnel could omit its public URL. This was fixed
+in 13.5.3; use a compatible release containing the fix before treating the missing
+URL as an AppHost endpoint-modeling error.
+
 ## Displaying Resources
 
 When showing resource state to the user, display the state text with a circle emoji prefix:
@@ -166,7 +240,14 @@ aspire dashboard run
 # OTLP/HTTP:  http://localhost:4318
 ```
 
-> **Foreground / blocking.** `aspire dashboard run` does not return until stopped. Agents must treat it as a long-running background process, capture the dashboard URL and token from initial output, and leave it running. Do not invoke it as a one-shot synchronous command, and do not wait for it to "finish".
+> **Foreground / blocking.** Run the dashboard in the background and capture its startup
+> output through a pipe into a variable, not a file. Run the destination command in the same
+> invocation or a persistent interactive shell; async mode alone does not preserve variables.
+> See the [standalone dashboard examples](../SKILL.md#standalone-dashboard-aspire-dashboard-run).
+
+Keep the login URL out of tool output, agent-created captures, chat, and summaries. Aspire's
+own Debug diagnostic logs can include credential-bearing child-process environment variables;
+redact credentials before sharing those logs.
 
 ### Connect the Aspire CLI to a standalone dashboard
 
@@ -183,15 +264,37 @@ For dashboards configured with API-key authentication, pass `--api-key` alongsid
 aspire otel logs --dashboard-url https://my-dashboard.example.com --api-key "$DASHBOARD_API_KEY" --follow
 ```
 
-## Browser Telemetry
+## Aspire 13.5 Dashboard Changes
 
-Frontend resources opted into `Aspire.Hosting.Browsers` via `WithBrowserLogs()` surface browser console logs, network requests, and screenshots in the dashboard alongside server-side telemetry.
+- Timestamp qualifiers and exact numeric `==` / `!=` operators narrow structured
+  telemetry without pausing live streams.
+- Console-log pages support text search.
+- In Aspire 13.5, `WithTerminal()` is experimental and opens an interactive
+  terminal view; the API is not experimental in 17.0. Route terminal
+  authoring/input, dock/dialog sessions, tapes, and Terminal/Console logs view
+  navigation to `aspire-terminals`; retrieving and investigating logs and
+  telemetry remain in monitoring.
+- The dashboard AI Assistant was removed. Configure agents with `aspire agent init`.
+- The VS Code Aspire extension no longer auto-opens the dashboard; use its in-editor view
+  or opt in through `dashboardBrowser` / `launch.json`.
+- Aspire 13.5.3 fixed the historical multi-path icon Graph crash affecting
+  13.5.0-13.5.2 dashboards, including Azure Blob resources. On 13.5.3 or later, keep the selected
+  version and capture the browser console stack trace and dashboard logs; this old
+  fix is not evidence that a downgrade would help.
 
-| Need | Action |
-|------|--------|
-| Inspect browser telemetry that is already wired | Open the dashboard; browser logs / network / screenshots appear next to server telemetry for the resource |
-| Confirm a frontend has it enabled | Check the AppHost for `.WithBrowserLogs()` on the resource |
-| Add `WithBrowserLogs()` to a resource | Route to `aspireify`; this is AppHost authoring, not monitoring |
+## Browser Logs
+
+`WithBrowserLogs()` creates a `<frontend>-browser-logs` child resource for the frontend. Its
+console stream contains browser console logs, errors, exceptions, and network diagnostics. Use
+`aspire resource <frontend>-browser-logs open-tracked-browser` to start a tracked browser session,
+then inspect `aspire logs <frontend>-browser-logs`.
+
+Use the child resource's parent relationship and `Source` property to verify which frontend it
+belongs to. Do not claim that `aspire otel logs <frontend>` returns this browser output. If an
+expected browser child resource is unavailable from normal `aspire describe` or `aspire resources`
+output, then retry discovery with `aspire describe --include-hidden`.
+
+Adding or configuring `WithBrowserLogs()` remains AppHost authoring and routes to `aspireify`.
 
 ## Why Aspire CLI Can't Do Remote Diagnostics
 

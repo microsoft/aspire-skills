@@ -3,6 +3,8 @@ paths:
   # Internal author skills under .github/skills/ (e.g. pr-review) are
   # intentionally out of plugin scope — see their own SKILL.md headers.
   skills: skills
+  # Eval specs live at skills/<skill>/evals/eval.yaml and in nested
+  # directories; point vally at the skills tree for recursive discovery.
   evals: skills
 
 suites:

@@ -1,17 +1,17 @@
 ---
 name: aspire-deployment
-description: "**WORKFLOW SKILL** — Deploy Aspire apps from AppHost models to Docker Compose, Kubernetes, Azure, or AWS. WHEN: \"deploy Aspire app\", \"publish Aspire artifacts\", \"deploy to Azure Container Apps\", \"generate Kubernetes artifacts\", \"tear down Aspire deployment\". INVOKES: aspire CLI, Aspire docs, target cloud/container CLIs. FOR SINGLE OPERATIONS: use generic Azure, Kubernetes, Docker, or AWS tools only when no Aspire AppHost exists."
+description: "**WORKFLOW SKILL** — Deploy Aspire apps from AppHost models to Docker Compose, Kubernetes, Azure, AWS, or preview Radius. WHEN: \"deploy Aspire app\", \"publish Aspire artifacts\", \"deploy to Azure Container Apps\", \"generate Kubernetes artifacts\", \"deploy to Radius\", \"tear down Aspire deployment\". INVOKES: aspire CLI, Aspire docs, target cloud/container CLIs. FOR SINGLE OPERATIONS: use generic Azure, Kubernetes, Docker, AWS, or Radius tools only when no Aspire AppHost exists."
 license: MIT
 metadata:
   author: Microsoft
-  version: "0.0.1"
+  version: "0.0.7"
 ---
 
 # Aspire Deployment
 
 Use this skill when the task is to publish, preview, validate, deploy, or tear down an Aspire application deployment. This skill owns Aspire deployment routing. Do not start with a generic Azure, Docker, Kubernetes, Helm, or Bicep workflow until you have checked whether the workspace is an Aspire app.
 
-Aspire deployment starts from the AppHost model. Treat `aspire deploy`, `aspire publish`, `aspire destroy`, `aspire do`, and the deployment environment resources in the AppHost as the primary path.
+Aspire deployment starts from the AppHost model. Treat `aspire deploy`, `aspire publish`, `aspire destroy`, `aspire do`, and the deployment environment resources in the AppHost as the primary path. Use stable SDK/hosting packages from the project's release family and matching preview builds for preview-only integrations such as Kubernetes and Radius.
 
 Keep this as one skill with target-specific references. Load only the reference files that match the target you discover or the user requests.
 
@@ -19,10 +19,10 @@ Keep this as one skill with target-specific references. Load only the reference 
 
 This skill wins over generic cloud deployment skills when both conditions are true:
 
-1. The user asks to deploy, publish, generate deployment artifacts, create Bicep/Helm/Compose/CDK output, host on Azure or AWS, deploy to Azure or AWS, deploy to Kubernetes, deploy to Docker Compose, tear down deployed resources, or validate a deployment.
+1. The user asks to deploy, publish, generate deployment artifacts, create Bicep/Helm/Compose/CDK output, host on Azure or AWS, deploy to Azure, AWS, Kubernetes, Docker Compose, or Radius, tear down deployed resources, or validate a deployment.
 2. The workspace has Aspire markers:
    - Aspire workspace configuration
-   - C# or TypeScript AppHost files
+   - C#, TypeScript, or Go AppHost files
    - an AppHost project
    - AppHost code using Aspire distributed application builder APIs
 
@@ -41,21 +41,27 @@ aspire docs search "Kubernetes deployment"
 aspire docs search "Azure Container Apps deployment"
 aspire docs search "Azure App Service deployment"
 aspire docs search "Azure Kubernetes Service deployment"
+aspire docs search "Radius deployment"
 aspire docs get "deploy-to-azure-kubernetes-service-aks"
 aspire docs get "<slug-from-search-results>"
 ```
 
-When you need exact C# or TypeScript API shape, use API docs too. Search both languages when you are not sure which AppHost language the repo uses:
+When you need exact C#, TypeScript, or Go API shape, use API docs too. Search each language that could apply when you are not sure which AppHost language the repo uses. Go AppHosts require Aspire 17.0 or later, and `--language go` needs the 17.0 CLI:
 
 ```bash
 aspire docs api search "<deployment API or concept>" --language csharp
 aspire docs api search "<deployment API or concept>" --language typescript
+aspire docs api search "<deployment API or concept>" --language go
 aspire docs api get "<id-from-api-search>"
 ```
 
-Do not invent package names, builder methods, overloads, or deployment commands. API shapes differ between C# and TypeScript AppHosts.
+Do not invent package names, builder methods, overloads, or deployment commands. API shapes differ between C#, TypeScript, and Go AppHosts.
 
 ### Prefer Aspire-native deployment
+
+Deploy the resources declared in the AppHost, not the AppHost process itself.
+For Docker Compose, configure the Compose environment and let Aspire generate services
+for those resources; do not replace this with an AppHost Dockerfile or Compose service.
 
 Use Aspire deployment targets and CLI commands first:
 
@@ -74,6 +80,8 @@ Use target-specific tooling only after Aspire has generated artifacts or when th
 - Kubernetes: inspect generated Helm chart output; use Helm/kubectl when applying published artifacts yourself.
 - Azure: use `aspire add <azure-target>`, `aspire publish`, and `aspire deploy` through the AppHost deployment environment.
 - AWS: use `aspire add aws` to add the integration, inspect generated CDK/CloudFormation output, and follow the AWS integrations repository guidance.
+- Radius: treat `Aspire.Hosting.Radius` as preview. Use integration/docs search to verify
+  the package and API, then model `AddRadiusEnvironment(...).WithNamespace(...)`.
 
 ### Ask where to deploy only when ambiguous
 
@@ -94,6 +102,9 @@ Show these choices:
 | Azure Kubernetes Service (AKS) | `aspire add azure-kubernetes` | The user wants Aspire to provision and deploy to Azure-managed Kubernetes. |
 | AWS | `aspire add aws` | The user wants Aspire to publish/deploy through the AWS Aspire integrations and AWS CDK. |
 
+Do not offer preview Radius as a default choice. Use it when the user explicitly requests
+Radius or the AppHost already contains a Radius environment.
+
 If the user says only "Azure", ask again with just the Azure choices: Azure Container Apps, Azure App Service, or Azure Kubernetes Service (AKS). If the AppHost already contains exactly one deployment environment and the user did not ask to change targets, use that target and tell the user what was detected.
 
 ### Ask before creating cloud resources when intent is not explicit
@@ -106,12 +117,26 @@ If the user explicitly asked to deploy now, continue through preflight and deplo
 
 The Azure deployment path in this skill is `aspire add <azure-target>`, AppHost environment configuration, `aspire publish`, and `aspire deploy`. Do not route Azure deployment work through a separate Azure deployment tool or generated infrastructure workflow.
 
+### Keep Aspire packages on one release family
+
+Before publish or deploy, verify that `Aspire.AppHost.Sdk` and the hosting packages use
+compatible versions in the project's selected release family. Preview-only integrations
+need compatible preview builds selected by `aspire add` or integration docs.
+The CLI version does not make incompatible hosting packages safe; mixed graphs can
+fail at startup with `MissingMethodException` or `TypeLoadException`.
+
+Migrate obsolete 13.5 surfaces while editing deployment code:
+
+- use `.Services` instead of hosting context `.ServiceProvider`;
+- use `AddConnectionString` instead of `PublishAsConnectionString`; and
+- migrate deprecated `Aspire.Hosting.GitHub.Models` resources to Azure AI Foundry.
+
 ## Default workflow
 
 1. **Orient to the Aspire workspace.**
    - Start with `aspire ls` to list AppHosts in the current scope, then use `aspire.config.json`, AppHost project files, or `aspire ps` if more context is needed.
    - If no AppHost exists, stop deployment work and invoke the `aspireify` skill to initialize/wire the AppHost before continuing.
-   - Identify C# vs TypeScript AppHost.
+   - Identify the AppHost language: C#, TypeScript, or Go (`apphost.go`).
    - Prefer Aspire CLI commands for discovery and state inspection.
 2. **Clarify or infer the deployment target.**
    - If the user named Docker Compose, Kubernetes, Azure Container Apps, Azure App Service, Azure Kubernetes Service (AKS), or AWS, load that target reference without asking again.
@@ -123,6 +148,8 @@ The Azure deployment path in this skill is `aspire add <azure-target>`, AppHost 
     - Kubernetes and Azure Kubernetes Service (AKS): [references/kubernetes.md](references/kubernetes.md)
     - Azure Container Apps/App Service/Azure Kubernetes Service (AKS): [references/azure.md](references/azure.md)
     - AWS: [references/aws.md](references/aws.md)
+    - Radius preview: use current Aspire docs and API search for `Aspire.Hosting.Radius`;
+      do not guess experimental API shapes.
     - JavaScript app resources: [references/javascript.md](references/javascript.md)
     - CI/CD or GitHub Actions automation: [references/cicd.md](references/cicd.md)
 4. **Use Aspire docs search for current guidance.**
@@ -131,7 +158,7 @@ The Azure deployment path in this skill is `aspire add <azure-target>`, AppHost 
 5. **Apply the target code changes.**
    - Run the target's `aspire add ...` command if the integration is missing.
    - Add the deployment environment resource to the AppHost.
-   - Do not add explicit compute-environment assignment for the common single-environment case. Only disambiguate when the AppHost has multiple deployment environments. In C# this is usually `WithComputeEnvironment(...)`; for TypeScript AppHosts, verify the current language-specific docs before assuming an equivalent.
+   - Do not add explicit compute-environment assignment for the common single-environment case. Only disambiguate when the AppHost has multiple deployment environments. In C# or Go this is usually `WithComputeEnvironment(...)`; for TypeScript AppHosts, verify the current language-specific docs before assuming an equivalent.
    - Add only the target-specific customization APIs the deployment needs, such as endpoint exposure, Helm settings, Compose file customization, Azure site/container app customization, or AWS publish target overrides.
 6. **Preflight the deployment model.**
    - Confirm the target integration package exists in the AppHost.
@@ -169,6 +196,7 @@ Search the AppHost for deployment environment resources:
 | Azure App Service | `aspire add azure-appservice` | Azure App Service hosting | Azure App Service environment |
 | Azure Kubernetes Service (AKS) | `aspire add azure-kubernetes` | Azure Kubernetes hosting | Azure Kubernetes Service (AKS) environment |
 | AWS | `aspire add aws` | AWS hosting | AWS CDK environment |
+| Radius (preview) | Discover with `aspire integration search radius` | `Aspire.Hosting.Radius` | Radius environment |
 
 Use this table only for orientation. Before editing code, verify the current API in Aspire docs for the AppHost language.
 
@@ -195,6 +223,7 @@ Use `aspire secret list` for AppHost user secrets when appropriate, but do not p
 - [references/javascript.md](references/javascript.md) - JavaScript app deployment models, including Vite/static assets, Node/SSR servers, Next.js, and gateway/backend serving patterns.
 - [references/cicd.md](references/cicd.md) - CI/CD and GitHub Actions workflow guidance for Aspire publish/deploy, parameters, secrets, registry auth, and cloud auth.
 - [references/preflight.md](references/preflight.md) - Common preflight, preview, parameter, destroy, and validation checklist.
+- [aspire-13-5-breaking-changes.md](https://github.com/microsoft/aspire-skills/blob/main/skills/aspire/references/aspire-13-5-breaking-changes.md) - 13.5 package, API, and CLI migration rules.
 
 ## Agent execution
 
@@ -216,7 +245,12 @@ Prefer surfacing prompt-driving values up front (target subscription/region/reso
 
 ## Project-Local Skill Override
 
-If `.agents/skills/aspire-deployment/SKILL.md` exists (dropped by `aspire agent init`),
-prefer it over this plugin skill — it is the authoritative project-local version with
-content version-aligned to the consumer's Aspire CLI. This plugin skill is the always-on
-safety net for repos that have not yet run `aspire agent init`.
+If `.agents/skills/aspire-deployment/SKILL.md` exists, check `aspire --version`.
+
+- **Aspire 13.6 and earlier:** `aspire agent init` installed it. Prefer it over this plugin
+  skill. It is the authoritative project-local version, with content version-aligned to the
+  user's Aspire CLI. This plugin skill is the always-on safety net for repos that have not
+  yet run `aspire agent init`.
+- **Aspire 17.0 and later:** Aspire registers this plugin instead, so treat the copy as
+  stale unless the user says they maintain it. Use this skill, tell the user the copy is
+  stale, and suggest `aspire doctor`, which lists each copy and explains how to remove it.
