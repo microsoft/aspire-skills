@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,7 @@ const infrastructureConditions = {
 };
 const evalDetection = () => parse(readWorkflow("ci.yml")).jobs.changes.steps.find(step => step.id === "detect").run;
 const infrastructureCommands = {
-  "skill-eval.yml": 'node scripts/check-eval-results.mjs ./results "${{ matrix.skill }}"',
+  "skill-eval.yml": 'node scripts/check-eval-results.mjs ./results "$SKILL"',
   "skill-eval-nightly.yml": "node scripts/check-eval-results.mjs ./results ."
 };
 
@@ -82,8 +82,7 @@ function guardRecords(verdict) {
 }
 
 function infrastructureCommand(name, expectedRuns = "router") {
-  return getStepRun(readWorkflow(name), "Check evaluation infrastructure")
-    .replaceAll("${{ matrix.skill }}", expectedRuns);
+  return `SKILL='${expectedRuns}'\n${getStepRun(readWorkflow(name), "Check evaluation infrastructure")}`;
 }
 
 for (const name of workflows) {
@@ -195,7 +194,10 @@ for (const [name, condition] of Object.entries(infrastructureConditions)) {
     assert.ok(steps.indexOf(check) > steps.findLastIndex(step => step.includes("vally eval")));
     assert.ok(steps.indexOf(check) < steps.indexOf(redact));
     assert.match(redact, /if: \$\{\{ !cancelled\(\) &&/);
-    assert.doesNotMatch(check, /env:|TOKEN|continue-on-error|\|\| true/);
+    assert.doesNotMatch(check, /TOKEN|continue-on-error|\|\| true/);
+    const checkEnv = Object.values(parse(workflow).jobs).flatMap(job => job.steps ?? [])
+      .find(step => step.name === "Check evaluation infrastructure").env;
+    assert.deepEqual(checkEnv, name === "skill-eval.yml" ? { SKILL: "${{ matrix.skill }}" } : undefined);
     assert.equal(getStepRun(workflow, "Check evaluation infrastructure").trim(),
       infrastructureCommands[name]);
   });
@@ -264,7 +266,7 @@ function getStepRun(workflow, name) {
   return body.replace(/^ {10}/gm, "");
 }
 
-function runChangedSpecSelection(t, changedPaths, specs) {
+function runSelection(t, changedPaths, specs, skillDirs = []) {
   const root = mkdtempSync(join(tmpdir(), "aspire-ci-selection-"));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
   for (const spec of specs) {
@@ -272,16 +274,23 @@ function runChangedSpecSelection(t, changedPaths, specs) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "");
   }
+  for (const dir of skillDirs) mkdirSync(join(root, "skills", dir), { recursive: true });
   const output = join(root, "outputs");
+  writeFileSync(output, "");
   const script = getStepRun(readWorkflow("skill-eval.yml"), "Determine changed skill eval specs")
     .replaceAll("${{ github.event.pull_request.number }}", "65")
     .replaceAll("${{ github.repository }}", "microsoft/aspire-skills");
-  const changed = changedPaths.map(path => `'${path}'`).join(" ");
+  const changed = changedPaths.map(path => `'${path.replaceAll("'", "'\"'\"'")}'`).join(" ");
   const result = runBash(`gh() { printf '%s\\n' ${changed}; }\n${script}`, root,
     { GITHUB_OUTPUT: output.replaceAll("\\", "/"), EVENT_NAME: "pull_request" });
   assert.ifError(result.error);
+  return { ...result, output: readFileSync(output, "utf8").replaceAll("\r\n", "\n") };
+}
+
+function runChangedSpecSelection(t, changedPaths, specs) {
+  const result = runSelection(t, changedPaths, specs);
   assert.equal(result.status, 0, result.stderr);
-  return readFileSync(output, "utf8").replaceAll("\r\n", "\n");
+  return result.output;
 }
 
 for (const changedPath of [".github/workflows/skill-eval.yml", "scripts/check-eval-results.mjs", "evals/grade-routing-entry.mjs"]) {
@@ -309,6 +318,56 @@ test("an ordinary skill-only change selects only that skill", t => {
   assert.equal(runChangedSpecSelection(t, ["skills/aspire-init/SKILL.md"], ["aspire-init/evals/eval.yaml"]),
     "has_specs=true\nskills=[\"aspire-init\"]\n");
 });
+
+test("a change to any file under a skill selects that skill", t => {
+  assert.equal(runChangedSpecSelection(t,
+    ["skills/aspire-init/references/guide.md", "skills/aspireify/evals/fixtures/app/Program.cs"],
+    ["aspire-init/evals/eval.yaml", "aspireify/evals/eval.yaml"]),
+  "has_specs=true\nskills=[\"aspire-init\",\"aspireify\"]\n");
+});
+
+test("every path that CI treats as eval-relevant reaches a selection decision", async t => {
+  const call = /if ! changed ((?:[^;])*?); then\s+run_skill_eval=false/.exec(evalDetection());
+  assert.ok(call, "Missing Skill Eval detection");
+  const pathspecs = [...call[1].matchAll(/'([^']+)'/g)].map(match => match[1]);
+  assert.ok(pathspecs.length > 0);
+  const specs = ["aspire/evals/eval.yaml", "aspireify/evals/eval.yaml", "aspire-init/evals/eval.yaml"];
+  for (const pathspec of pathspecs) {
+    assert.doesNotMatch(pathspec, /^:|[*?[]/, `Use a plain path that select can mirror: ${pathspec}`);
+    // A directory pathspec stands for any file beneath it.
+    const examples = pathspec === "skills"
+      ? ["skills/aspire-init/references/guide.md"]
+      : statSync(join(repoRoot, pathspec)).isDirectory() ? [`${pathspec}/fixture.txt`] : [pathspec];
+    for (const path of examples) {
+      await t.test(path, st => {
+        const result = runSelection(st, [path], specs);
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.output, /^has_specs=true\nskills=\["[a-z0-9-]+"(,"[a-z0-9-]+")*\]\n$/);
+      });
+    }
+  }
+  await t.test("a skill without eval specs selects nothing and succeeds", st => {
+    const result = runSelection(st, ["skills/no-evals/references/guide.md"], specs, ["no-evals"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.output, "has_specs=false\nskills=[]\n");
+  });
+});
+
+for (const name of ["Upper", "bad$name", "bad name"]) {
+  test(`an invalid skill name fails selection for a changed skill: ${name}`, t => {
+    const result = runSelection(t, [`skills/${name}/SKILL.md`], [`${name}/evals/eval.yaml`]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /::error::Invalid skill directory name/);
+    assert.equal(result.output, "");
+  });
+
+  test(`an invalid skill name fails selection of every skill: ${name}`, t => {
+    const result = runSelection(t, [".vally.yaml"], ["aspire/evals/eval.yaml", `${name}/evals/eval.yaml`]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /::error::Invalid skill directory name/);
+    assert.equal(result.output, "");
+  });
+}
 
 for (const path of ["evals/grade-external-handoff.mjs", "evals/external-dependencies-python/worker.py",
   "evals/external-dependencies-python/settings.json", "evals/external-dependencies-python/requirements.txt"]) {
@@ -372,7 +431,7 @@ ${script}`, root, { SKILL: "aspireify" });
   });
 }
 
-test("scoped PR execution rejects missing specs rather than running the full suite", t => {
+test("a selected skill without eval specs fails instead of running no evaluations", t => {
   const root = mkdtempSync(join(tmpdir(), "aspire-ci-missing-specs-"));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
   const script = getStepRun(readWorkflow("skill-eval.yml"), "Run CI gate evals");
@@ -455,6 +514,12 @@ test("pushes evaluate only the skills their diff changes", async t => {
     assert.equal(select({ EVENT_NAME: "push", PUSH_BASE_SHA: "0".repeat(40), PUSH_HEAD_SHA: head }),
       "has_specs=true\nskills=[\"aspire\",\"aspire-init\"]\n");
   });
+  await t.test("push with several commits selects every skill they change", () => {
+    commit("skills/aspire/references/guide.md");
+    const multiHead = commit("skills/aspire-init/references/guide.md");
+    assert.equal(select({ EVENT_NAME: "push", PUSH_BASE_SHA: head, PUSH_HEAD_SHA: multiHead }),
+      "has_specs=true\nskills=[\"aspire\",\"aspire-init\"]\n");
+  });
 });
 
 test("a global eval config change selects every skill with eval specs", t => {
@@ -484,6 +549,8 @@ test("Skill Eval runs one job per selected skill, named after the skill", () => 
   assert.equal(evaluate.strategy["fail-fast"], false);
   assert.equal(evaluate.strategy.matrix.skill, "${{ fromJSON(needs.select.outputs.skills) }}");
   assert.equal(select.permissions, undefined);
+  const upload = evaluate.steps.find(step => step.name === "Upload trajectories");
+  assert.match(upload.with.name, /\$\{\{ matrix\.skill \}\}/);
 });
 
 test("skill lint uses the evaluation workflows' pinned Vally version", () => {

@@ -1,7 +1,13 @@
 name: Skill Eval
 
-# Called from ci.yml for pushes and for pull requests whose eval-relevant paths
-# changed. The "Detect required checks" job owns that path list.
+# Called from ci.yml for every push and for pull requests that change an
+# eval-relevant path. Path handling is split in two:
+# - ci.yml's "Detect required checks" job decides coarsely whether to call this
+#   workflow at all: any change under skills/, .vally.yaml, or an eval helper
+#   that the select job below recognizes.
+# - The select job decides precisely which skills to evaluate. It maps any file
+#   under skills/<skill>/ to that skill and keeps only skills with eval specs,
+#   so a change to a skill without specs selects nothing and passes.
 on:
   workflow_call:
 
@@ -71,7 +77,8 @@ jobs:
             push)
               base="${PUSH_BASE_SHA:-}" head="${PUSH_HEAD_SHA:?Missing push head SHA}"
               # A new branch has no previous commit to compare with.
-              if [ -z "$base" ] || [ -z "${base//0/}" ]; then
+              # An empty or all-zero base both reduce to an empty string.
+              if [ -z "${base//0/}" ]; then
                 echo "No base commit to compare with; selecting every skill with eval specs."
                 select_all=true
               else
@@ -92,15 +99,18 @@ jobs:
           matched=""
           if [ "$select_all" = true ]; then
             # Sort bytewise so the job list doesn't depend on the runner locale.
-            for skill in $(printf '%s\n' skills/*/ | sed 's#^skills/\(.*\)/$#\1#' | LC_ALL=C sort); do
+            # Read one name per line so a name with whitespace is validated
+            # whole instead of being split into valid-looking words.
+            while IFS= read -r skill; do
+              [ -n "$skill" ] || continue
               if has_eval_specs "$skill"; then
                 matched="${matched} ${skill}"
               fi
-            done
+            done < <(printf '%s\n' skills/*/ | sed 's#^skills/\(.*\)/$#\1#' | LC_ALL=C sort)
           else
             workflow_changed=false
             if printf '%s\n' "$changed_files" \
-                | grep -Eq '^(\.github/workflows/skill-eval\.yml|scripts/redact-eval-artifacts\.mjs|scripts/check-eval-results\.mjs|evals/grade-routing-entry\.mjs)$'; then
+                | grep -Eq '^(\.github/workflows/skill-eval\.yml|scripts/redact-eval-artifacts\.mjs|scripts/check-eval-results\.mjs)$'; then
               workflow_changed=true
             fi
             routing_helper_changed=false
@@ -112,19 +122,19 @@ jobs:
               external_helper_changed=true
             fi
 
-            # Skills whose files changed, derived from paths of the form
-            # `skills/<skill>/...` and de-duplicated.
-            changed_skills="$(
-              printf '%s\n' "$changed_files" \
-                | sed -n 's#^skills/\([^/]*\)/.*#\1#p' \
-                | sort -u
-            )"
-
-            for skill in $changed_skills; do
+            # Any changed file under `skills/<skill>/` (SKILL.md, references,
+            # evals, fixtures) selects that skill once; skills without eval
+            # specs are dropped. The plugin mirror under .github/plugins only
+            # holds symlinks to these files, so it never selects a skill.
+            while IFS= read -r skill; do
               if has_eval_specs "$skill"; then
                 matched="${matched} ${skill}"
               fi
-            done
+            done < <(
+              printf '%s\n' "$changed_files" \
+                | sed -n 's#^skills/\([^/]*\)/.*#\1#p' \
+                | LC_ALL=C sort -u
+            )
 
             if [ "$routing_helper_changed" = true ] \
                 && ! printf '%s\n' $matched | grep -qx 'aspire'; then
@@ -173,9 +183,10 @@ jobs:
     permissions:
       contents: read
       copilot-requests: write
-    # Keep fork code out of the job that can make organization-billed model requests.
-    # Allow maintainer pushes on Dependabot PRs, but not Dependabot-triggered events.
-    # Do not replace pull_request with pull_request_target to bypass this.
+    # Keep fork code out of the job that can make organization-billed model
+    # requests, and skip Dependabot-triggered events, which lack the Copilot
+    # request permission. A maintainer push to a Dependabot branch still runs.
+    # ci.yml applies the same rules before calling this workflow.
     if: >-
       needs.select.outputs.has_specs == 'true' &&
       (github.event_name != 'pull_request' ||
@@ -217,9 +228,10 @@ jobs:
         # `--tag priority=p0,p1` matches the ci-gate suite filter in
         # `.vally.yaml`; `--suite` can't be combined with `--eval-spec`. Keep one
         # worker because Vally's session filesystem provider is process-global.
-        # Vally disables per-stimulus retries for multi-trial plans, so the PR
-        # gate uses one trial plus bounded transient retries. Nightly keeps the
-        # eval specs' repeated-run defaults for variance measurement.
+        # Vally disables per-stimulus retries for multi-trial plans, so the CI
+        # gate (PRs and pushes) uses one trial plus bounded transient retries.
+        # Nightly keeps the eval specs' repeated-run defaults for variance
+        # measurement.
         env:
           COPILOT_GITHUB_TOKEN: ${{ github.token }}
           SKILL: ${{ matrix.skill }}
@@ -242,8 +254,10 @@ jobs:
 
       - name: Check evaluation infrastructure
         if: ${{ !cancelled() && (steps.evals.outcome == 'success' || steps.evals.outcome == 'failure') }}
+        env:
+          SKILL: ${{ matrix.skill }}
         run: |
-          node scripts/check-eval-results.mjs ./results "${{ matrix.skill }}"
+          node scripts/check-eval-results.mjs ./results "$SKILL"
 
       - name: Redact evaluation artifacts
         id: redact

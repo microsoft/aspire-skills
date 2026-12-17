@@ -4,6 +4,9 @@ on:
   # Like microsoft/aspire, run only for PRs into protected branches and skip
   # `edited`. Retargeting a PR doesn't itself queue a run. Its required check
   # may already have a result from an earlier run, or may wait for a new push.
+  # Do not replace pull_request with pull_request_target: Skill Eval makes
+  # organization-billed model requests and must never run fork code with a
+  # privileged token.
   pull_request:
     branches:
       - main
@@ -84,7 +87,12 @@ jobs:
               echo "::notice::No skill, eval-spec, or CI workflow changes; skipping Skill Lint."
             fi
 
-            if ! changed ':(glob)**/SKILL.md' ':(glob)**/eval.yaml' '.vally.yaml' \
+            # Coarse on purpose: any change under skills/ (references and
+            # fixtures included), the global eval config, or an eval helper
+            # calls Skill Eval, whose select job picks the exact skills and
+            # selects nothing for skills without eval specs. Keep the helper
+            # list in sync with the patterns select recognizes.
+            if ! changed 'skills' '.vally.yaml' \
                 '.github/workflows/skill-eval.yml' \
                 'scripts/redact-eval-artifacts.mjs' 'scripts/check-eval-results.mjs' \
                 'evals/grade-routing-entry.mjs' 'evals/grade-external-handoff.mjs' \

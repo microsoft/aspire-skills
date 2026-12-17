@@ -82,8 +82,12 @@ test("CI detects which checks each event needs", async t => {
     ["README.md", false, false, false],
     ["skills/example/SKILL.md", true, true, true],
     ["skills/example/evals/scenario/eval.yaml", true, true, true],
-    ["skills/example/evals/fixture.yaml", true, true, false],
-    ["skills/example/references/guide.md", true, false, false],
+    ["skills/example/evals/fixture.yaml", true, true, true],
+    ["skills/example/references/guide.md", true, false, true],
+    ["skills/example/assets/template.json", true, false, true],
+    // The plugin mirror only holds symlinks to skills/, and select never maps
+    // it to a skill, so a mirror-only change does not need Skill Eval.
+    [".github/plugins/aspire-skills/skills/example/SKILL.md", false, true, false],
     [".vally.yaml", false, true, true],
     [".github/workflows/skill-lint.yml", false, true, false],
     [".github/workflows/ci.yml", true, true, false],
