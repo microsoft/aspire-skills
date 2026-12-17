@@ -1,18 +1,7 @@
 name: Release branch check
 
 on:
-  pull_request:
-    branches:
-      - main
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - edited
-  push:
-    branches:
-      - main
-  merge_group:
+  workflow_call:
 
 permissions:
   contents: read
@@ -34,7 +23,6 @@ jobs:
           fi
 
       - name: Checkout checked commit
-        if: github.event_name != 'merge_group' || github.event.merge_group.base_ref == 'refs/heads/main'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
@@ -42,13 +30,11 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        if: github.event_name != 'merge_group' || github.event.merge_group.base_ref == 'refs/heads/main'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: "22"
 
       - name: Validate coordinated release and published history
-        if: github.event_name != 'merge_group' || github.event.merge_group.base_ref == 'refs/heads/main'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           RELEASE_BRANCH: ${{ github.head_ref }}

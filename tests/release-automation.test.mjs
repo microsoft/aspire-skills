@@ -412,6 +412,8 @@ test("release workflow wiring keeps preparation unprivileged and bot checks on c
   const ci = workflow("ci");
   assert.ok(Object.hasOwn(ci.on, "merge_group"));
   assert.equal(ci.jobs.tests.uses, "./.github/workflows/test.yml");
+  assert.equal(ci.jobs.changelog.uses, "./.github/workflows/changelog-check.yml");
+  assert.equal(ci.jobs["release-branch"].uses, "./.github/workflows/release-branch-check.yml");
   const catalogCheck = workflow("catalog-check").jobs["catalog-check"].steps.find(step => step.name === "Reject catalog drift");
   assert.equal(catalogCheck.run, "npm run catalog:check");
   const changelogCheck = workflow("changelog-check").jobs["changelog-check"];

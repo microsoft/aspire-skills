@@ -72,15 +72,19 @@ reusable workflows:
 - **Skill Lint** validates skills and eval specs on pushes, merge-queue
   candidates, and PRs that change `SKILL.md`, a `.yaml` file, `ci.yml`, or the
   lint workflow.
+- **Changelog check** runs on PRs into `dev`, `dev` pushes, and merge-queue
+  candidates for `dev`.
+- **Release branch check** runs on PRs into `main`, `main` pushes, and
+  merge-queue candidates for `main`.
 
 The **Detect required checks** job logs a notice for each check it skips.
 **Final Results** always runs and fails unless every check the run needed
 succeeded. Branch rulesets require only `Final Results`, so gating a new check
 means adding it to `ci.yml` and to `Final Results`, not to the ruleset.
 
-The **Changelog check** runs on PRs into `dev`, `dev` pushes, and merge-queue
-candidates. It rejects edits to published or shipped changelog entries, and new
-entries under a version that has a release branch once `dev` has moved past it.
+The **Changelog check** rejects edits to published or shipped changelog
+entries, and new entries under a version that has a release branch once `dev`
+has moved past it.
 
 The **Release branch check** fails any PR into main unless its head is a
 `release/<version>` branch in this repository. It also requires the branch
@@ -119,9 +123,8 @@ token. Prepare release and backport run from `main`, so prepare the first
 release manually: cut `release/<version>` from `dev`, open a PR to `main`, and
 advance `dev` with `npm run version:dev -- <next-version>`.
 
-Keep **Final Results** as the required CI check on `main` and `dev`. The release
-automation also needs **Changelog check** on `dev` and **Release branch check**
-on `main`.
+Keep **Final Results** as the only required CI check on `main` and `dev`; it
+gates the **Changelog check** and **Release branch check**.
 On `dev`, also enable **Require branches to be up to date before merging**.
 
 ## Aspire telemetry maintenance

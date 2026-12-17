@@ -27,7 +27,7 @@ test("CI runs only for PRs into protected branches and calls each check only thr
   assert.deepEqual(ci.on.pull_request, { branches: ["main", "dev", "release/**"] });
   assert.ok(Object.hasOwn(ci.on, "merge_group"));
   assert.equal(ci.jobs.catalogs.if, undefined);
-  for (const job of ["tests", "catalogs", "skill-lint"]) {
+  for (const job of ["tests", "catalogs", "skill-lint", "changelog", "release-branch"]) {
     const callee = readWorkflow(ci.jobs[job].uses.replace("./.github/workflows/", ""));
     assert.deepEqual(Object.keys(callee.on), ["workflow_call"], job);
   }
@@ -74,10 +74,15 @@ test("CI detects which checks each event needs", async t => {
     const result = runBash(detector.run, cwd, { GITHUB_OUTPUT: output, ...env });
     return { ...result, output: readFileSync(output, "utf8").trim().split(/\r?\n/).filter(Boolean) };
   };
-  const pullRequest = path => {
+  const pullRequest = (path, target = "refs/heads/dev") => {
     git("checkout", "--quiet", "--detach", common);
-    return detect({ EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: commit(path) });
+    return detect({ EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: commit(path), TARGET_REF: target });
   };
+  const outputs = (skillLint, target) => [
+    `run_skill_lint=${skillLint}`,
+    `run_changelog_check=${target === "refs/heads/dev"}`,
+    `run_release_branch_check=${target === "refs/heads/main"}`
+  ];
 
   for (const [path, runSkillLint] of [
     ["README.md", false],
@@ -90,35 +95,54 @@ test("CI detects which checks each event needs", async t => {
     await t.test(`PR changing ${path}`, () => {
       const result = pullRequest(path);
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.output, [`run_skill_lint=${runSkillLint}`]);
+      assert.deepEqual(result.output, outputs(runSkillLint, "refs/heads/dev"));
       if (!runSkillLint) assert.match(result.stdout, /::notice::.*skipping Skill Lint/);
+    });
+  }
+
+  for (const target of ["refs/heads/main", "refs/heads/release/1.2.3"]) {
+    await t.test(`PR into ${target} selects that branch's release checks`, () => {
+      const result = pullRequest("README.md", target);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(result.output, outputs(false, target));
     });
   }
 
   for (const ref of ["refs/heads/dev", "refs/heads/main", "refs/heads/release/1.2.3"]) {
     await t.test(`push to ${ref}`, () => {
-      const result = detect({ EVENT_NAME: "push", GITHUB_REF: ref });
+      const result = detect({ EVENT_NAME: "push", TARGET_REF: ref });
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(result.output, ["run_skill_lint=true"]);
-      assert.doesNotMatch(result.stdout, /::notice::/);
+      assert.deepEqual(result.output, outputs(true, ref));
+      assert.doesNotMatch(result.stdout, /skipping Skill Lint/);
+      assert.equal(/skipping Changelog check/.test(result.stdout), ref !== "refs/heads/dev");
+      assert.equal(/skipping Release branch check/.test(result.stdout), ref !== "refs/heads/main");
     });
   }
 
-  await t.test("merge group", () => {
-    const result = detect({ EVENT_NAME: "merge_group", GITHUB_REF: "refs/heads/gh-readonly-queue/dev/pr-1" });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.output, ["run_skill_lint=true"]);
+  for (const ref of ["refs/heads/dev", "refs/heads/main"]) {
+    await t.test(`merge group into ${ref}`, () => {
+      const result = detect({ EVENT_NAME: "merge_group", TARGET_REF: ref });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(result.output, outputs(true, ref));
+    });
+  }
+
+  await t.test("missing target branch fails", () => {
+    const result = detect({ EVENT_NAME: "push", TARGET_REF: "" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Missing target branch ref/);
+    assert.deepEqual(result.output, []);
   });
 
   await t.test("invalid PR comparison fails", () => {
-    const result = detect({ EVENT_NAME: "pull_request", BASE_SHA: "no-such-revision", HEAD_SHA: common });
+    const result = detect({ EVENT_NAME: "pull_request", BASE_SHA: "no-such-revision", HEAD_SHA: common, TARGET_REF: "refs/heads/dev" });
     assert.ok(result.status > 1, result.stderr);
     assert.match(result.stdout, /::error::Could not compare/);
     assert.deepEqual(result.output, []);
   });
 
   await t.test("missing PR base fails", () => {
-    const result = detect({ EVENT_NAME: "pull_request", BASE_SHA: "", HEAD_SHA: common });
+    const result = detect({ EVENT_NAME: "pull_request", BASE_SHA: "", HEAD_SHA: common, TARGET_REF: "refs/heads/dev" });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Missing pull request base SHA/);
     assert.deepEqual(result.output, []);
@@ -129,13 +153,23 @@ test("Final Results passes only when every needed check succeeded", async t => {
   const passing = {
     CHANGES_RESULT: "success", CATALOGS_RESULT: "success",
     TESTS_RESULT: "success",
-    RUN_SKILL_LINT: "false", SKILL_LINT_RESULT: "skipped"
+    RUN_SKILL_LINT: "false", SKILL_LINT_RESULT: "skipped",
+    RUN_CHANGELOG_CHECK: "true", CHANGELOG_RESULT: "success",
+    RUN_RELEASE_BRANCH_CHECK: "false", RELEASE_BRANCH_RESULT: "skipped"
   };
   for (const [name, overrides, expected] of [
     ["all needed checks succeed", {}, 0],
     ["skill lint ran and passed", { RUN_SKILL_LINT: "true", SKILL_LINT_RESULT: "success" }, 0],
     ["skill lint needed but failed", { RUN_SKILL_LINT: "true", SKILL_LINT_RESULT: "failure" }, 1],
     ["skill lint needed but skipped", { RUN_SKILL_LINT: "true", SKILL_LINT_RESULT: "skipped" }, 1],
+    ["changelog check failed", { CHANGELOG_RESULT: "failure" }, 1],
+    ["changelog check needed but skipped", { CHANGELOG_RESULT: "skipped" }, 1],
+    ["release branch check ran and passed", {
+      RUN_CHANGELOG_CHECK: "false", CHANGELOG_RESULT: "skipped",
+      RUN_RELEASE_BRANCH_CHECK: "true", RELEASE_BRANCH_RESULT: "success"
+    }, 0],
+    ["release branch check needed but failed", { RUN_RELEASE_BRANCH_CHECK: "true", RELEASE_BRANCH_RESULT: "failure" }, 1],
+    ["release branch check needed but skipped", { RUN_RELEASE_BRANCH_CHECK: "true", RELEASE_BRANCH_RESULT: "skipped" }, 1],
     ["tests failed", { TESTS_RESULT: "failure" }, 1],
     ["tests cancelled", { TESTS_RESULT: "cancelled" }, 1],
     ["tests skipped", { TESTS_RESULT: "skipped" }, 1],
