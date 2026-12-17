@@ -1,3 +1,5 @@
+// Extension: aspireify
+//
 // Aspireify Step 3 canvas: present the proposed AppHost plan and return the
 // user's confirmation. Discovery, proposal logic, wiring, and validation remain
 // in the Aspireify skill.
