@@ -383,7 +383,9 @@ export function assertIncidentResponse(input, caseName, topology, sourceFiles) {
     if (query.traceId && command.options["--trace-id"] && command.options["--trace-id"] !== query.traceId) return false;
     if (query.traceId && command.options["--trace-id"] !== query.traceId &&
       !terms.includes(`trace-id:${query.traceId}`)) return false;
-    return (query.search ?? []).every(fragment => terms.some(term => {
+    const severity = command.options["--severity"]?.toLowerCase();
+    return (query.search ?? []).every(fragment => (severity && fragment.toLowerCase() === `severity:${severity}` &&
+      !terms.includes(`-severity:${severity}`)) || terms.some(term => {
       if (term.startsWith("-")) return false;
       const value = term.replace(/^"|"$/g, "");
       const wanted = fragment.toLowerCase();

@@ -525,3 +525,18 @@ test("grader requires the exact message identifier, not a longer one", () => {
     }), caseName), /incident-specific/);
   }
 });
+
+test("truncated-window accepts the dedicated otel logs severity option as its error filter", () => {
+  const caseName = "truncated-window";
+  const good = incidentCandidate(caseName, root);
+  const filtered = (...args) => changedOutput(good, result => {
+    const command = result.next_commands[1];
+    command.splice(command.indexOf("--search"), 2, ...args);
+  });
+  for (const args of [["--severity", "Error"], ["--severity", "error"], ["--severity", "Error", "--search", "severity:error"]]) {
+    assertIncidentResponse(filtered(...args), caseName);
+  }
+  for (const args of [["--severity", "Critical"], ["--severity", "Warning"], ["--severity", "Error", "--search", "-severity:error"]]) {
+    assert.throws(() => assertIncidentResponse(filtered(...args), caseName), /incident-specific/, args.join(" "));
+  }
+});
