@@ -70,7 +70,13 @@ jobs:
             fi
           }
           select_all=false
-          changed_files=""
+          global_config_changed=false
+          workflow_changed=false
+          routing_helper_changed=false
+          external_helper_changed=false
+          changed_skills=()
+          changed_files_file="$(mktemp)"
+          trap 'rm -f "$changed_files_file"' EXIT
 
           case "${EVENT_NAME:?Missing event name}" in
             pull_request)
@@ -80,7 +86,7 @@ jobs:
               base="${PR_BASE_SHA:?Missing pull request base SHA}" head="${PR_HEAD_SHA:?Missing pull request head SHA}"
               require_commit "pull request base" "$base"
               require_commit "pull request head" "$head"
-              changed_files="$(git diff --name-only --no-renames "$base...$head")"
+              git diff --name-only --no-renames -z "$base...$head" > "$changed_files_file"
               ;;
             push)
               base="${PUSH_BASE_SHA:-}" head="${PUSH_HEAD_SHA:?Missing push head SHA}"
@@ -92,7 +98,7 @@ jobs:
               else
                 require_commit "push base" "$base"
                 require_commit "push head" "$head"
-                changed_files="$(git diff --name-only --no-renames "$base" "$head")"
+                git diff --name-only --no-renames -z "$base" "$head" > "$changed_files_file"
               fi
               ;;
             *)
@@ -101,9 +107,30 @@ jobs:
               ;;
           esac
 
-          if printf '%s\n' "$changed_files" | grep -Eq '^\.vally\.yaml$'; then
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              .vally.yaml)
+                global_config_changed=true
+                select_all=true
+                ;;
+              .github/workflows/skill-eval.yml|scripts/redact-eval-artifacts.mjs|scripts/check-eval-results.mjs)
+                workflow_changed=true
+                ;;
+              evals/grade-routing-entry.mjs)
+                routing_helper_changed=true
+                ;;
+              evals/grade-external-handoff.mjs|evals/external-dependencies-python/*)
+                external_helper_changed=true
+                ;;
+              skills/*/*)
+                skill="${path#skills/}"
+                changed_skills+=("${skill%%/*}")
+                ;;
+            esac
+          done < "$changed_files_file"
+
+          if [ "$global_config_changed" = true ]; then
             echo "Global eval config changed; selecting every skill with eval specs."
-            select_all=true
           fi
 
           matched=""
@@ -118,33 +145,16 @@ jobs:
               fi
             done < <(printf '%s\n' skills/*/ | sed 's#^skills/\(.*\)/$#\1#' | LC_ALL=C sort)
           else
-            workflow_changed=false
-            if printf '%s\n' "$changed_files" \
-                | grep -Eq '^(\.github/workflows/skill-eval\.yml|scripts/redact-eval-artifacts\.mjs|scripts/check-eval-results\.mjs)$'; then
-              workflow_changed=true
-            fi
-            routing_helper_changed=false
-            if printf '%s\n' "$changed_files" | grep -Eq '^evals/grade-routing-entry\.mjs$'; then
-              routing_helper_changed=true
-            fi
-            external_helper_changed=false
-            if printf '%s\n' "$changed_files" | grep -Eq '^evals/(grade-external-handoff\.mjs|external-dependencies-python/.*)$'; then
-              external_helper_changed=true
-            fi
-
             # Any changed file under `skills/<skill>/` (SKILL.md, references,
             # evals, fixtures) selects that skill once; skills without eval
             # specs are dropped. The plugin mirror under .github/plugins only
             # holds symlinks to these files, so it never selects a skill.
-            while IFS= read -r skill; do
+            while IFS= read -r -d '' skill; do
+              [ -n "$skill" ] || continue
               if has_eval_specs "$skill"; then
                 matched="${matched} ${skill}"
               fi
-            done < <(
-              printf '%s\n' "$changed_files" \
-                | sed -n 's#^skills/\([^/]*\)/.*#\1#p' \
-                | LC_ALL=C sort -u
-            )
+            done < <(printf '%s\0' "${changed_skills[@]}" | LC_ALL=C sort -zu)
 
             if [ "$routing_helper_changed" = true ] \
                 && ! printf '%s\n' $matched | grep -qx 'aspire'; then

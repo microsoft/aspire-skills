@@ -249,10 +249,10 @@ test("redaction and grading infrastructure stay covered by the eval workflow", (
   const gate = readWorkflow("skill-eval.yml");
   const detection = evalDetection();
   assert.ok(detection.includes("'scripts/redact-eval-artifacts.mjs'"));
-  assert.match(gate, /scripts\/redact-eval-artifacts\\\.mjs/);
+  assert.match(gate, /scripts\/redact-eval-artifacts\.mjs\|scripts\/check-eval-results\.mjs/);
   for (const path of ["scripts/check-eval-results.mjs", "evals/grade-routing-entry.mjs"]) {
     assert.ok(detection.includes(`'${path}'`));
-    assert.ok(gate.includes(path.replace(".mjs", "\\.mjs")));
+    assert.ok(gate.includes(path));
   }
 });
 
@@ -299,6 +299,7 @@ function createSelectionRepo(t) {
   };
   git("init", "--quiet");
   git("config", "core.autocrlf", "false");
+  git("config", "core.quotepath", "true");
   return { root, git, write, commit, select };
 }
 
@@ -349,6 +350,23 @@ test("routing helper changes de-duplicate an explicitly changed router spec", t 
 test("an ordinary skill-only change selects only that skill", t => {
   assert.equal(runChangedSpecSelection(t, ["skills/aspire-init/SKILL.md"], ["aspire-init/evals/eval.yaml"]),
     "has_specs=true\nskills=[\"aspire-init\"]\n");
+});
+
+test("PR and push selection preserve non-ASCII paths quoted by Git", t => {
+  const repo = createSelectionRepo(t);
+  repo.write("skills/aspire-init/evals/eval.yaml", "");
+  const base = repo.commit("base");
+  repo.write("skills/aspire-init/references/café [guide].md");
+  const head = repo.commit("head");
+
+  for (const [event, env] of [
+    ["pull request", { EVENT_NAME: "pull_request", PR_BASE_SHA: base, PR_HEAD_SHA: head }],
+    ["push", { EVENT_NAME: "push", PUSH_BASE_SHA: base, PUSH_HEAD_SHA: head }]
+  ]) {
+    const result = repo.select(env);
+    assert.equal(result.status, 0, `${event}: ${result.stderr}`);
+    assert.equal(result.output, "has_specs=true\nskills=[\"aspire-init\"]\n", event);
+  }
 });
 
 test("a change to any file under a skill selects that skill", t => {
@@ -489,7 +507,7 @@ for (const [name, to, expected] of [
 test("PR selection diffs the same three-dot range as ci.yml detection", t => {
   assert.match(evalDetection(), /range="\$\{BASE_SHA:\?[^}]*\}\.\.\.\$\{HEAD_SHA:\?[^}]*\}"/);
   const workflow = readWorkflow("skill-eval.yml");
-  assert.match(workflow, /git diff --name-only --no-renames "\$base\.\.\.\$head"/);
+  assert.match(workflow, /git diff --name-only --no-renames -z "\$base\.\.\.\$head"/);
   assert.match(workflow, /PR_BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/);
   assert.match(workflow, /PR_HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/);
   // Changes that land on the base branch after the PR forked are not the PR's.
