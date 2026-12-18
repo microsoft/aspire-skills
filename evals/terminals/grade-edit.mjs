@@ -17,7 +17,8 @@ export function assertTerminalEdit(source, diff, mode) {
   assert.match(code, /#pragma warning restore ASPIRETERMINAL001/);
   assert.doesNotMatch(code, /Aspire\.Hosting\.Terminals|new TerminalService|WaitForExitAsync|\.ExitCode|TerminalOptions\.Shell/);
   if (mode === "resource") {
-    assert.match(code, /(?:resource|builder\.AddExecutable\("worker",\s*"dotnet",\s*builder\.AppHostDirectory,\s*toolPath\))\s*\.WithTerminal\(/);
+    // Narrow suppression can start immediately before the fluent call.
+    assert.match(code, /(?:resource|builder\.AddExecutable\("worker",\s*"dotnet",\s*builder\.AppHostDirectory,\s*toolPath\))(?:\s*\r?\n[ \t]*#pragma warning disable ASPIRETERMINAL001[ \t]*\r?\n)?\s*\.WithTerminal\(/);
     assert.doesNotMatch(code, /CreateTerminal|TerminalPlacement/);
     return;
   }

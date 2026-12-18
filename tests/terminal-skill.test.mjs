@@ -63,6 +63,23 @@ test("published examples satisfy fixture edit contracts with paired experimental
   assertTerminalEdit(fluent, diff, "resource");
 });
 
+test("resource edit grading accepts a warning pragma and comments inside the fluent chain", () => {
+  const fluent = base.replace(
+    'builder.AddExecutable("worker", "dotnet", builder.AppHostDirectory, toolPath);',
+    `builder.AddExecutable("worker", "dotnet", builder.AppHostDirectory, toolPath)
+#pragma warning disable ASPIRETERMINAL001 // Experimental on this fixture
+    /* Keep the same worker. */ .WithTerminal();
+#pragma warning restore ASPIRETERMINAL001`
+  );
+  assertTerminalEdit(fluent, diff, "resource");
+  assert.throws(() => assertTerminalEdit(
+    fluent.replace("#pragma warning restore ASPIRETERMINAL001", ""), diff, "resource"
+  ));
+  assert.throws(() => assertTerminalEdit(
+    fluent.replace(".WithTerminal()", ".AnotherCall().WithTerminal()"), diff, "resource"
+  ));
+});
+
 test("edit grading rejects prose, unrelated edits and dangerous lifetime mutations", () => {
   const dock = candidate(recipes[0]);
   const prompt = candidate(recipes[2]);
