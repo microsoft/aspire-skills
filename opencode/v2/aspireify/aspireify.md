@@ -216,7 +216,7 @@ For the detailed, upstream-parity workflow, load these references before editing
 - [apphost-wiring.md](references/apphost-wiring.md) — full AppHost wiring workflow, API lookup, endpoint/parameter patterns, validation, solution updates, and cleanup.
 - [docker-compose.md](references/docker-compose.md) — docker-compose migration, profiles, image mapping, ports, volumes, and `depends_on`.
 - [full-solution-apphosts.md](references/full-solution-apphosts.md) — large solution triage, mixed SDK boundaries, solution membership, ServiceDefaults placement, and legacy host migration.
-- [javascript-apps.md](references/javascript-apps.md) — JavaScript resource selection, workspace/monorepo package-manager handling, ports, scripts, and TS AppHost package config.
+- [javascript-apps.md](references/javascript-apps.md) — JavaScript resource selection, workspace/monorepo package-manager handling, shared workspace package builds, ports, scripts, and TS AppHost package config.
 - [opentelemetry.md](references/opentelemetry.md) — optional Node.js, Python, and Go OpenTelemetry wiring for non-.NET services.
 
 ### 1. Scan
@@ -237,6 +237,7 @@ Present a resource graph **before editing**. Ask clarifying questions:
 - "I see Postgres in `docker-compose.yml` — should I model it as `AddPostgres('db')` or use Azure Database for PostgreSQL?"
 - "Your React app hardcodes `http://localhost:5000` — replace with Aspire service discovery (`endpoint.url`)?"
 - "Your API has an `/admin` endpoint — exclude it from `WithReference()` so consumers don't see it?"
+- When JS/TS workspace apps depend on compiled output from a sibling package, read [shared library packages](references/javascript-apps.md#shared-library-packages-in-monorepos) before proposing a local build resource or build-script change.
 
 Before confirmation, account for every significant external dependency using the
 [inventory, dispositions and canvas payload](references/scan-and-propose.md#significant-dependency-inventory).

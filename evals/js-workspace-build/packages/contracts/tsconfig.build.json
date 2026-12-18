@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "module": "NodeNext",
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "incremental": true,
+    "tsBuildInfoFile": "tsconfig.build.tsbuildinfo"
+  },
+  "include": ["src"]
+}

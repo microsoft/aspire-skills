@@ -139,6 +139,7 @@ Keep this accounting separate from the runnable resource graph:
 | `package.json` has `"vite"` + SPA bundle | `AddViteApp` + `PublishAsStaticWebsite(apiPath, apiTarget)` |
 | `package.json` has `"vite"` + `.output/server/index.mjs` (TanStack/SvelteKit) | `AddViteApp` (dev) + `PublishAsNodeServer` (publish) |
 | `package.json` has Remix / Astro / Nitro Next | `PublishAsPackageScript` |
+| JS workspace (root `workspaces` or `pnpm-workspace.yaml`) where a runnable workspace package depends on a sibling package whose JS runtime entry (`exports`/`main` or actual runtime resolution, not a declaration-only `types` hint) points at `dist/` (skip if consumers load source directly or a dev pipeline like Turbo already builds it) | Propose a run-mode `shared-build` resource + `WaitForCompletion` on each consumer and check for an incremental `tsc` build; keep proposal-only until confirmation (canvas or chat fallback). See [shared library packages](javascript-apps.md#shared-library-packages-in-monorepos) |
 | `pyproject.toml` with FastAPI/Flask | `AddPythonApp` (or model under TS AppHost) |
 | `go.mod` with a `main` package (a Go service, not the AppHost's own `go.mod`) | `AddGoApp` (`aspire add go`): preview from 13.4, stable from 17.0; on 13.x require approval and an explicit compatible preview version. |
 | Runnable Maven or Gradle app, or a prebuilt executable JAR | Discover `Aspire.Hosting.Java`; choose the framework, build-tool, or JAR path from the launch evidence. |

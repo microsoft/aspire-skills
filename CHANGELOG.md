@@ -7,6 +7,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
 ### Added
 - Copilot can list and run AppHosts resource commands after you approve each
   run. Command output stays in the canvas Output panel.
+- Aspireify detects JavaScript workspaces where apps depend on a shared
+  package's `dist/` build and proposes a local-only build resource that those
+  apps wait for. It also flags incremental TypeScript builds that exit
+  successfully without writing `dist/` and explains how to fix the build script.
 
 ### Changed
 - The monitoring skill now grounds incident diagnoses in the supplied evidence. It
