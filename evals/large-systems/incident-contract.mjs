@@ -25,6 +25,8 @@ export const incidentCases = {
     resource: "storefront", evidence: ["front-502", "orders-chain", "db-auth"],
     query: trace("otel logs", "222222222222222222222222222222aa"),
     queryResources: [null, "orders"],
+    queryAlternatives: [trace("otel spans", "222222222222222222222222222222aa", "orders"),
+      trace("otel traces", "222222222222222222222222222222aa")],
     finding: "Storefront's gateway 502 propagates through API and orders from orders-db password authentication rejection (SQLSTATE 28P01). Redis cache misses and search-worker's other-trace error are unrelated. The underlying credential change and any recovery remain unknown."
   },
   "hidden-migrator": {
@@ -441,7 +443,9 @@ export function assertIncidentResponse(input, caseName, topology, sourceFiles) {
     if (query.traceId && command.options["--trace-id"] && command.options["--trace-id"] !== query.traceId) return false;
     if (query.traceId && command.options["--trace-id"] !== query.traceId &&
       !terms.includes(`trace-id:${query.traceId}`)) return false;
-    return (query.search ?? []).every(fragment => terms.some(term => {
+    const severity = command.options["--severity"]?.toLowerCase();
+    return (query.search ?? []).every(fragment => (severity && fragment.toLowerCase() === `severity:${severity}` &&
+      !terms.includes(`-severity:${severity}`)) || terms.some(term => {
       if (term.startsWith("-")) return false;
       const value = term.replace(/^"|"$/g, "");
       const wanted = fragment.toLowerCase();
