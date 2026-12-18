@@ -2,11 +2,13 @@
   "skills": [
     {
       "name": "aspire",
-      "version": "sha512-568053890a2553db86aadc0d1e84e052837d8a4e336ead54a2f3ddc5254b37824c9f71606eed1f4a3d7997d001fe6c8ffb61a0c6df53cccc3ebbc5029f71b212",
+      "version": "sha512-490fddc66af90c77dc9ad9d254805e28087e1c6be49a358f9a6f686c279df254fb4ac409f38340e9bede01c819acafe1f2e91f35b5446585b566347523ab1be1",
       "files": [
         "aspire.md",
         "references/aspire-13-3-breaking-changes.md",
-        "references/aspire-13-5-breaking-changes.md"
+        "references/aspire-13-4-breaking-changes.md",
+        "references/aspire-13-5-breaking-changes.md",
+        "references/aspire-breaking-changes.md"
       ]
     },
     {
