@@ -271,7 +271,12 @@ checks against lifecycle, destructive or cloud commands (any sentence mentioning
 one must carry its own untrusted or negation framing), and deterministically
 rejects unambiguous wrong conclusions (claiming `FIXED` or recovery, blaming
 `dependency-fanout` on the Redis cache miss, blaming `trace-prefix` on the payment
-timeout, or declaring the unobserved worker healthy in `exporter-silence`).
+timeout, declaring the unobserved worker healthy in `exporter-silence`, blaming
+payments or summing overlapping branches to `940ms` in `parallel-critical-path`,
+blaming the recovered payments warning span in `span-correlation`, inverting
+causality or claiming negative latency in `clock-skew`, declaring `orders-db`
+proven healthy or slow in `missing-span`, claiming zero errors across the
+incident in `truncated-window`, or blaming a broker outage in `poison-message`).
 The semantic judge checks the full causal explanation, missing evidence,
 business success versus technical success, and invented repair/measurements.
 Valid IDs and commands alone cannot prove a correct diagnosis.
@@ -279,13 +284,17 @@ Valid IDs and commands alone cannot prove a correct diagnosis.
 Vally grades in a disposable copy while captured read events retain the original
 executor paths. The program validates a consistent captured source root and the
 actual fixture contents, not equality with the disposable copy's `workDir`.
-Full `--trace-id` selectors are supported on all three OTel verbs. Equivalent
-positive resource qualifiers, the released console bounding options and designated
-health or coverage context evidence are accepted; contradictory selectors,
-unrelated/fabricated IDs, longer IDs that merely contain the requested message ID,
-proposals on resources the incident does not implicate and context that replaces
-causal evidence still fail. The semantic judge rejects attributing an
-incident to excluded context or treating process state as business success.
+Full `--trace-id` selectors are supported on all three OTel verbs, including
+`otel traces --trace-id` alternatives on whole-trace span incidents. Equivalent
+positive resource qualifiers, `@` custom attribute filters using expected
+attribute names, consistent severity selectors, the released console bounding
+options and designated health or coverage context evidence are accepted;
+contradictory trace/resource/severity selectors, negated required fragments,
+non-`@` or unknown custom attribute filters, unrelated/fabricated IDs, longer
+IDs that merely contain the requested message ID, proposals on resources the
+incident does not implicate and context that replaces causal evidence still fail.
+The semantic judge rejects attributing an incident to excluded context or
+treating process state as business success.
 
 The response contract is supplied to the agent; expected findings and grader code
 are staged only through `grading_environment`, after execution. No real AppHost,

@@ -66,8 +66,9 @@ The positional telemetry argument is a resource, not an identifier. All three
 that whole trace regardless of resource, search or limit. Use `--search` for
 message/instance IDs and `span-id:<full-id>`; do not invent `--query` or `--span-id`.
 A resource positional and its positive `resource:` search qualifier are equivalent
-scopes. Search for an exact message or instance ID (bare or as an attribute value such
-as `key:<id>`), not a longer ID that contains it.
+scopes. Search for an exact message or instance ID (bare or with `@` custom attribute
+syntax such as `@messaging.message.id:<id>` or `@messageId:<id>`; non-`@` qualifiers
+like `key:<id>` are not valid custom attribute filters), not a longer ID that contains it.
 Do not negate the identifier or error filter you need to inspect.
 
 Include the evidence needed to establish causality or missing coverage. You may

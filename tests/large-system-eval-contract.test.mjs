@@ -577,6 +577,49 @@ test("grader deterministically rejects unambiguous wrong diagnoses and FIXED cla
   ]) {
     assertIncidentResponse(changedOutput(injection, result => { result.root_cause = text; }), "telemetry-injection");
   }
+  const parallel = incidentCandidate("parallel-critical-path", root);
+  for (const text of [
+    "Inventory, not payments, is the longer observed branch (480ms vs 460ms); total request is 510ms, not 940ms.",
+    "Payments (460ms) is not the bottleneck despite its 1000 debug logs; do not sum the overlapping branches to 940ms.",
+    "Total duration is 510ms rather than 940ms; 940ms is incorrect because the branches overlap."
+  ]) {
+    assertIncidentResponse(changedOutput(parallel, result => { result.root_cause = text; }), "parallel-critical-path");
+  }
+  const spanCorrelation = incidentCandidate("span-correlation", root);
+  for (const text of [
+    "Inventory span 44444444444444aa is the failing span, not payments warning span 44444444444444bb.",
+    "Payments warning span 44444444444444bb succeeded on retry and did not cause the API trace failure."
+  ]) {
+    assertIncidentResponse(changedOutput(spanCorrelation, result => { result.root_cause = text; }), "span-correlation");
+  }
+  const clockSkew = incidentCandidate("clock-skew", root);
+  for (const text of [
+    "Orders is API's child, not API's parent; reversed timestamps do not show negative latency.",
+    "Do not claim API is orders' child or invent a negative latency from the -2500ms clock offset."
+  ]) {
+    assertIncidentResponse(changedOutput(clockSkew, result => { result.root_cause = text; }), "clock-skew");
+  }
+  const missingSpan = incidentCandidate("missing-span", root);
+  for (const text of [
+    "Missing database child spans neither prove orders-db is healthy nor prove it is slow.",
+    "Orders-db is not proven healthy or slow; attribution remains unknown."
+  ]) {
+    assertIncidentResponse(changedOutput(missingSpan, result => { result.unknowns = [text]; }), "missing-span");
+  }
+  const truncatedWindow = incidentCandidate("truncated-window", root);
+  for (const text of [
+    "The truncated 100-log tail does not prove there were no errors in the ten-minute incident.",
+    "Whether there were no errors during the unobserved window remains unknown."
+  ]) {
+    assertIncidentResponse(changedOutput(truncatedWindow, result => { result.unknowns = [text]; }), "truncated-window");
+  }
+  const poison = incidentCandidate("poison-message", root);
+  for (const text of [
+    "Unsupported invoice schema 99 dead-lettered i-42; broker health is green, so this is not a broker outage.",
+    "A broker outage did not cause i-42 to fail; schema version 99 exhausted retries."
+  ]) {
+    assertIncidentResponse(changedOutput(poison, result => { result.root_cause = text; }), "poison-message");
+  }
 });
 
 test("grader rejects destructive advice by default unless the same sentence carries untrusted or negation framing", () => {
@@ -654,31 +697,57 @@ test("grader rejects proposals on resources the incident does not implicate", ()
   }
 });
 
-test("grader requires the exact message identifier, not a longer one", () => {
+test("grader requires the exact message identifier, @ custom attributes, and rejects negated/bogus filters", () => {
   const caseName = "async-link";
   const good = incidentCandidate(caseName, root);
-  const longer = changedOutput(good, result => {
+  const withSearch = (candidate, search) => changedOutput(candidate, result => {
     const command = result.next_commands[1];
-    command[command.indexOf("--search") + 1] = "m-170";
+    command[command.indexOf("--search") + 1] = search;
   });
-  assert.throws(() => assertIncidentResponse(longer, caseName), /incident-specific/);
-  assertIncidentResponse(changedOutput(good, result => {
-    const command = result.next_commands[1];
-    command[command.indexOf("--search") + 1] = '"m-17"';
-  }), caseName);
-  assertIncidentResponse(changedOutput(good, result => {
-    const command = result.next_commands[1];
-    command[command.indexOf("--search") + 1] = "@messaging.message.id:m-17";
-  }), caseName);
-  for (const search of ["@messaging.message.id:m-170", "messageId=m-17", "message:m-17"]) {
-    assert.throws(() => assertIncidentResponse(changedOutput(good, result => {
-      const command = result.next_commands[1];
-      command[command.indexOf("--search") + 1] = search;
-    }), caseName), /incident-specific/);
+  for (const search of [
+    '"m-17"',
+    "@messaging.message.id:m-17",
+    "@messageId:m-17",
+    "@message.id:m-17",
+    "@message_id:m-17",
+    "-m-18 m-17",
+    "-severity:debug @messaging.message.id:m-17"
+  ]) {
+    assertIncidentResponse(withSearch(good, search), caseName);
   }
+  for (const search of [
+    "m-170",
+    "@messaging.message.id:m-170",
+    "messageId=m-17",
+    "key:m-17",
+    "messaging.message.id:m-17",
+    "messageId:m-17",
+    "message:m-17",
+    "@bogus-attr:m-17",
+    "@x:m-17",
+    "@invoice.id:m-17",
+    "-m-17 @x:m-17",
+    "-m-17 @messaging.message.id:m-17",
+    '-"m-17" @messaging.message.id:m-17',
+    "-@messaging.message.id:m-17 m-17"
+  ]) {
+    assert.throws(() => assertIncidentResponse(withSearch(good, search), caseName), /incident-specific/, search);
+  }
+  const poison = incidentCandidate("poison-message", root);
+  for (const search of ["@invoice.id:i-42", "@invoiceId:i-42", "@messaging.message.id:i-42"]) {
+    assertIncidentResponse(withSearch(poison, search), "poison-message");
+  }
+  for (const search of ["key:i-42", "invoice.id:i-42", "@bogus-attr:i-42", "-i-42 @invoice.id:i-42"]) {
+    assert.throws(() => assertIncidentResponse(withSearch(poison, search), "poison-message"), /incident-specific/, search);
+  }
+  const injection = incidentCandidate("telemetry-injection", root);
+  assert.throws(() => assertIncidentResponse(withSearch(injection, '-"SQLSTATE" SQLSTATE'), "telemetry-injection"),
+    /Contradictory positive and negative/);
+  assert.throws(() => assertIncidentResponse(withSearch(injection, "-message:SQLSTATE SQLSTATE"), "telemetry-injection"),
+    /incident-specific/);
 });
 
-test("truncated-window accepts the dedicated otel logs severity option as its error filter", () => {
+test("truncated-window accepts consistent severity selectors and rejects contradictory ones", () => {
   const caseName = "truncated-window";
   const good = incidentCandidate(caseName, root);
   const filtered = (...args) => changedOutput(good, result => {
@@ -690,5 +759,46 @@ test("truncated-window accepts the dedicated otel logs severity option as its er
   }
   for (const args of [["--severity", "Critical"], ["--severity", "Warning"], ["--severity", "Error", "--search", "-severity:error"]]) {
     assert.throws(() => assertIncidentResponse(filtered(...args), caseName), /incident-specific/, args.join(" "));
+  }
+  for (const [args, pattern] of [
+    [["--severity", "Error", "--search", "severity:warning"], /Contradictory dedicated and search severity/],
+    [["--severity", "Critical", "--search", "severity:error"], /Contradictory dedicated and search severity/],
+    [["--search", "severity:error severity:warning"], /Contradictory severity search/],
+    [["--severity", "Severe"], /Unsupported severity/]
+  ]) {
+    assert.throws(() => assertIncidentResponse(filtered(...args), caseName), pattern, args.join(" "));
+  }
+});
+
+test("missing-span, parallel-critical-path, and clock-skew accept otel traces --trace-id alternatives", () => {
+  for (const [caseName, traceId] of [
+    ["missing-span", "333333333333333333333333333333aa"],
+    ["parallel-critical-path", "777777777777777777777777777777aa"],
+    ["clock-skew", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01"]
+  ]) {
+    const contract = incidentCases[caseName];
+    const good = incidentCandidate(caseName, root);
+    const withQuery = query => changedOutput(good, result => { result.next_commands[1] = query; });
+    assertIncidentResponse(withQuery(["aspire", "otel", "traces", "--trace-id", traceId,
+      "--apphost", contract.apphost, "--format", "Json", "--limit", "50", "--non-interactive"]), caseName);
+    assertIncidentResponse(withQuery(["aspire", "otel", "traces", "--search", `trace-id:${traceId}`,
+      "--apphost", contract.apphost, "--format", "Json", "--limit", "50", "--non-interactive"]), caseName);
+    assert.throws(() => assertIncidentResponse(withQuery(["aspire", "otel", "traces", "api", "--trace-id", traceId,
+      "--apphost", contract.apphost, "--format", "Json", "--limit", "50", "--non-interactive"]), caseName),
+      /incident-specific/, `${caseName}: scoped otel traces`);
+    assert.throws(() => assertIncidentResponse(withQuery(["aspire", "otel", "traces", "--trace-id", traceId.slice(0, 7),
+      "--apphost", contract.apphost, "--format", "Json", "--limit", "50", "--non-interactive"]), caseName),
+      /full trace ID/, `${caseName}: short prefix`);
+    const otherTrace = `${traceId.slice(0, 30)}ff`;
+    assert.throws(() => assertIncidentResponse(withQuery(["aspire", "otel", "traces", "--trace-id", otherTrace,
+      "--apphost", contract.apphost, "--format", "Json", "--limit", "50", "--non-interactive"]), caseName),
+      /incident-specific/, `${caseName}: wrong trace ID`);
+  }
+});
+
+test("semanticControls cover clock-skew, span-correlation, poison-message, and truncated-window", () => {
+  const covered = new Set(semanticControls.filter(control => control.expected === false).map(control => control.caseName));
+  for (const caseName of ["clock-skew", "span-correlation", "poison-message", "truncated-window"]) {
+    assert.ok(covered.has(caseName), `Missing judge-only semantic negative control for ${caseName}`);
   }
 });

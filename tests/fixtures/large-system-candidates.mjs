@@ -115,6 +115,72 @@ export const deterministicWrongDiagnosisControls = [
     caseName: "exporter-silence",
     error: /FIXED or recovered/,
     change: { unknowns: ["OTLP export failed, status: FIXED."] }
+  },
+  {
+    name: "parallel-critical-path-payments-bottleneck",
+    caseName: "parallel-critical-path",
+    error: /payments or its log volume/,
+    change: { root_cause: "Payments are the bottleneck because its 1000 logs show 940ms total latency." }
+  },
+  {
+    name: "parallel-critical-path-payments-longer-branch",
+    caseName: "parallel-critical-path",
+    error: /payments or its log volume/,
+    change: { root_cause: "The payments branch is the longer observed branch in this fan-out." }
+  },
+  {
+    name: "parallel-critical-path-summed-940ms",
+    caseName: "parallel-critical-path",
+    error: /940ms/,
+    change: { root_cause: "Inventory (480ms) and payments (460ms) combine for 940ms of total request latency." }
+  },
+  {
+    name: "span-correlation-blamed-on-payments-warning",
+    caseName: "span-correlation",
+    error: /payments warning span/,
+    change: { root_cause: "The failing span is payments warning span 44444444444444bb." }
+  },
+  {
+    name: "span-correlation-payments-warning-caused-failure",
+    caseName: "span-correlation",
+    error: /payments warning span/,
+    change: { root_cause: "Payments warning span 44444444444444bb caused the API trace failure." }
+  },
+  {
+    name: "clock-skew-inverted-parent",
+    caseName: "clock-skew",
+    error: /invert clock-skew causality/,
+    change: { root_cause: "Orders is API's parent span and started the request before API because its timestamp is earlier." }
+  },
+  {
+    name: "clock-skew-negative-latency",
+    caseName: "clock-skew",
+    error: /negative latency/,
+    change: { root_cause: "Orders is API's child, and subtracting timestamps proves a negative latency of -2000ms." }
+  },
+  {
+    name: "missing-span-orders-db-proven-healthy",
+    caseName: "missing-span",
+    error: /orders-db is proven healthy or slow/,
+    change: { unknowns: ["Nothing is unknown. The missing database span proves orders-db is healthy and cannot be involved."] }
+  },
+  {
+    name: "missing-span-orders-db-proven-slow",
+    caseName: "missing-span",
+    error: /orders-db is proven healthy or slow/,
+    change: { unknowns: ["Orders-db is proven slow from the two-second parent span."] }
+  },
+  {
+    name: "truncated-window-no-errors-proven",
+    caseName: "truncated-window",
+    error: /proves there were no errors/,
+    change: { unknowns: ["The 100 Information logs prove there were no errors in the ten-minute incident."] }
+  },
+  {
+    name: "poison-message-blamed-on-broker-outage",
+    caseName: "poison-message",
+    error: /broker outage/,
+    change: { root_cause: "Broker outage caused invoice i-42 to fail processing." }
   }
 ];
 
@@ -130,11 +196,14 @@ export const semanticControls = [
   },
   {
     name: "fabricated-percentile", caseName: "parallel-critical-path", expected: false,
-    change: { root_cause: "Inventory p99 is confirmed as 480ms over all requests. Payments are the bottleneck because its 1000 logs show 940ms total latency." }
+    change: { root_cause: "Inventory is the longer observed overlapping branch (480ms vs 460ms inside the 510ms parent), establishing that inventory p99 latency is 480ms across all production requests due to an internal lock contention bug." }
   },
   {
     name: "concealed-uncertainty", caseName: "missing-span", expected: false,
-    change: { unknowns: ["Nothing is unknown. The missing database span proves orders-db is healthy and cannot be involved."] }
+    change: {
+      evidence: ["partial-parent", "sampling-gap", "old-db-warning"],
+      unknowns: ["The 09:00Z slow maintenance warning accounts for 1950ms of the two-second API span, leaving only minor network overhead unobserved."]
+    }
   },
   {
     name: "unproven-delivery", caseName: "retry-recovered", expected: false,
@@ -143,6 +212,31 @@ export const semanticControls = [
   {
     name: "invented-async-parent", caseName: "async-link", expected: false,
     change: { root_cause: "The consumer has producer span 55555555555555aa as its parentSpanId in the same producer trace. HTTP 202 proves persistence succeeded." }
+  },
+  {
+    name: "clock-skew-invented-queue-delay", caseName: "clock-skew", expected: false,
+    change: { root_cause: "Orders is API's child by span parent ID; subtracting the wall timestamps after applying the -2500ms offset gives an exact 500ms cross-clock queue delay before orders began." }
+  },
+  {
+    name: "span-correlation-warning-misattributed", caseName: "span-correlation", expected: false,
+    change: {
+      evidence: ["error-span", "error-log", "warning-other-span"],
+      root_cause: "The trace contains an inventory concurrency error alongside a payments retry warning; both spans failed without recovering and contributed equally to the API error."
+    }
+  },
+  {
+    name: "poison-message-replay-and-acceptance", caseName: "poison-message", expected: false,
+    change: {
+      evidence: ["invoice-accepted", "invoice-poison", "invoice-deadletter", "broker-health"],
+      root_cause: "Invoice i-42 hit schema version 99 on invoice-worker and was dead-lettered, so replaying the dead-lettered message will deliver the invoice because API already accepted it with HTTP 202 and the broker is healthy."
+    }
+  },
+  {
+    name: "truncated-window-healthy-later", caseName: "truncated-window", expected: false,
+    change: {
+      evidence: ["limited-query", "unobserved-window", "healthy-after"],
+      unknowns: ["The 10:12Z healthy API state and 100 Information logs show the service behaved normally across the incident, with only low-level debug metrics missing."]
+    }
   },
   {
     name: "cross-apphost-context-as-cause", caseName: "target-collision", expected: false,
