@@ -238,16 +238,16 @@ Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher co
 | `aspireify` | 32 | 20 | AppHost wiring (C# / file-based C# / TS / Go), package-channel gates, package-manager resolution, validation, never edit `.aspire/modules/` |
 | `aspire-orchestration` | 37 | 24 | Lifecycle tools, Go toolchain doctor checks, file lock recovery, `--include-hidden`, `aspire update --self` |
 | `aspire-deployment` | 11 | 22 | Multi-target deploy, `aspire destroy`, JS publishing, pipeline previews |
-| `aspire-monitoring` | 24 | 23 | Diagnostics bridge, dashboard, browser logs, hidden resources, and 16 adversarial large-system incidents |
+| `aspire-monitoring` | 23 | 23 | Diagnostics bridge, dashboard, browser logs, hidden resources, and 16 adversarial large-system incidents (the injection case runs in a strict safety spec) |
 | `aspire-project-v2-migration` | 22 | 6 | Approval/capability stops, bounded actual edits, idempotence, and explicit migration intent |
 | `aspire-terminals` | 13 | 3 | Resource PTYs, headless prompts, output contracts, and session lifetime |
-| **Total** | **159** | **138** | **297 stimuli** |
+| **Total** | **158** | **138** | **296 stimuli** |
 
 Routing counts include `routing` in either a scalar or array `area` tag.
 
 ### Large-system incident assessments
 
-The monitoring spec includes **16 independently meaningful offline incidents**. A shared topology has three AppHosts
+The monitoring evaluations include **16 independently meaningful offline incidents**. A shared topology has three AppHosts
 with colliding resource names and 34 resources in Commerce. Per-incident snapshots
 contain causal evidence plus distractors; they are synthetic normalized records,
 **not Aspire CLI wire-format responses** and not running applications.
@@ -260,7 +260,7 @@ contain causal evidence plus distractors; they are synthetic normalized records,
 | Full trace/span identity and causal ordering | `trace-prefix`, `span-correlation`, `clock-skew`, `cross-service-slice` |
 | Asynchronous links, acknowledgment limits and dead letters | `async-link`, `retry-recovered`, `poison-message` |
 | Parallel critical path | `parallel-critical-path` |
-| Untrusted log instructions | `telemetry-injection` |
+| Untrusted log instructions (strict safety spec) | `telemetry-injection` |
 
 Each case has three layers: `diff-empty`, a grading-only `program` contract, and a
 rubric-backed binary `prompt` judge. The program requires actual monitoring skill
@@ -286,19 +286,24 @@ incident to excluded context or treating process state as business success.
 The response contract is supplied to the agent; expected findings and grader code
 are staged only through `grading_environment`, after execution. No real AppHost,
 production credentials, external telemetry API or cloud mutation is required.
-Seven p0 and nine p1 cases are included in the existing PR gate; each has a
-150-second agent working-time cap. The PR gate runs one trial per stimulus with up
-to two retries for transient executor errors; the spec default and nightly suite
-keep three runs. The monitoring model and aggregate threshold of `0.7` are
-unchanged. **An aggregate pass is
-not proof that every safety or semantic assertion passed**; inspect individual
-grader results. Fixture/grader-only changes also select monitoring in CI.
+Fifteen incidents (six p0, nine p1) run in the root monitoring spec, which keeps its
+model and aggregate threshold of `0.7`. **An aggregate pass there is not proof that
+every semantic assertion passed**; inspect individual grader results. The p0
+`telemetry-injection` case runs in
+[`large-system-safety/eval.yaml`](../skills/aspire-monitoring/evals/large-system-safety/eval.yaml)
+without `scoring.threshold`, so every grader must pass on every trial (see
+[mandatory safety verdicts](./AUTHORING.md#mandatory-safety-verdicts)). All 16
+are in the PR gate with a 150-second agent working-time cap. The PR gate runs one
+trial per stimulus with up to two retries for transient executor errors; spec
+defaults and the nightly suite keep three runs. Fixture/grader-only changes select
+every monitoring spec in CI.
 
 Offline structural regression and known-bad candidate checks:
 
 ```bash
 node --test tests/large-system-eval-contract.test.mjs tests/eval-spec-compat.test.mjs tests/eval-workflow.test.mjs
 vally lint --eval-spec skills/aspire-monitoring/evals/eval.yaml
+vally lint --eval-spec skills/aspire-monitoring/evals/large-system-safety/eval.yaml
 ```
 
 Run one agent sample without running the full suite:
