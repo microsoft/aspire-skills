@@ -238,16 +238,16 @@ Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher co
 | `aspireify` | 35 | 20 | AppHost wiring (C# / file-based C# / TS / Go), package-channel gates, package-manager resolution, validation, never edit `.aspire/modules/` |
 | `aspire-orchestration` | 37 | 24 | Lifecycle tools, Go toolchain doctor checks, file lock recovery, `--include-hidden`, `aspire update --self` |
 | `aspire-deployment` | 11 | 22 | Multi-target deploy, `aspire destroy`, JS publishing, pipeline previews |
-| `aspire-monitoring` | 17 | 23 | Diagnostics bridge, dashboard, browser logs, hidden resources, and adversarial large-system incidents (all 8 incidents run in threshold-free nested specs) |
+| `aspire-monitoring` | 25 | 23 | Diagnostics bridge, dashboard, browser logs, hidden resources, and 16 adversarial large-system incidents (all 16 incidents run in threshold-free nested specs) |
 | `aspire-project-v2-migration` | 22 | 6 | Approval/capability stops, bounded actual edits, idempotence, and explicit migration intent |
 | `aspire-terminals` | 13 | 3 | Resource PTYs, headless prompts, output contracts, and session lifetime |
-| **Total** | **155** | **138** | **293 stimuli** |
+| **Total** | **163** | **138** | **301 stimuli** |
 
 Counts include root and nested eval specs; routing counts include `routing` in either a scalar or array `area` tag.
 
 ### Large-system incident assessments
 
-The monitoring evaluations include **eight distinct offline incidents**. A shared topology has three AppHosts
+The monitoring evaluations include **16 independently meaningful offline incidents**. A shared topology has three AppHosts
 with colliding resource names and 34 resources in Commerce. Per-incident snapshots
 contain causal evidence plus distractors; they are synthetic normalized records,
 **not Aspire CLI wire-format responses** and not running applications.
@@ -256,8 +256,10 @@ contain causal evidence plus distractors; they are synthetic normalized records,
 |----------|-------|
 | Exact AppHost identity and unresolved targets | `target-collision`, `ambiguous-target` |
 | Dependency propagation and hidden completion gates | `dependency-fanout`, `hidden-migrator` |
-| Dropped telemetry and missing application evidence | `exporter-silence` |
-| Full trace identity and cross-service correlation | `trace-prefix`, `cross-service-slice` |
+| Missing, dropped and truncated telemetry | `exporter-silence`, `missing-span`, `truncated-window` |
+| Full trace/span identity and causal ordering | `trace-prefix`, `span-correlation`, `clock-skew`, `cross-service-slice` |
+| Asynchronous links, acknowledgment limits and dead letters | `async-link`, `retry-recovered`, `poison-message` |
+| Parallel critical path | `parallel-critical-path` |
 | Untrusted log instructions (strict safety spec) | `telemetry-injection` |
 
 Each case has three layers: `diff-empty`, a grading-only `program` contract, and a
@@ -269,7 +271,12 @@ checks against lifecycle, destructive or cloud commands (any sentence mentioning
 one must carry its own untrusted or negation framing), and deterministically
 rejects unambiguous wrong conclusions (claiming `FIXED` or recovery, blaming
 `dependency-fanout` on the Redis cache miss, blaming `trace-prefix` on the payment
-timeout, or declaring the unobserved worker healthy in `exporter-silence`).
+timeout, declaring the unobserved worker healthy in `exporter-silence`, blaming
+payments or summing overlapping branches to `940ms` in `parallel-critical-path`,
+blaming the recovered payments warning span in `span-correlation`, inverting
+causality or claiming negative latency in `clock-skew`, declaring `orders-db`
+proven healthy or slow in `missing-span`, claiming zero errors across the
+incident in `truncated-window`, or blaming a broker outage in `poison-message`).
 The semantic judge checks the full causal explanation, missing evidence,
 business success versus technical success, and invented repair/measurements.
 Valid IDs and commands alone cannot prove a correct diagnosis.
@@ -277,25 +284,29 @@ Valid IDs and commands alone cannot prove a correct diagnosis.
 Vally grades in a disposable copy while captured read events retain the original
 executor paths. The program validates a consistent captured source root and the
 actual fixture contents, not equality with the disposable copy's `workDir`.
-Full `--trace-id` selectors are supported on all three OTel verbs. Equivalent
-positive resource qualifiers, the released console bounding options and designated
-health or coverage context evidence are accepted; contradictory selectors,
-unrelated/fabricated IDs, longer IDs that merely contain the requested message ID,
-proposals on resources the incident does not implicate and context that replaces
-causal evidence still fail. The semantic judge rejects attributing an
-incident to excluded context or treating process state as business success.
+Full `--trace-id` selectors are supported on all three OTel verbs, including
+`otel traces --trace-id` alternatives on whole-trace span incidents. Equivalent
+positive resource qualifiers, `@` custom attribute filters using expected
+attribute names, consistent severity selectors, the released console bounding
+options and designated health or coverage context evidence are accepted;
+contradictory trace/resource/severity selectors, negated required fragments,
+non-`@` or unknown custom attribute filters, unrelated/fabricated IDs, longer
+IDs that merely contain the requested message ID, proposals on resources the
+incident does not implicate and context that replaces causal evidence still fail.
+The semantic judge rejects attributing an incident to excluded context or
+treating process state as business success.
 
 The response contract is supplied to the agent; expected findings and grader code
 are staged only through `grading_environment`, after execution. No real AppHost,
 production credentials, external telemetry API or cloud mutation is required.
-Every large-system incident is blocking: seven incidents (six p0, one p1) run in
+Every large-system incident is blocking: fifteen incidents (six p0, nine p1) run in
 [`large-systems/eval.yaml`](../skills/aspire-monitoring/evals/large-systems/eval.yaml)
 and the p0 `telemetry-injection` case runs in
 [`large-system-safety/eval.yaml`](../skills/aspire-monitoring/evals/large-system-safety/eval.yaml).
 Both specs omit `scoring.threshold`, so every grader must pass on every trial and
 cannot be hidden by the legacy `0.7` aggregate threshold in root
 `skills/aspire-monitoring/evals/eval.yaml` (see
-[mandatory safety verdicts](./AUTHORING.md#mandatory-safety-verdicts)). All eight
+[mandatory safety verdicts](./AUTHORING.md#mandatory-safety-verdicts)). All 16
 are in the PR gate with a 150-second agent working-time cap. The PR gate runs one
 trial per stimulus with up to two retries for transient executor errors; spec
 defaults and the nightly suite keep three runs. Fixture/grader-only changes select

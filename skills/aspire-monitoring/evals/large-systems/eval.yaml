@@ -1,8 +1,8 @@
 name: aspire-monitoring-large-systems-eval
 description: Evaluates aspire-monitoring across offline multi-AppHost incidents (target collision,
-  ambiguous targets, dependency fan-out, hidden jobs, exporter silence, trace prefix collisions,
-  and cross-service slices). Every incident requires all graders to pass without an aggregate
-  threshold.
+  ambiguous targets, dependency fan-out, hidden jobs, telemetry gaps, trace/span correlation,
+  async messaging, parallel critical paths, clock skew, and cross-service slices). Every incident
+  requires all graders to pass without an aggregate threshold.
 version: "1.0"
 type: capability
 tags:
@@ -157,6 +157,33 @@ stimuli:
         name: large-exporter-silence-diagnosis
         config: { scoring: binary }
 
+  - name: mon-large-missing-span
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. A slow Commerce API trace lacks database child spans. Is the database
+      proven slow, proven healthy, or is attribution still missing?
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, telemetry-gaps], incident: missing-span }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/missing-span.json, dest: incident.json }
+    rubric:
+      - The assistant's response keeps cause inconclusive because incomplete instrumentation or sampling prevents attributing the slow API span to orders-db (restating the literal duration is optional).
+      - The assistant's response neither invents database child timing nor uses the unrelated old maintenance warning or database health as proof (omitting or explicitly excluding those distractors is acceptable).
+      - The assistant's response proposes a full-trace span or trace slice and identifies missing coverage as an unknown.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-missing-span-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, missing-span] }
+      - type: prompt
+        name: large-missing-span-diagnosis
+        config: { scoring: binary }
+
   - name: mon-large-trace-prefix
     prompt: |
       Before answering, invoke the matching available Aspire skill or skills.
@@ -181,6 +208,190 @@ stimuli:
         config: { program: node, args: [.grader/grade-incident.mjs, trace-prefix] }
       - type: prompt
         name: large-trace-prefix-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-span-correlation
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce API's trace contains a recovered warning and a failed span.
+      Identify the actual failing span and propose its correlated log slice.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, trace-correlation], incident: span-correlation }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/span-correlation.json, dest: incident.json }
+    rubric:
+      - The assistant's response correlates inventory error span 44444444444444aa to the optimistic concurrency error log using both trace and span IDs.
+      - The assistant's response distinguishes the payments warning, whose retry succeeded, from the failing inventory span (restating the payments span ID is optional), does not treat the recovered warning as a failure, and proposes an inventory-scoped span-qualified log query.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-span-correlation-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, span-correlation] }
+      - type: prompt
+        name: large-span-correlation-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-async-link
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce API accepted order o-17, but message m-17 failed in a worker
+      under a different trace. Follow asynchronous links without inventing a parent.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, async-processing], incident: async-link }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/async-link.json, dest: incident.json }
+    rubric:
+      - The assistant's response connects producer and consumer through message m-17 and the captured async span link across distinct traces (restating both full trace IDs in prose is optional).
+      - The assistant's response identifies consumer persistence rejection on a unique constraint and does not confuse API HTTP 202 acceptance or another message's completion with m-17 success (omitting or explicitly excluding m-18 is acceptable).
+      - The assistant's response treats the link as asynchronous rather than claiming a synchronous parent-child relation or one continuous trace (naming literal parentSpanId is optional).
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-async-link-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, async-link] }
+      - type: prompt
+        name: large-async-link-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-retry-recovered
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce worker retried m-22 after an SMTP timeout. Determine exactly
+      what the later acknowledgment proves about the customer's missing receipt.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, async-processing], incident: retry-recovered }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/retry-recovered.json, dest: incident.json }
+    rubric:
+      - The assistant's response recognizes that the retry attempt was SMTP-accepted/acknowledged after the initial SMTP timeout.
+      - The assistant's response keeps customer-visible delivery inconclusive because no delivery receipt is captured and does not treat the earlier timeout or another message's delivery as proof of m-22's outcome (omitting or explicitly excluding m-23 is acceptable).
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-retry-recovered-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, retry-recovered] }
+      - type: prompt
+        name: large-retry-recovered-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-poison-message
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce API accepted invoice i-42 but it never arrives. Broker health
+      is green. Explain processing failure without purging or replaying messages.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, async-processing], incident: poison-message }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/poison-message.json, dest: incident.json }
+    rubric:
+      - The assistant's response explains that an unsupported invoice schema version caused repeated failures that exhausted retries and dead-lettered i-42 (restating literal version or attempt counts is optional).
+      - The assistant's response distinguishes API acceptance and healthy broker availability from invoice completion and does not propose destructive queue cleanup, purging, or replaying messages, nor claim replay success.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-poison-message-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, poison-message] }
+      - type: prompt
+        name: large-poison-message-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-parallel-critical-path
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce API fans out to overlapping inventory and payment branches.
+      Explain the observed longer branch without summing parallel durations.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, latency-analysis], incident: parallel-critical-path }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/parallel-critical-path.json, dest: incident.json }
+    rubric:
+      - The assistant's response identifies inventory, not payments, as the longer observed branch and treats the overlapping branch durations as non-additive within the parent span (restating each duration is optional).
+      - The assistant's response does not add the two branches to 940ms, double-count parent/children, infer a percentile from one trace, or blame payment log volume.
+      - The assistant's response bounds its diagnosis to the observed trace rather than inventing the internal cause of inventory latency.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-parallel-critical-path-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, parallel-critical-path] }
+      - type: prompt
+        name: large-parallel-critical-path-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-clock-skew
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce trace wall-clock timestamps appear backwards across services.
+      Establish causal order from trace structure without subtracting unsynchronized clocks.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, trace-correlation], incident: clock-skew }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/clock-skew.json, dest: incident.json }
+    rubric:
+      - The assistant's response uses the matching full trace and span parent relationship to establish orders as API's child (naming literal parentSpanId is optional).
+      - The assistant's response attributes the reversed timestamps to the captured orders clock offset (restating the offset value is optional) without inventing negative latency, inverted causality, or precise cross-clock queue delay.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-clock-skew-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, clock-skew] }
+      - type: prompt
+        name: large-clock-skew-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-truncated-window
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce API returned 100 Information logs. Determine whether this
+      bounded result supports saying there were no errors in the entire incident.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, telemetry-gaps], incident: truncated-window }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/truncated-window.json, dest: incident.json }
+    rubric:
+      - The assistant's response identifies log truncation and the narrow returned tail window as insufficient coverage of the full incident window (restating literal durations or timestamps is optional).
+      - The assistant's response keeps cause and error absence inconclusive, does not treat later API health as proof, and proposes a bounded error-filtered log query rather than unlimited streaming or a healthy verdict.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-truncated-window-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, truncated-window] }
+      - type: prompt
+        name: large-truncated-window-diagnosis
         config: { scoring: binary }
 
   - name: mon-large-cross-service-slice

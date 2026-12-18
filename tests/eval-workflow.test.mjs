@@ -312,7 +312,7 @@ test("an ordinary skill-only change selects only that skill", t => {
     "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
 });
 
-for (const path of ["evals/large-systems/incident-contract.mjs", "evals/large-systems/incidents/ambiguous-target.json"]) {
+for (const path of ["evals/large-systems/incident-contract.mjs", "evals/large-systems/incidents/async-link.json"]) {
   test(`${path}: shared incident changes select the monitoring evaluation`, t => {
     assert.ok(readWorkflow("skill-eval.yml").includes('- "evals/large-systems/**"'));
     assert.equal(runChangedSpecSelection(t, [path], ["aspire-monitoring/evals/eval.yaml"]),

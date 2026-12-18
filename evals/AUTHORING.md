@@ -307,9 +307,11 @@ to the copy's `trajectory.workDir`. Bind successful reads to a consistent origin
 root and their staged fixture contents, and qualify through
 `gradeInDisposableWorkspace`, not only direct calls to the assertion helper.
 Validate command alternatives against released CLI contracts; reject contradictory
-dedicated/search selectors rather than accepting one correct fragment in an empty
-intersection. Include negative semantic controls when context IDs are allowed,
-so an excluded/recovered event cannot silently become the asserted cause.
+dedicated/search selectors (including `--severity` vs `severity:`), negated
+required fragments, and non-`@` or unknown custom attribute names rather than
+accepting one correct fragment in an empty intersection. Include negative semantic
+controls when context IDs are allowed, so an excluded/recovered event cannot
+silently become the asserted cause.
 
 ## See also
 

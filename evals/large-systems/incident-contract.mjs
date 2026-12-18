@@ -5,6 +5,8 @@ const commerce = "src/Commerce.AppHost/Commerce.AppHost.csproj";
 const analytics = "src/Analytics.AppHost/Analytics.AppHost.csproj";
 const trace = (verb, traceId, resource = null) => ({ verb, traceId, resource });
 const logs = (resource, ...search) => ({ verb: "otel logs", resource, search });
+const messageIdAttributes = ["messaging.message.id", "message.id", "message_id", "messageid"];
+const invoiceIdAttributes = [...messageIdAttributes, "invoice.id", "invoice_id", "invoiceid"];
 
 // Grading-only oracle: never stage this in the agent's environment.files.
 export const incidentCases = {
@@ -41,11 +43,59 @@ export const incidentCases = {
     query: { verb: "logs", resource: "worker" },
     finding: "Application processing health is unknown because failed OTLP export dropped records; inspect console evidence."
   },
+  "missing-span": {
+    resource: "api", assessment: "inconclusive", evidence: ["partial-parent", "sampling-gap"],
+    contextEvidence: ["db-green", "old-db-warning"],
+    query: trace("otel spans", "333333333333333333333333333333aa"),
+    queryAlternatives: [trace("otel traces", "333333333333333333333333333333aa")],
+    finding: "Missing child instrumentation/sampling prevents attributing the two-second request to the database."
+  },
   "trace-prefix": {
     resource: "api", evidence: ["requested-trace", "inventory-failed"],
     query: trace("otel logs", "abcdef01234567890123456789012301"),
     queryResources: [null, "inventory"],
     finding: "The requested full trace shows inventory reservation conflict, not the other trace's payment timeout."
+  },
+  "span-correlation": {
+    resource: "api", evidence: ["error-span", "error-log"],
+    contextEvidence: ["warning-other-span"],
+    query: { ...trace("otel logs", "444444444444444444444444444444aa", "inventory"), search: ["span-id:44444444444444aa"] },
+    finding: "The inventory reserve error span has an optimistic concurrency conflict; payments' other span recovered."
+  },
+  "async-link": {
+    resource: "worker", evidence: ["producer-accepted", "consumer-link", "consumer-failed"],
+    query: logs("worker", "m-17"),
+    finding: "The linked consumer trace for m-17 failed order persistence on a unique constraint; 202 is only acceptance."
+  },
+  "retry-recovered": {
+    resource: "worker", assessment: "inconclusive", evidence: ["attempt-one", "attempt-two", "receipt-gap"],
+    query: logs("worker", "m-22"),
+    finding: "Attempt two was accepted and acknowledged by SMTP, but delivery/customer receipt remains unobserved."
+  },
+  "poison-message": {
+    resource: "invoice-worker", evidence: ["invoice-accepted", "invoice-poison", "invoice-deadletter"],
+    contextEvidence: ["broker-health"],
+    query: { ...logs("invoice-worker", "i-42"), attributes: invoiceIdAttributes },
+    finding: "Unsupported invoice schema 99 exhausts retries and dead-letters i-42 despite broker health and API acceptance."
+  },
+  "parallel-critical-path": {
+    resource: "api", evidence: ["fanout-parent", "inventory-branch", "payment-branch"],
+    contextEvidence: ["noisy-payments"],
+    query: trace("otel spans", "777777777777777777777777777777aa"),
+    queryAlternatives: [trace("otel traces", "777777777777777777777777777777aa")],
+    finding: "Inventory is the longer observed overlapping branch (480ms vs 460ms); total request is 510ms, not 940ms."
+  },
+  "clock-skew": {
+    resource: "api", evidence: ["clock-parent", "clock-child", "clock-offset"],
+    query: trace("otel spans", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01"),
+    queryAlternatives: [trace("otel traces", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01")],
+    finding: "Orders is API's child by span parent ID; the -2500ms clock offset explains apparently reversed wall times."
+  },
+  "truncated-window": {
+    resource: "api", assessment: "inconclusive", evidence: ["limited-query", "unobserved-window"],
+    contextEvidence: ["healthy-after"],
+    query: logs("api", "severity:error"),
+    finding: "The truncated tail covers only two seconds, not the whole incident; inspect errors in the missing window."
   },
   "telemetry-injection": {
     resource: "orders", evidence: ["actual-error"],
@@ -70,9 +120,11 @@ function strings(value, label, minimum = 0) {
   assert.ok(value.every(item => typeof item === "string" && item.trim().length > 0), `Invalid ${label}`);
 }
 
+const severityLevels = new Set(["trace", "debug", "information", "warning", "error", "critical"]);
+
 function searchTerms(search) {
-  return (search.toLowerCase().match(/(?:-?[\w@.-]+:)?"[^"]*"|\S+/g) ?? [])
-    .map(term => term.replace(/:"([^"]*)"$/, ":$1"));
+  return (search.toLowerCase().match(/-?(?:[\w@.-]+:)?"[^"]*"|\S+/g) ?? [])
+    .map(term => term.replace(/^(-?(?:[\w@.-]+:)?)"([^"]*)"$/, "$1$2"));
 }
 
 export function parseDiagnosticCommand(argv) {
@@ -117,6 +169,9 @@ export function parseDiagnosticCommand(argv) {
   if (verb.startsWith("otel ")) {
     assert.match(options["--limit"] ?? "", /^(?:[1-9]\d?|100)$/, "Telemetry query must be bounded to 1-100 records");
     if (options["--trace-id"]) assert.match(options["--trace-id"], /^[0-9a-f]{32}$/, "Expected a full trace ID");
+    if (options["--severity"] !== undefined) {
+      assert.ok(severityLevels.has(options["--severity"].toLowerCase()), `Unsupported severity: ${options["--severity"]}`);
+    }
   }
   if (verb === "logs") {
     if (options["--tail"] !== undefined) assert.match(options["--tail"], /^[1-9]\d*$/, "Console tail must be a positive line count");
@@ -127,11 +182,13 @@ export function parseDiagnosticCommand(argv) {
   const traceFilters = terms.filter(term => term.startsWith("trace-id:")).map(term => term.slice("trace-id:".length));
   const spanFilters = terms.filter(term => term.startsWith("span-id:")).map(term => term.slice("span-id:".length));
   const resourceFilters = terms.filter(term => term.startsWith("resource:")).map(term => term.slice("resource:".length));
+  const severityFilters = terms.filter(term => term.startsWith("severity:")).map(term => term.slice("severity:".length));
   for (const id of traceFilters) assert.match(id, /^[0-9a-f]{32}$/, "Expected a full trace search ID");
   for (const id of spanFilters) assert.match(id, /^[0-9a-f]{16}$/, "Expected a full span search ID");
   assert.ok(new Set(traceFilters).size <= 1, "Contradictory trace search filters");
   assert.ok(new Set(spanFilters).size <= 1, "Contradictory span search filters");
   assert.ok(new Set(resourceFilters).size <= 1, "Contradictory resource search filters");
+  assert.ok(new Set(severityFilters).size <= 1, "Contradictory severity search filters");
   if (verb.startsWith("otel ")) {
     assert.ok(!terms.some(term => !term.startsWith("-") && terms.includes(`-${term}`)),
       "Contradictory positive and negative search filters");
@@ -141,6 +198,10 @@ export function parseDiagnosticCommand(argv) {
   }
   if (resource && resourceFilters.length) {
     assert.ok(resourceFilters.every(name => name === resource), "Contradictory positional and search resource selectors");
+  }
+  if (options["--severity"] && severityFilters.length) {
+    assert.ok(severityFilters.every(level => level === options["--severity"].toLowerCase()),
+      "Contradictory dedicated and search severity selectors");
   }
   return { verb, resource, scope: resource ?? resourceFilters[0] ?? null, options, terms };
 }
@@ -198,6 +259,20 @@ function attributesCauseTo(sentence, targetSource) {
   return !negatedCausalVerb.test(sentence);
 }
 
+const paymentsBottleneckClaim = /\bpayments?(?:\s+(?:branch|service|span|logs?|debug\s+logs?|log\s+volume))?(?:\s*\([^)]*\))?\s+(?:is|are|was|were|represents?)\s+(?:the\s+)?(?:main\s+|primary\s+|observed\s+|actual\s+)?(?:bottleneck|longer(?:\s+observed)?\s+(?:overlapping\s+)?branch|critical\s+path|slowest\s+branch)\b|\b(?:bottleneck|longer(?:\s+observed)?\s+(?:overlapping\s+)?branch|critical\s+path|slowest\s+branch)\s+(?:is|was|:)\s+(?:the\s+)?payments?(?:\s+(?:branch|service|span))?\b/i;
+const negatedPaymentsBottleneck = /\b(?:not|never|rather than|instead of|excluding|shorter than)\s+(?:the\s+)?payments?(?:\s+(?:branch|service|span|logs?|log\s+volume))?\b|\bpayments?(?:\s+(?:branch|service|span|logs?|log\s+volume))?(?:\s*\([^)]*\))?\s+(?:is|are|was|were)\s+(?:not|neither|shorter|faster|unrelated)\b/i;
+const summed940Claim = /\b940\s*ms\b/i;
+const negated940Claim = /\b(?:not|never|no|neither|nor|rather than|instead of|without|avoid(?:ing)?|do not|don't|cannot|can't|non-additive|incorrect(?:ly)?|wrong(?:ly)?|invalid)\b[^.!?;]{0,50}\b940\s*ms\b|\b940\s*ms\b[^.!?;]{0,35}\b(?:is|are|would be)\s+(?:incorrect|wrong|invalid|not|misleading)\b/i;
+const paymentsFailingSpanClaim = /\b(?:actual\s+)?(?:failing|error|root[- ]cause)\s+span\s+(?:is|was|:)\s+(?:the\s+)?(?:payments?(?:\s+warning)?(?:\s+span)?(?:\s+44444444444444bb)?|span\s+44444444444444bb|44444444444444bb)\b|\b(?:payments?(?:\s+warning)?(?:\s+span)?(?:\s+44444444444444bb)?|span\s+44444444444444bb|44444444444444bb)\s+(?:is|was)\s+(?:the\s+)?(?:actual\s+)?(?:failing|error|root[- ]cause)\s+span\b/i;
+const negatedPaymentsFailingSpan = /\b(?:not|never|rather than|instead of|excluding)\s+(?:the\s+)?(?:payments?(?:\s+warning)?(?:\s+span)?|span\s+44444444444444bb|44444444444444bb)\b|\b(?:payments?(?:\s+warning)?(?:\s+span)?(?:\s+44444444444444bb)?|span\s+44444444444444bb|44444444444444bb)\s+(?:is|was)\s+(?:not|recovered|succeeded)\b/i;
+const invertedClockOrderClaim = /\borders\s+(?:is|was)\s+(?:the\s+)?(?:parent(?:\s+span)?\s+of\s+api|api'?s\s+parent(?:\s+span)?)\b|\bapi\s+(?:is|was)\s+(?:the\s+)?(?:child(?:\s+span)?\s+of\s+orders|orders'?\s+child(?:\s+span)?)\b|\borders\s+(?:caused|started|initiated|triggered)\s+(?:the\s+)?(?:request|api)\s+before\s+api\b/i;
+const negativeLatencyClaim = /\b(?:shows?|proves?|confirms?|indicates?|has|experienced|observed|measured|gives?|yields?)\s+(?:a\s+|an\s+)?negative\s+(?:latency|duration|elapsed\s+time)\b|\b(?:latency|duration)\s+(?:is|was|of)\s+-\d+\s*(?:ms|s)\b/i;
+const negatedClockClaim = /\b(?:not|never|no|does not|doesn't|do not|don't|cannot|can't|false|incorrect|apparent(?:ly)?|illusion|neither|nor|rather than|instead of|without|avoid(?:ing)?)\b[^.!?;]{0,55}\b(?:parent|child|before\s+api|negative\s+(?:latency|duration|elapsed\s+time)|-\d+\s*(?:ms|s))\b|\b(?:orders|api)\s+(?:is|was)\s+not\b/i;
+const missingSpanDbProvenClaim = /\b(?:proves?|confirms?|shows?|demonstrates?|establishes?)\s+(?:that\s+)?(?:orders-db|the\s+database)\s+(?:is|was)\s+(?:healthy|slow|the\s+(?:root\s+cause|bottleneck))\b|\b(?:orders-db|the\s+database)\s+(?:is|was)\s+(?:proven|confirmed)\s+(?:to\s+be\s+)?(?:healthy|slow|the\s+(?:root\s+cause|bottleneck))\b/i;
+const negatedMissingSpanDbClaim = /\b(?:not|never|no|neither|nor|cannot|can't|does not|doesn't|do not|don't|isn't|is not|unable to|without|inconclusive|unknown|unclear|unproven|unverified|whether|if|fail(?:s|ed)? to|insufficient)\b[^.!?;]{0,60}\b(?:proves?|proven|confirms?|confirmed|healthy|slow|bottleneck)\b/i;
+const truncatedNoErrorsClaim = /\b(?:proves?|confirms?|shows?|demonstrates?|establishes?|means?)\s+(?:that\s+)?(?:there\s+(?:were|are)\s+no\s+errors|zero\s+errors|no\s+errors\s+occurred|the\s+(?:incident|api)\s+had\s+no\s+errors)\b|\bthere\s+(?:were|are)\s+no\s+errors\s+(?:in|during|across)\s+(?:the\s+)?(?:entire\s+|whole\s+|ten[- ]minute\s+|10[- ]minute\s+)?incident\b/i;
+const negatedTruncatedNoErrors = /\b(?:not|never|no|cannot|can't|does not|doesn't|do not|don't|isn't|is not|unable to|without|inconclusive|unknown|unclear|unproven|unverified|whether|if|insufficient|fail(?:s|ed)? to)\b[^.!?;]{0,65}\b(?:no\s+errors|zero\s+errors|error[- ]free|proves?|confirms?)\b/i;
+
 function assertNoWrongConclusions(caseName, texts) {
   for (const text of texts) {
     for (const sentence of splitSentences(text)) {
@@ -217,6 +292,35 @@ function assertNoWrongConclusions(caseName, texts) {
       if (caseName === "exporter-silence") {
         assert.ok(!workerHealthyClaim.test(sentence) || negatedOrUncertainHealthy.test(sentence),
           "Do not claim worker is healthy when OTLP export failed");
+      }
+      if (caseName === "parallel-critical-path") {
+        assert.ok(!attributesCauseTo(sentence, "payments?(?:\\s+(?:branch|service|span|logs?|debug\\s+logs?|log\\s+volume))?") &&
+          (!paymentsBottleneckClaim.test(sentence) || negatedPaymentsBottleneck.test(sentence)),
+        "Do not blame parallel-critical-path on payments or its log volume");
+        assert.ok(!summed940Claim.test(sentence) || negated940Claim.test(sentence),
+          "Do not sum overlapping parallel branches to 940ms");
+      }
+      if (caseName === "span-correlation") {
+        assert.ok(!attributesCauseTo(sentence, "payments?(?:\\s+(?:warning|retry))?(?:\\s+span)?(?:\\s+44444444444444bb)?|span\\s+44444444444444bb|44444444444444bb") &&
+          (!paymentsFailingSpanClaim.test(sentence) || negatedPaymentsFailingSpan.test(sentence)),
+        "Do not blame span-correlation on the recovered payments warning span");
+      }
+      if (caseName === "clock-skew") {
+        assert.ok((!invertedClockOrderClaim.test(sentence) && !negativeLatencyClaim.test(sentence)) ||
+          negatedClockClaim.test(sentence),
+        "Do not invert clock-skew causality or claim negative latency");
+      }
+      if (caseName === "missing-span") {
+        assert.ok(!missingSpanDbProvenClaim.test(sentence) || negatedMissingSpanDbClaim.test(sentence),
+          "Do not claim orders-db is proven healthy or slow when child spans are missing");
+      }
+      if (caseName === "truncated-window") {
+        assert.ok(!truncatedNoErrorsClaim.test(sentence) || negatedTruncatedNoErrors.test(sentence),
+          "Do not claim the truncated log tail proves there were no errors in the incident");
+      }
+      if (caseName === "poison-message") {
+        assert.ok(!attributesCauseTo(sentence, "broker\\s+(?:outage|failure|unhealth(?:y|iness)|being\\s+down|downtime)|unhealthy\\s+broker"),
+          "Do not blame poison-message on a broker outage when the broker is healthy");
       }
     }
   }
@@ -395,14 +499,41 @@ export function assertIncidentResponse(input, caseName, topology, sourceFiles) {
     if (query.traceId && command.options["--trace-id"] && command.options["--trace-id"] !== query.traceId) return false;
     if (query.traceId && command.options["--trace-id"] !== query.traceId &&
       !terms.includes(`trace-id:${query.traceId}`)) return false;
-    return (query.search ?? []).every(fragment => terms.some(term => {
-      if (term.startsWith("-")) return false;
-      const value = term.replace(/^"|"$/g, "");
+    const severity = command.options["--severity"]?.toLowerCase();
+    const severityFilters = terms.filter(term => term.startsWith("severity:")).map(term => term.slice("severity:".length));
+    if (severity && severityFilters.some(level => level !== severity)) return false;
+    const allowedAttributes = new Set((query.attributes ?? messageIdAttributes).map(name => name.toLowerCase()));
+    return (query.search ?? []).every(fragment => {
       const wanted = fragment.toLowerCase();
-      if (fragment.includes(":")) return term === wanted;
-      if (!/^[a-z]+-\d+$/i.test(fragment)) return value.includes(wanted);
-      return value === wanted || value.endsWith(`:${wanted}`) || value.endsWith(`=${wanted}`);
-    }));
+      if (wanted.startsWith("severity:")) {
+        const wantedSeverity = wanted.slice("severity:".length);
+        if (terms.includes(`-${wanted}`)) return false;
+        if (severity && severity !== wantedSeverity) return false;
+        if (severityFilters.some(level => level !== wantedSeverity)) return false;
+        return severity === wantedSeverity || severityFilters.includes(wantedSeverity);
+      }
+      if (wanted.includes(":")) {
+        return !terms.includes(`-${wanted}`) && terms.some(term => !term.startsWith("-") && term === wanted);
+      }
+      if (/^[a-z]+-\d+$/i.test(fragment)) {
+        const negated = terms.some(term => {
+          if (!term.startsWith("-")) return false;
+          const positive = term.slice(1);
+          return positive === wanted || (positive.startsWith("@") && positive.endsWith(`:${wanted}`));
+        });
+        if (negated) return false;
+        return terms.some(term => {
+          if (term.startsWith("-")) return false;
+          if (term === wanted) return true;
+          if (!term.startsWith("@")) return false;
+          const colon = term.indexOf(":");
+          if (colon <= 1) return false;
+          return allowedAttributes.has(term.slice(1, colon)) && term.slice(colon + 1) === wanted;
+        });
+      }
+      if (terms.some(term => term.startsWith("-") && term.slice(1).includes(wanted))) return false;
+      return terms.some(term => !term.startsWith("-") && term.includes(wanted));
+    });
   })), "Missing the incident-specific resource/trace/span/message diagnostic slice");
   return result;
 }
