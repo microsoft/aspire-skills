@@ -312,6 +312,78 @@ test("an ordinary skill-only change selects only that skill", t => {
     "run_full=false\nhas_specs=true\nmatched=aspire-init\nexpected_runs=aspire-init\n");
 });
 
+for (const path of ["evals/large-systems/incident-contract.mjs", "evals/large-systems/incidents/ambiguous-target.json"]) {
+  test(`${path}: shared incident changes select the monitoring evaluation`, t => {
+    assert.ok(readWorkflow("skill-eval.yml").includes('- "evals/large-systems/**"'));
+    assert.equal(runChangedSpecSelection(t, [path], ["aspire-monitoring/evals/eval.yaml"]),
+      "run_full=false\nhas_specs=true\nmatched=aspire-monitoring\nexpected_runs=aspire-monitoring\n");
+  });
+}
+
+test("shared incident changes add monitoring to another changed skill", t => {
+  assert.equal(runChangedSpecSelection(t,
+    ["evals/large-systems/topology.json", "skills/aspire-init/SKILL.md"],
+    ["aspire-init/evals/eval.yaml", "aspire-monitoring/evals/eval.yaml"]),
+    "run_full=false\nhas_specs=true\nmatched=aspire-init aspire-monitoring\nexpected_runs=aspire-init aspire-monitoring\n");
+});
+
+test("shared incident changes de-duplicate an explicitly changed monitoring spec", t => {
+  assert.equal(runChangedSpecSelection(t,
+    ["evals/large-systems/topology.json", "skills/aspire-monitoring/evals/large-systems/eval.yaml"],
+    ["aspire-monitoring/evals/eval.yaml", "aspire-monitoring/evals/large-systems/eval.yaml"]),
+    "run_full=false\nhas_specs=true\nmatched=aspire-monitoring\nexpected_runs=aspire-monitoring\n");
+});
+
+test("large-systems nested spec change selects aspire-monitoring once", t => {
+  assert.equal(runChangedSpecSelection(t,
+    ["skills/aspire-monitoring/evals/large-systems/eval.yaml"],
+    [
+      "aspire-monitoring/evals/eval.yaml",
+      "aspire-monitoring/evals/dashboard-token-safety/eval.yaml",
+      "aspire-monitoring/evals/large-systems/eval.yaml",
+      "aspire-monitoring/evals/large-system-safety/eval.yaml"
+    ]),
+    "run_full=false\nhas_specs=true\nmatched=aspire-monitoring\nexpected_runs=aspire-monitoring\n");
+});
+
+for (const [name, failingSpec, expectedStatus] of [
+  ["passes when all monitoring specs pass", "", 0],
+  ["fails when the threshold-free large-systems spec fails", "skills/aspire-monitoring/evals/large-systems/eval.yaml", 1],
+  ["fails when the threshold-free large-system-safety spec fails", "skills/aspire-monitoring/evals/large-system-safety/eval.yaml", 1]
+]) {
+  test(`scoped PR execution for aspire-monitoring includes all nested incident specs and ${name}`, t => {
+    const root = mkdtempSync(join(tmpdir(), "aspire-ci-monitoring-evals-"));
+    t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+    const specs = [
+      "skills/aspire-monitoring/evals/eval.yaml",
+      "skills/aspire-monitoring/evals/dashboard-token-safety/eval.yaml",
+      "skills/aspire-monitoring/evals/large-systems/eval.yaml",
+      "skills/aspire-monitoring/evals/large-system-safety/eval.yaml"
+    ];
+    for (const spec of [...specs, "skills/aspire-init/evals/eval.yaml"]) {
+      mkdirSync(dirname(join(root, spec)), { recursive: true });
+      writeFileSync(join(root, spec), "");
+    }
+    const script = getStepRun(readWorkflow("skill-eval.yml"), "Run CI gate evals")
+      .replaceAll("${{ steps.changed.outputs.matched }}", "aspire-monitoring");
+    const result = runBash(`
+vally() {
+  printf 'argument:%s\\n' "$@"
+  for argument; do
+    if [[ "$argument" = "${failingSpec}" ]]; then return 1; fi
+  done
+  return 0
+}
+${script}`, root);
+    assert.ifError(result.error);
+    assert.equal(result.status, expectedStatus, result.stderr);
+    const args = [...result.stdout.matchAll(/^argument:(.*)$/gm)].map(match => match[1]);
+    const selectedSpecs = args.flatMap((arg, index) => arg === "--eval-spec" ? [args[index + 1]] : []);
+    assert.deepEqual(selectedSpecs.sort(), [...specs].sort());
+    assert.ok(args.includes("--require-pass"));
+  });
+}
+
 for (const path of ["evals/grade-external-handoff.mjs", "evals/external-dependencies-python/worker.py",
   "evals/external-dependencies-python/settings.json", "evals/external-dependencies-python/requirements.txt"]) {
   test(`external dependency fixture changes select aspireify: ${path}`, t => {
