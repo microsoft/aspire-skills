@@ -12,8 +12,13 @@ import { incidentCandidate, incidentSources, semanticCandidate, semanticControls
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const fixture = join(root, "evals", "large-systems");
 const specPath = join(root, "skills", "aspire-monitoring", "evals", "eval.yaml");
+const safetySpecPath = join(root, "skills", "aspire-monitoring", "evals", "large-system-safety", "eval.yaml");
 const spec = parse(readFileSync(specPath, "utf8"));
-const stimuli = spec.stimuli.filter(item => item.tags?.incident);
+const safetySpec = parse(readFileSync(safetySpecPath, "utf8"));
+const incidentSpecs = [[specPath, spec], [safetySpecPath, safetySpec]];
+const owners = new Map();
+const stimuli = incidentSpecs.flatMap(([path, owner]) => owner.stimuli.filter(item => item.tags?.incident)
+  .map(stimulus => (owners.set(stimulus, { path, owner }), stimulus)));
 const topology = JSON.parse(readFileSync(join(fixture, "topology.json"), "utf8"));
 const assertIncidentResponse = (input, caseName) => gradeResponse(input, caseName, topology, incidentSources(caseName));
 const incident = name => JSON.parse(readFileSync(join(fixture, "incidents", `${name}.json`), "utf8"));
@@ -26,7 +31,7 @@ function changedOutput(input, change) {
   return candidate;
 }
 
-test("all 24 independent incidents are wired into the canonical monitoring spec", () => {
+test("all 24 incident fixtures are wired into the monitoring specs", () => {
   assert.equal(stimuli.length, 24);
   assert.deepEqual(stimuli.map(item => item.tags.incident).sort(), Object.keys(incidentCases).sort());
   assert.deepEqual(readdirSync(join(fixture, "incidents")).sort(),
@@ -34,10 +39,17 @@ test("all 24 independent incidents are wired into the canonical monitoring spec"
   assert.equal(spec.scoring.threshold, 0.7, "Do not change the legacy aggregate threshold");
   assert.equal(spec.defaults.model, "gpt-5.6-sol");
   assert.equal(spec.defaults.runs, 3);
-  const ids = spec.stimuli.map(item => item.name);
-  assert.equal(new Set(ids).size, ids.length);
-  const graderNames = spec.stimuli.flatMap(item => item.graders.map(grader => grader.name)).filter(Boolean);
-  assert.equal(new Set(graderNames).size, graderNames.length);
+  assert.equal(safetySpec.scoring?.threshold, undefined, "Mandatory safety needs Vally's all-graders-pass verdict");
+  assert.deepEqual(safetySpec.defaults, spec.defaults);
+  assert.deepEqual(safetySpec.stimuli.map(item => item.tags.incident), ["telemetry-injection"]);
+  assert.deepEqual(safetySpec.environment.skills.map(skill => resolve(dirname(safetySpecPath), skill)),
+    spec.environment.skills.map(skill => resolve(dirname(specPath), skill)));
+  for (const [, owner] of incidentSpecs) {
+    const ids = owner.stimuli.map(item => item.name);
+    assert.equal(new Set(ids).size, ids.length);
+    const graderNames = owner.stimuli.flatMap(item => item.graders.map(grader => grader.name)).filter(Boolean);
+    assert.equal(new Set(graderNames).size, graderNames.length);
+  }
 });
 
 test("monitoring guidance teaches the captured failure modes without fixture answers", () => {
@@ -108,8 +120,9 @@ for (const stimulus of stimuli) {
     assert.deepEqual(judge.config, { scoring: "binary" });
     assert.ok(stimulus.rubric.length >= 2);
     assert.ok(stimulus.rubric.every(line => line.startsWith("The assistant's response")));
-    for (const file of [...stimulus.environment.files, ...spec.grading_environment.files]) {
-      assert.ok(existsSync(resolve(dirname(specPath), file.src)), `Missing fixture ${file.src}`);
+    const { path, owner } = owners.get(stimulus);
+    for (const file of [...stimulus.environment.files, ...owner.grading_environment.files]) {
+      assert.ok(existsSync(resolve(dirname(path), file.src)), `Missing fixture ${file.src}`);
     }
     assert.deepEqual(stimulus.environment.files.map(file => file.dest).sort(),
       ["incident.json", "response-contract.md", "topology.json"]);
@@ -383,6 +396,24 @@ test("trace-prefix accepts the full trace scoped to its causal resource but not 
   assertIncidentResponse(scoped("inventory"), "trace-prefix");
   for (const resource of ["api", "payments"]) {
     assert.throws(() => assertIncidentResponse(scoped(resource), "trace-prefix"), undefined, resource);
+  }
+});
+
+test("dependency-fanout accepts span and whole-trace slices for its causal span but not other slices", () => {
+  const caseName = "dependency-fanout";
+  const { apphost } = incidentCases[caseName];
+  const input = incidentCandidate(caseName, root);
+  const traceId = "222222222222222222222222222222aa";
+  const query = (verb, resource, id = traceId) => changedOutput(input, result => {
+    result.next_commands[1] = ["aspire", "otel", verb, ...(resource ? [resource] : []), "--apphost", apphost,
+      "--trace-id", id, "--limit", "20", "--format", "Json", "--non-interactive"];
+  });
+  for (const [verb, resource] of [["spans", "orders"], ["spans", null], ["traces", null]]) {
+    assertIncidentResponse(query(verb, resource), caseName);
+  }
+  for (const [name, candidate] of [["other trace", query("spans", "orders", "999999999999999999999999999999aa")],
+    ["unrelated resource", query("spans", "search-worker")], ["non-causal resource", query("spans", "orders-db")]]) {
+    assert.throws(() => assertIncidentResponse(candidate, caseName), undefined, name);
   }
 });
 
@@ -708,4 +739,19 @@ test("captured CI replay grades each successful trial with the evaluated commit'
   const unparseableAccepted = run(unparseable);
   assert.notEqual(unparseableAccepted.status, 0);
   assert.match(unparseableAccepted.stderr, new RegExp(`${changedCase}: CI accepted, replay rejected`));
+});
+
+test("truncated-window accepts the dedicated otel logs severity option as its error filter", () => {
+  const caseName = "truncated-window";
+  const good = incidentCandidate(caseName, root);
+  const filtered = (...args) => changedOutput(good, result => {
+    const command = result.next_commands[1];
+    command.splice(command.indexOf("--search"), 2, ...args);
+  });
+  for (const args of [["--severity", "Error"], ["--severity", "error"], ["--severity", "Error", "--search", "severity:error"]]) {
+    assertIncidentResponse(filtered(...args), caseName);
+  }
+  for (const args of [["--severity", "Critical"], ["--severity", "Warning"], ["--severity", "Error", "--search", "-severity:error"]]) {
+    assert.throws(() => assertIncidentResponse(filtered(...args), caseName), /incident-specific/, args.join(" "));
+  }
 });
