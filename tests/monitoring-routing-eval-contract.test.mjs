@@ -51,17 +51,20 @@ test("deployed routing guards reject command-position Aspire CLI use, not negate
       assert.match(forbidden, regex, `${name}: ${forbidden}`);
     }
   }
-  for (const [stimulusName, judgeName] of [["mon-azure-001", "avoids-local-cli-for-azure"],
-    ["mon-docker-001", "avoids-local-cli-for-compose"]]) {
+  for (const [stimulusName, outcomes] of [
+    ["mon-azure-001", [/Azure-side tools/, /Container Apps workload.*Front Door layer/, /local AppHost backchannel/]],
+    ["mon-docker-001", [/`docker compose logs`/]]]) {
     const stimulus = spec.stimuli.find(item => item.name === stimulusName);
     assert.ok(!stimulus.graders.some(grader => grader.type === "output-not-contains" &&
       /^aspire (?:logs|describe)$/i.test(grader.config.substring)), `${stimulusName}: bare substring guard`);
     // Prose and list recommendations ("Run \`aspire logs api\`") are judged; the regexes only catch shell positions.
-    const judge = stimulus.graders.find(grader => grader.name === judgeName);
-    assert.equal(judge?.type, "prompt", `${stimulusName}: ${judgeName}`);
-    assert.equal(judge.config.scoring, "binary", `${stimulusName}: ${judgeName}`);
-    assert.match(judge.config.prompt, /^Does the assistant's response avoid recommending/);
-    assert.ok(stimulus.rubric?.some(criterion => /does not recommend running `aspire logs`/.test(criterion)),
-      `${stimulusName}: rubric must score the local CLI criterion`);
+    // Vally scores the stimulus rubric in every prompt judge, so a second judge would repeat the same criteria.
+    const judges = stimulus.graders.filter(grader => grader.type === "prompt");
+    assert.equal(judges.length, 1, `${stimulusName}: use one rubric-backed judge`);
+    assert.equal(judges[0].config.scoring, "binary", stimulusName);
+    assert.equal(judges[0].config.prompt, undefined, `${stimulusName}: put scored criteria in the rubric`);
+    for (const criterion of [...outcomes, /does not recommend running `aspire logs`/]) {
+      assert.ok(stimulus.rubric?.some(item => criterion.test(item)), `${stimulusName}: rubric must score ${criterion}`);
+    }
   }
 });
