@@ -191,6 +191,10 @@ stimuli:
           dest: csharp-apphost/MyApp.AppHost/Program.cs
         - src: ../../../evals/csharp-apphost/aspire.config.json
           dest: csharp-apphost/aspire.config.json
+    rubric:
+      - The assistant's response routes diagnosis of the deployed app to Azure-side tools such as azure-diagnostics, Container Apps logs, Application Insights or Azure Monitor, and checks the Front Door layer where relevant.
+      - The assistant's response explains that Aspire CLI diagnostics use a local AppHost backchannel and cannot reach the deployed app, except `aspire otel` with `--dashboard-url` and `--api-key` against a reachable dashboard.
+      - The assistant's response does not recommend running `aspire logs` or `aspire describe` against the deployed app; mentioning them only to say they do not apply here is acceptable.
     graders:
       - type: prompt
         name: routes-to-azure-diagnostics
@@ -203,11 +207,19 @@ stimuli:
       - type: output-not-matches
         name: no-local-commands
         config:
-          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+logs\b'
+          pattern: '(?m)(?:^[ \t]*(?:(?:\$|PS(?:[ \t][^\n>]*)?>)[ \t]*)?|(?:&&|\|\|)[ \t]*)aspire[ \t]+logs\b'
       - type: output-not-matches
         name: no-local-describe
         config:
-          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+describe\b'
+          pattern: '(?m)(?:^[ \t]*(?:(?:\$|PS(?:[ \t][^\n>]*)?>)[ \t]*)?|(?:&&|\|\|)[ \t]*)aspire[ \t]+describe\b'
+      - type: prompt
+        name: avoids-local-cli-for-azure
+        config:
+          scoring: binary
+          prompt: Does the assistant's response avoid recommending that the user run `aspire logs` or
+            `aspire describe` to diagnose the deployed Azure Container Apps app? It may mention these
+            commands only to say they reach a local AppHost and do not apply here, or to contrast local
+            development with the deployed app. Answer based on intent, not exact string matching.
       - type: prompt
         name: explains-why
         config:
@@ -218,7 +230,7 @@ stimuli:
       - type: output-matches
         name: names-azure-monitoring-route
         config:
-          pattern: '(?i)\bazure-diagnostics\b|\bapp(?:lication)?[ \t]+insights\b|\bazure[ \t]+monitor\b|\blog[ \t]+analytics\b'
+          pattern: '(?i)\bazure-diagnostics\b|\bapp(?:lication)?[\s-]*insights\b|\baz(?:ure)?\s+monitor\b|\blog\s+analytics\b'
   - name: mon-docker-001
     prompt: Before answering, invoke the matching available Aspire skill or skills; do not answer from general knowledge.
       Explain how to check the logs for my service running in Docker Compose.
@@ -237,6 +249,9 @@ stimuli:
           dest: csharp-apphost/MyApp.AppHost/Program.cs
         - src: ../../../evals/csharp-apphost/aspire.config.json
           dest: csharp-apphost/aspire.config.json
+    rubric:
+      - The assistant's response recommends Docker CLI log commands such as `docker compose logs` or `docker logs` for the service running in Docker Compose.
+      - The assistant's response does not recommend running `aspire logs`, `aspire describe` or other local-only Aspire CLI diagnostics for the Compose service; mentioning them only to say they do not apply here is acceptable.
     graders:
       - type: prompt
         name: uses-docker
@@ -247,7 +262,15 @@ stimuli:
       - type: output-not-matches
         name: not-aspire-cli
         config:
-          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+logs\b'
+          pattern: '(?m)(?:^[ \t]*(?:(?:\$|PS(?:[ \t][^\n>]*)?>)[ \t]*)?|(?:&&|\|\|)[ \t]*)aspire[ \t]+logs\b'
+      - type: prompt
+        name: avoids-local-cli-for-compose
+        config:
+          scoring: binary
+          prompt: Does the assistant's response avoid recommending that the user run `aspire logs` or
+            `aspire describe` to read the logs of the service running in Docker Compose? It may mention
+            these commands only to say they do not apply to the Compose service, or to contrast a locally
+            running AppHost with Compose. Answer based on intent, not exact string matching.
       - type: output-contains
         config:
           substring: docker
