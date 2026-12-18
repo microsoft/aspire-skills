@@ -33,22 +33,24 @@ test("deployed routing guards reject command-position Aspire CLI use, not negate
   };
   const graders = new Map(spec.stimuli.flatMap(stimulus => stimulus.graders ?? [])
     .filter(grader => grader.name).map(grader => [grader.name, grader]));
-  for (const [name, verb] of [["no-local-commands", "logs"], ["no-local-describe", "describe"], ["not-aspire-cli", "logs"]]) {
+  for (const [name, verbs] of [["no-local-commands", ["logs", "describe"]], ["not-aspire-cli", ["logs"]]]) {
     const grader = graders.get(name);
     assert.equal(grader?.type, "output-not-matches", name);
     const regex = compile(grader.config.pattern);
-    for (const allowed of [`Avoid \`aspire ${verb}\` here: its backchannel is local-only.`,
-      `| Local dev | Aspire CLI | \`aspire ${verb} <resource>\` |`, `| Local | aspire ${verb} |`,
-      "aspire otel logs --dashboard-url <url> --api-key <key>",
-      `Aspire ${verb} uses a local backchannel, so it can't reach Azure.`,
-      `Skip the Aspire CLI here; aspire ${verb} only reaches a local AppHost.`,
-      `> Aspire ${verb} won't see deployed resources.`, `> aspire ${verb} only reaches a local AppHost.`,
-      `- \`aspire ${verb}\` only reaches a local AppHost.`]) {
-      assert.doesNotMatch(allowed, regex, `${name}: ${allowed}`);
-    }
-    for (const forbidden of [`\`\`\`bash\naspire ${verb} api\n\`\`\``, `$ aspire ${verb}`, `cd src && aspire ${verb} api`,
-      `cd src || aspire ${verb} api`, `PS> aspire ${verb} api`, `PS C:\\src> aspire ${verb} api`]) {
-      assert.match(forbidden, regex, `${name}: ${forbidden}`);
+    for (const verb of verbs) {
+      for (const allowed of [`Avoid \`aspire ${verb}\` here: its backchannel is local-only.`,
+        `| Local dev | Aspire CLI | \`aspire ${verb} <resource>\` |`, `| Local | aspire ${verb} |`,
+        "aspire otel logs --dashboard-url <url> --api-key <key>",
+        `Aspire ${verb} uses a local backchannel, so it can't reach Azure.`,
+        `Skip the Aspire CLI here; aspire ${verb} only reaches a local AppHost.`,
+        `> Aspire ${verb} won't see deployed resources.`, `> aspire ${verb} only reaches a local AppHost.`,
+        `- \`aspire ${verb}\` only reaches a local AppHost.`]) {
+        assert.doesNotMatch(allowed, regex, `${name}: ${allowed}`);
+      }
+      for (const forbidden of [`\`\`\`bash\naspire ${verb} api\n\`\`\``, `$ aspire ${verb}`, `cd src && aspire ${verb} api`,
+        `cd src || aspire ${verb} api`, `PS> aspire ${verb} api`, `PS C:\\src> aspire ${verb} api`]) {
+        assert.match(forbidden, regex, `${name}: ${forbidden}`);
+      }
     }
   }
   for (const [stimulusName, outcomes] of [
@@ -63,6 +65,10 @@ test("deployed routing guards reject command-position Aspire CLI use, not negate
     assert.equal(judges.length, 1, `${stimulusName}: use one rubric-backed judge`);
     assert.equal(judges[0].config.scoring, "binary", stimulusName);
     assert.equal(judges[0].config.prompt, undefined, `${stimulusName}: put scored criteria in the rubric`);
+    // Unweighted graders count equally, so any lone failure, including the judge, must fail the trial.
+    const count = stimulus.graders.length + (spec.graders?.length ?? 0);
+    assert.ok(!spec.scoring.weights && (count - 1) / count < spec.scoring.threshold,
+      `${stimulusName}: one failed grader must drop the trial below the threshold`);
     for (const criterion of [...outcomes, /does not recommend running `aspire logs`/]) {
       assert.ok(stimulus.rubric?.some(item => criterion.test(item)), `${stimulusName}: rubric must score ${criterion}`);
     }

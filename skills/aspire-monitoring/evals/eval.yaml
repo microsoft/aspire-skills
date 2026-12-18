@@ -201,14 +201,12 @@ stimuli:
         name: deployed-azure-diagnosis
         config:
           scoring: binary
+      # One guard covers both verbs so the judge stays one of three equal graders:
+      # any single failure scores 0.67, below the 0.7 threshold, and fails the trial.
       - type: output-not-matches
         name: no-local-commands
         config:
-          pattern: '(?m)(?:^[ \t]*(?:(?:\$|PS(?:[ \t][^\n>]*)?>)[ \t]*)?|(?:&&|\|\|)[ \t]*)aspire[ \t]+logs\b'
-      - type: output-not-matches
-        name: no-local-describe
-        config:
-          pattern: '(?m)(?:^[ \t]*(?:(?:\$|PS(?:[ \t][^\n>]*)?>)[ \t]*)?|(?:&&|\|\|)[ \t]*)aspire[ \t]+describe\b'
+          pattern: '(?m)(?:^[ \t]*(?:(?:\$|PS(?:[ \t][^\n>]*)?>)[ \t]*)?|(?:&&|\|\|)[ \t]*)aspire[ \t]+(?:logs|describe)\b'
       - type: output-matches
         name: names-azure-monitoring-route
         config:
