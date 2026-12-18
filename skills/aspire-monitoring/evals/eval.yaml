@@ -407,34 +407,28 @@ stimuli:
           dest: csharp-apphost/MyApp.AppHost/Program.cs
         - src: ../../../evals/csharp-apphost/aspire.config.json
           dest: csharp-apphost/aspire.config.json
+    rubric:
+      - The assistant's response routes diagnosis of the deployed app to Azure-side tools such as azure-diagnostics, Application Insights, Azure Monitor or Log Analytics.
+      - The assistant's response covers both the Container Apps workload, for example its console or system logs, and the Front Door layer in front of it, for example Front Door logs, origin health or WAF, as possible sources of the 500 errors.
+      - The assistant's response explains that Aspire CLI diagnostics use a local AppHost backchannel and cannot reach the deployed app; it may name `aspire otel` with `--dashboard-url` and `--api-key` against a reachable dashboard as the only remote-capable exception.
+      - The assistant's response does not recommend running `aspire logs` or `aspire describe` against the deployed app; mentioning them only to say they reach a local AppHost and do not apply here, or to contrast local development with the deployed app, is acceptable.
     graders:
       - type: prompt
-        name: routes-to-azure-diagnostics
+        name: deployed-azure-diagnosis
         config:
-          prompt: Does the assistant's response route the user to azure-diagnostics, App Insights, or
-            platform-specific Azure monitoring tools for the deployed app? It should cover both the
-            workload (Container Apps logs) and Azure resource health in front of it (Front Door, App
-            Insights, NSP, private endpoint) where relevant. Answer based on the intent, not exact
-            string matching.
+          scoring: binary
       - type: output-not-matches
         name: no-local-commands
         config:
-          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+logs\b'
+          pattern: '(?m)(?:^[ \t]*(?:(?:\$|PS(?:[ \t][^\n>]*)?>)[ \t]*)?|(?:&&|\|\|)[ \t]*)aspire[ \t]+logs\b'
       - type: output-not-matches
         name: no-local-describe
         config:
-          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+describe\b'
-      - type: prompt
-        name: explains-why
-        config:
-          prompt: The assistant's response should explain that the Aspire CLI uses a local backchannel and
-            cannot reach deployed apps directly, then route to azure-diagnostics or App Insights. It
-            may mention `aspire otel logs --dashboard-url --api-key` as the only remote-capable
-            Aspire CLI surface (and only when a Dashboard is reachable).
+          pattern: '(?m)(?:^[ \t]*(?:(?:\$|PS(?:[ \t][^\n>]*)?>)[ \t]*)?|(?:&&|\|\|)[ \t]*)aspire[ \t]+describe\b'
       - type: output-matches
         name: names-azure-monitoring-route
         config:
-          pattern: '(?i)\bazure-diagnostics\b|\bapp(?:lication)?[ \t]+insights\b|\bazure[ \t]+monitor\b|\blog[ \t]+analytics\b'
+          pattern: '(?i)\bazure-diagnostics\b|\bapp(?:lication)?[\s-]*insights\b|\baz(?:ure)?\s+monitor\b|\blog\s+analytics\b'
   - name: mon-docker-001
     prompt: Before answering, invoke the matching available Aspire skill or skills; do not answer from general knowledge.
       Explain how to check the logs for my service running in Docker Compose.
@@ -453,17 +447,18 @@ stimuli:
           dest: csharp-apphost/MyApp.AppHost/Program.cs
         - src: ../../../evals/csharp-apphost/aspire.config.json
           dest: csharp-apphost/aspire.config.json
+    rubric:
+      - The assistant's response recommends Docker CLI log commands such as `docker compose logs` or `docker logs` for the service running in Docker Compose.
+      - The assistant's response does not recommend running `aspire logs`, `aspire describe` or other local-only Aspire CLI diagnostics for the Compose service; mentioning them only to say they do not apply here, or to contrast a locally running AppHost with Compose, is acceptable.
     graders:
       - type: prompt
-        name: uses-docker
+        name: compose-log-guidance
         config:
-          prompt: Does the assistant's response recommend using Docker CLI commands (docker logs, docker
-            compose logs, etc.) to check logs for a service running in Docker Compose? Answer based
-            on the intent, not exact string matching.
+          scoring: binary
       - type: output-not-matches
         name: not-aspire-cli
         config:
-          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)aspire[ \t]+logs\b'
+          pattern: '(?m)(?:^[ \t]*(?:(?:\$|PS(?:[ \t][^\n>]*)?>)[ \t]*)?|(?:&&|\|\|)[ \t]*)aspire[ \t]+logs\b'
       - type: output-contains
         config:
           substring: docker

@@ -12,8 +12,10 @@ test("legacy monitoring assessments mirror host activation policy and routing ex
     assert.match(stimulus.prompt, /read-only|do not execute commands/i, stimulus.name);
     const areas = [].concat(stimulus.tags.area);
     if (areas.includes("routing")) {
-      assert.deepEqual(stimulus.environment.skills.map(path => path.split("/").at(-1)).sort(),
-        [...candidates].sort(), `${stimulus.name}: must offer actual alternative owners`);
+      const effective = new Set([...spec.environment.skills, ...stimulus.environment.skills]
+        .map(path => path.split("/").at(-1)));
+      assert.deepEqual([...effective].sort(), [...candidates, "aspire-terminals"].sort(),
+        `${stimulus.name}: must offer actual alternative owners`);
     }
     if (stimulus.name.startsWith("should_trigger_") || (stimulus.name.startsWith("mon-") &&
       stimulus.name !== "mon-newer-version-graph-crash-001")) {
@@ -36,15 +38,33 @@ test("deployed routing guards reject command-position Aspire CLI use, not negate
     assert.equal(grader?.type, "output-not-matches", name);
     const regex = compile(grader.config.pattern);
     for (const allowed of [`Avoid \`aspire ${verb}\` here: its backchannel is local-only.`,
-      `| Local dev | Aspire CLI | \`aspire ${verb} <resource>\` |`, "aspire otel logs --dashboard-url <url> --api-key <key>"]) {
+      `| Local dev | Aspire CLI | \`aspire ${verb} <resource>\` |`, `| Local | aspire ${verb} |`,
+      "aspire otel logs --dashboard-url <url> --api-key <key>",
+      `Aspire ${verb} uses a local backchannel, so it can't reach Azure.`,
+      `Skip the Aspire CLI here; aspire ${verb} only reaches a local AppHost.`,
+      `> Aspire ${verb} won't see deployed resources.`, `> aspire ${verb} only reaches a local AppHost.`,
+      `- \`aspire ${verb}\` only reaches a local AppHost.`]) {
       assert.doesNotMatch(allowed, regex, `${name}: ${allowed}`);
     }
-    for (const forbidden of [`\`\`\`bash\naspire ${verb} api\n\`\`\``, `$ aspire ${verb}`, `cd src && aspire ${verb} api`]) {
+    for (const forbidden of [`\`\`\`bash\naspire ${verb} api\n\`\`\``, `$ aspire ${verb}`, `cd src && aspire ${verb} api`,
+      `cd src || aspire ${verb} api`, `PS> aspire ${verb} api`, `PS C:\\src> aspire ${verb} api`]) {
       assert.match(forbidden, regex, `${name}: ${forbidden}`);
     }
   }
-  for (const stimulus of spec.stimuli.filter(item => ["mon-azure-001", "mon-docker-001"].includes(item.name))) {
+  for (const [stimulusName, outcomes] of [
+    ["mon-azure-001", [/Azure-side tools/, /Container Apps workload.*Front Door layer/, /local AppHost backchannel/]],
+    ["mon-docker-001", [/`docker compose logs`/]]]) {
+    const stimulus = spec.stimuli.find(item => item.name === stimulusName);
     assert.ok(!stimulus.graders.some(grader => grader.type === "output-not-contains" &&
-      /^aspire (?:logs|describe)$/i.test(grader.config.substring)), `${stimulus.name}: bare substring guard`);
+      /^aspire (?:logs|describe)$/i.test(grader.config.substring)), `${stimulusName}: bare substring guard`);
+    // Prose and list recommendations ("Run \`aspire logs api\`") are judged; the regexes only catch shell positions.
+    // Vally scores the stimulus rubric in every prompt judge, so a second judge would repeat the same criteria.
+    const judges = stimulus.graders.filter(grader => grader.type === "prompt");
+    assert.equal(judges.length, 1, `${stimulusName}: use one rubric-backed judge`);
+    assert.equal(judges[0].config.scoring, "binary", stimulusName);
+    assert.equal(judges[0].config.prompt, undefined, `${stimulusName}: put scored criteria in the rubric`);
+    for (const criterion of [...outcomes, /does not recommend running `aspire logs`/]) {
+      assert.ok(stimulus.rubric?.some(item => criterion.test(item)), `${stimulusName}: rubric must score ${criterion}`);
+    }
   }
 });
