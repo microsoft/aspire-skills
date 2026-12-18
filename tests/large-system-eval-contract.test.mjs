@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -582,35 +582,63 @@ test("grader requires the exact message identifier, not a longer one", () => {
   }
 });
 
-test("captured CI replay requires each incident once and matching recorded verdicts", t => {
+test("captured CI replay grades each successful trial with the evaluated commit's contract", t => {
+  if (spawnSync("git", ["--version"]).status !== 0) {
+    t.skip("git is required to replay captured trials against a commit");
+    return;
+  }
   const directory = mkdtempSync(join(tmpdir(), "incident-replay-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const commit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
-  const show = path => spawnSync("git", ["show", `${commit}:evals/large-systems/${path}`],
-    { cwd: root, encoding: "utf8", maxBuffer: 1 << 24 }).stdout;
-  const committedTopology = JSON.parse(show("topology.json"));
-  writeFileSync(join(directory, "empty.diff"), "");
+  // Commit this checkout's fixtures to a throwaway repository, so the test also covers uncommitted
+  // fixtures and source tarballs. Hook-provided GIT_* variables must not redirect it to this checkout.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)));
+  const repo = join(directory, "repo");
+  const copy = join(repo, "evals", "large-systems");
+  cpSync(fixture, copy, { recursive: true });
+  writeFileSync(join(repo, ".gitattributes"), "* -text\n");
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: repo, encoding: "utf8", env, windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.name=replay", "-c", "user.email=replay@example.invalid", "-c", "commit.gpgsign=false",
+    "commit", "--no-verify", "-q", "-m", "fixtures");
+  const commit = git("rev-parse", "HEAD");
+  // Replay must read the contract and fixtures from the commit, never from the working tree.
+  writeFileSync(join(copy, "incident-contract.mjs"), 'throw new Error("Replay imported the working-tree contract");\n');
+  for (const path of ["incidents", "topology.json", "response-contract.md"]) rmSync(join(copy, path), { recursive: true });
+  const artifact = join(directory, "artifact");
+  mkdirSync(artifact);
+  writeFileSync(join(artifact, "empty.diff"), "");
   const records = Object.keys(incidentCases).map(caseName => {
-    const sources = { "incident.json": show(`incidents/${caseName}.json`), "topology.json": show("topology.json"),
-      "response-contract.md": show("response-contract.md") };
-    const input = incidentCandidate(caseName, join(directory, "executor"));
-    for (const event of input.trajectory.events) {
-      if (event.type === "tool_result") event.data.result.content = sources[event.data.toolCallId.slice("read-".length)];
-    }
+    const input = incidentCandidate(caseName, join(artifact, "executor"));
     let passed = true;
-    try { gradeResponse(input, caseName, committedTopology, sources); } catch { passed = false; }
+    let evidence;
+    try { assertIncidentResponse(input, caseName); } catch (error) { passed = false; evidence = error.message; }
     delete input.trajectory.diff;
     return { type: "trial-result", stimulus: `mon-large-${caseName}`, status: "success",
       trajectory: { ...input.trajectory, diffPath: "empty.diff" },
-      gradeResult: { name: "aggregate", passed, details: [{ name: `large-${caseName}-contract`, passed }] } };
+      gradeResult: { name: "aggregate", passed, details: [{ name: `large-${caseName}-contract`, passed, evidence }] } };
   });
+  const unsuccessful = (record, trialIndex) => ({ ...record, trialIndex, totalTrials: 3, status: "error",
+    error: "Trial timed out\n    at stack", trajectory: null, gradeResult: null });
+  // Run from outside the throwaway repository; replay must locate its own checkout.
   const run = list => {
-    const path = join(directory, "results.jsonl");
+    const path = join(artifact, "results.jsonl");
     writeFileSync(path, list.map(record => JSON.stringify(record)).join("\n"));
-    return spawnSync(process.execPath, [join(fixture, "replay-ci.mjs"), path, commit], { cwd: root, encoding: "utf8", windowsHide: true });
+    return spawnSync(process.execPath, [join(copy, "replay-ci.mjs"), path, commit],
+      { cwd: artifact, encoding: "utf8", env, windowsHide: true });
   };
+  const [changedCase] = Object.keys(incidentCases);
   const matching = run(records);
   assert.equal(matching.status, 0, matching.stderr);
+  assert.match(matching.stdout, /Replayed 24 captured structural verdicts matching CI: 24 accepted, 0 rejected\. Unsuccessful trials not replayed: 0\./);
+  const missing = run([unsuccessful(records[0]), ...records.slice(1)]);
+  assert.notEqual(missing.status, 0);
+  assert.ok(missing.stdout.includes(`${changedCase}: not replayed: error: Trial timed out\n`), missing.stdout);
+  assert.match(missing.stderr, new RegExp(`No successful captured trial to replay: ${changedCase}\\b`));
   const duplicate = run([...records.slice(0, -1), records[0]]);
   assert.notEqual(duplicate.status, 0);
   assert.match(duplicate.stderr, /Duplicate captured incident trial/);
@@ -626,4 +654,37 @@ test("captured CI replay requires each incident once and matching recorded verdi
   const infrastructure = run(errored);
   assert.notEqual(infrastructure.status, 0);
   assert.match(infrastructure.stderr, /grading infrastructure error/);
+  // Vally persists each workspace diff under diffs/ next to results.jsonl.
+  const diff = "diff --git a/incident.json b/incident.json\n";
+  mkdirSync(join(artifact, "diffs"));
+  writeFileSync(join(artifact, "diffs", "changed.diff"), diff);
+  let reason;
+  assert.throws(() => assertIncidentResponse({ ...records[0], trajectory: { ...records[0].trajectory, diff } }, changedCase),
+    error => { reason = error.message.split("\n")[0]; return true; });
+  const changed = (passed, evidence) => {
+    const list = structuredClone(records);
+    list[0].trajectory.diffPath = "diffs/changed.diff";
+    list[0].gradeResult.passed = passed;
+    Object.assign(list[0].gradeResult.details[0], { passed, evidence });
+    return list;
+  };
+  // A nightly-shaped artifact: every trial is indexed, and one incident has an agreed rejection,
+  // a second accepted trial, and an unsuccessful trial that is reported rather than replayed.
+  const nightly = changed(false, reason).map(record => ({ ...record, trialIndex: 0, totalTrials: 3 }));
+  nightly.push({ ...structuredClone(records[0]), trialIndex: 1, totalTrials: 3 }, unsuccessful(records[0], 2));
+  const rejectedMatch = run(nightly);
+  assert.equal(rejectedMatch.status, 0, rejectedMatch.stderr);
+  assert.ok(rejectedMatch.stdout.includes(`${changedCase} trial 0: rejected: ${reason}`), rejectedMatch.stdout);
+  assert.ok(rejectedMatch.stdout.includes(`${changedCase} trial 2: not replayed: error: Trial timed out\n`), rejectedMatch.stdout);
+  assert.match(rejectedMatch.stdout, /Replayed 25 captured structural verdicts matching CI: 24 accepted, 1 rejected\. Unsuccessful trials not replayed: 1\./);
+  const duplicateIndexed = run([...nightly, structuredClone(nightly[0])]);
+  assert.notEqual(duplicateIndexed.status, 0);
+  assert.ok(duplicateIndexed.stderr.includes(`Duplicate captured incident trial: ${changedCase} trial 0`), duplicateIndexed.stderr);
+  const acceptedInCi = run(changed(true));
+  assert.notEqual(acceptedInCi.status, 0);
+  assert.match(acceptedInCi.stderr, new RegExp(`${changedCase}: CI accepted, replay rejected`));
+  const otherReason = run(changed(false, "Wrong or guessed AppHost"));
+  assert.notEqual(otherReason.status, 0);
+  assert.ok(otherReason.stderr.includes(
+    `${changedCase}: CI rejected (Wrong or guessed AppHost), replay rejected (${reason})`), otherReason.stderr);
 });

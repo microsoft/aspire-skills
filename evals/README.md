@@ -321,29 +321,47 @@ client, not a new evaluation engine:
 node evals/large-systems/check-semantic-controls.mjs /path/to/node_modules/@microsoft/vally/dist/index.js
 ```
 
+The module path is required because Vally is not a dependency of this
+repository; without it the runner prints its usage and exits nonzero.
 Set the existing Copilot runtime/authentication environment as documented below.
 On Windows, supply a Windows module path. `npm test` never runs these model calls.
 The runner also exercises the program grader through Vally's actual disposable
 workspace pipeline for every control, including the otherwise structurally valid
 semantic negatives.
 The runner exits nonzero for incorrect positive/negative verdicts or judge
-infrastructure errors. The structural tests explicitly demonstrate that semantic
-counterexamples pass the structural layer and therefore need the independent judge;
+infrastructure errors, and stops with a nonzero exit at the first control that
+fails the structural layer, before the remaining judge calls. The structural
+tests explicitly demonstrate that semantic counterexamples pass the structural
+layer and therefore need the independent judge;
 they do **not** claim offline proof that a model judge rejects them.
 
-To replay captured CI structural results, download the redacted artifact and
-provide its `results.jsonl` and the exact evaluated commit:
+To replay captured CI structural results, download the redacted
+`eval-results-ci-gate` artifact from a pull request run that evaluated
+aspire-monitoring, or the `eval-results-nightly` artifact. Pass its
+`results.jsonl` (`aspire-monitoring/<timestamp>/results.jsonl` for skill-scoped
+pull request runs, `<timestamp>/results.jsonl` for full-suite runs, including
+nightly runs; keep the sibling `diffs/` directory) and the commit that run
+evaluated. For `pull_request` runs that is GitHub's merge commit (`GITHUB_SHA`),
+not the PR head; for nightly runs it is the commit the run checked out. The
+Checkout step log prints it after `git log -1 --format=%H`. Fetch it first:
 
 ```bash
-node evals/large-systems/replay-ci.mjs /path/to/results.jsonl <40-character-head-sha>
+git fetch origin <40-character-evaluated-commit-sha>
+node evals/large-systems/replay-ci.mjs /path/to/results.jsonl <40-character-evaluated-commit-sha>
 ```
 
-This hydrates the saved workspace diffs and reads original fixture bytes from
-that Git commit, then reproduces workspace relocation without modifying captured
-events. It requires exactly one successful captured trial per incident, compares
-each replayed structural verdict with the recorded `large-<case>-contract` program
-verdict, and exits nonzero on any disagreement or errored recorded grade. It is
-not an agent run or a semantic-judge rerun.
+This hydrates the saved workspace diffs, reads the original fixture bytes and the
+structural contract (`incident-contract.mjs`) from that commit, then reproduces
+workspace relocation without modifying captured events. It replays every
+successful captured trial: one per incident from a pull request run, or each of
+the three trials per incident from a nightly run. Errored or skipped trials have
+no verdict to compare, so it lists them as not replayed and counts them in the
+summary, and it still exits nonzero unless every incident has at least one
+successful trial. It compares each replayed structural verdict, and for
+rejections the first line of the reason, with that trial's recorded
+`large-<case>-contract` program verdict, and exits nonzero on any disagreement,
+duplicate trial, or errored recorded grade. It is not an agent run or a
+semantic-judge rerun.
 
 For local model-backed qualification, verify the recorded skill activation
 path/content actually belongs to the evaluated canonical skill. An app-hosted
