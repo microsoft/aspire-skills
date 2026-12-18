@@ -57,8 +57,8 @@ synchronization step is needed.
 See [Shared canvas UI](canvas-ui.md) for token ownership, typography, icons,
 standalone packages, plugin mirrors, and visual review.
 
-The **CI** workflow (`ci.yml`) runs on PRs into main, dev, or release branches,
-on pushes to those branches, and on merge-queue candidates. PRs into other
+The **CI** workflow (`ci.yml`) runs on PRs into main, dev, or release branches
+and on pushes to those branches. PRs into other
 branches, such as stacked PRs, get no CI run. Editing a PR's title or
 description doesn't start a run. Retargeting a PR to main, dev, or a release
 branch doesn't itself queue a run either. `Final Results` may already have a
@@ -68,10 +68,18 @@ The first CI job decides which checks the run needs, then CI calls these
 reusable workflows:
 
 - **Tests** runs its three-OS matrix on every CI run.
-- **OpenCode catalogs** runs on every CI run.
-- **Skill Lint** validates skills and eval specs on pushes, merge-queue
-  candidates, and PRs that change `SKILL.md`, a `.yaml` file, `ci.yml`, or the
-  lint workflow.
+- **OpenCode catalogs** checks that the committed `opencode/` catalogs match
+  the skills on pushes and on PRs that change `skills/`, `opencode/`,
+  `package.json`, the catalog scripts, `ci.yml`, or the catalog workflow.
+- **Skill Lint** validates skills and eval specs on pushes and on PRs that
+  change `SKILL.md`, a `.yaml` file, `ci.yml`, or the lint workflow.
+- **Skill Eval** runs the model-backed `ci-gate` evals on pushes and on
+  same-repository, non-Dependabot PRs that change any file under `skills/`,
+  `.vally.yaml`, the eval workflow, or the eval grading, results-check, or
+  redaction helpers. Each changed skill that has eval specs gets its own job
+  and check, such as `Skill Eval / aspire-init`, so "Re-run failed jobs"
+  retries only the skills that failed. A change to only the eval workflow or
+  its helpers runs a router smoke eval instead.
 
 The **Detect required checks** job logs a notice for each check it skips.
 **Final Results** always runs and fails unless every check the run needed

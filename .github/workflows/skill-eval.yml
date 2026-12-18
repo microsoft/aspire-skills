@@ -1,38 +1,221 @@
 name: Skill Eval
 
+# Called from ci.yml for every push and for pull requests that change an
+# eval-relevant path. Path handling is split in two:
+# - ci.yml's "Detect required checks" job decides coarsely whether to call this
+#   workflow at all: any change under skills/, .vally.yaml, or an eval helper
+#   that the select job below recognizes.
+# - The select job decides precisely which skills to evaluate. It maps any file
+#   under skills/<skill>/ to that skill and keeps only skills with eval specs,
+#   so a change to a skill without specs selects nothing and passes.
 on:
-  pull_request:
-    paths:
-      - "**/SKILL.md"
-      - "**/eval.yaml"
-      - ".vally.yaml"
-      - ".github/workflows/skill-eval.yml"
-      - "scripts/redact-eval-artifacts.mjs"
-      - "scripts/check-eval-results.mjs"
-      - "evals/grade-routing-entry.mjs"
-      - "evals/grade-external-handoff.mjs"
-      - "evals/external-dependencies-python/**"
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: skill-eval-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
+  select:
+    name: Select skills
+    runs-on: ubuntu-latest
+    outputs:
+      has_specs: ${{ steps.changed.outputs.has_specs }}
+      skills: ${{ steps.changed.outputs.skills }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Selection diffs the same commits as ci.yml's detection, so it needs
+          # the same full history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Determine changed skill eval specs
+        id: changed
+        # Scope the gate to only the skills this change actually touches. The
+        # full suite still runs in the scheduled `Skill Eval (nightly)`
+        # workflow. Beyond keeping the gate fast, this stops a change from being
+        # blocked by a flaky trial in an unrelated skill it never modified.
+        #
+        # A `.vally.yaml` change is the exception because its suite / tag / path
+        # definitions can affect every evaluation, so it selects every skill
+        # with eval specs. Gate-workflow-only changes use the router spec as a
+        # runtime smoke test instead of pulling every unrelated, potentially
+        # flaky skill into the gate.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+
+          # Succeeds when the skill has at least one eval spec. Skill names are
+          # validated because they are written into the job matrix as JSON.
+          has_eval_specs() {
+            if ! printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9-]*$'; then
+              echo "::error::Invalid skill directory name: $1" >&2
+              exit 1
+            fi
+            local specs=("skills/$1/evals"/**/eval.yaml)
+            [ "${#specs[@]}" -gt 0 ]
+          }
+          # Fails closed with a clear error when a commit is not in the checkout.
+          require_commit() {
+            if ! git cat-file -e "$2^{commit}" 2>/dev/null; then
+              echo "::error::Cannot resolve the $1 commit $2; cannot determine which skills changed." >&2
+              exit 1
+            fi
+          }
+          select_all=false
+          global_config_changed=false
+          workflow_changed=false
+          routing_helper_changed=false
+          external_helper_changed=false
+          changed_skills=()
+          changed_files_file="$(mktemp)"
+          trap 'rm -f "$changed_files_file"' EXIT
+
+          case "${EVENT_NAME:?Missing event name}" in
+            pull_request)
+              # Diff the same range as ci.yml's detection, with --no-renames so
+              # a file moved out of skills/<skill>/ still selects that skill.
+              # Unlike the PR files API, git also has no 3,000-file cap.
+              base="${PR_BASE_SHA:?Missing pull request base SHA}" head="${PR_HEAD_SHA:?Missing pull request head SHA}"
+              require_commit "pull request base" "$base"
+              require_commit "pull request head" "$head"
+              git diff --name-only --no-renames -z "$base...$head" > "$changed_files_file"
+              ;;
+            push)
+              base="${PUSH_BASE_SHA:-}" head="${PUSH_HEAD_SHA:?Missing push head SHA}"
+              # A new branch has no previous commit to compare with.
+              # An empty or all-zero base both reduce to an empty string.
+              if [ -z "${base//0/}" ]; then
+                echo "No base commit to compare with; selecting every skill with eval specs."
+                select_all=true
+              else
+                require_commit "push base" "$base"
+                require_commit "push head" "$head"
+                git diff --name-only --no-renames -z "$base" "$head" > "$changed_files_file"
+              fi
+              ;;
+            *)
+              echo "::error::Unsupported event: $EVENT_NAME" >&2
+              exit 1
+              ;;
+          esac
+
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              .vally.yaml)
+                global_config_changed=true
+                select_all=true
+                ;;
+              .github/workflows/skill-eval.yml|scripts/redact-eval-artifacts.mjs|scripts/check-eval-results.mjs)
+                workflow_changed=true
+                ;;
+              evals/grade-routing-entry.mjs)
+                routing_helper_changed=true
+                ;;
+              evals/grade-external-handoff.mjs|evals/external-dependencies-python/*)
+                external_helper_changed=true
+                ;;
+              skills/*/*)
+                skill="${path#skills/}"
+                changed_skills+=("${skill%%/*}")
+                ;;
+            esac
+          done < "$changed_files_file"
+
+          if [ "$global_config_changed" = true ]; then
+            echo "Global eval config changed; selecting every skill with eval specs."
+          fi
+
+          matched=""
+          if [ "$select_all" = true ]; then
+            # Sort bytewise so the job list doesn't depend on the runner locale.
+            # Read one name per line so a name with whitespace is validated
+            # whole instead of being split into valid-looking words.
+            while IFS= read -r skill; do
+              [ -n "$skill" ] || continue
+              if has_eval_specs "$skill"; then
+                matched="${matched} ${skill}"
+              fi
+            done < <(printf '%s\n' skills/*/ | sed 's#^skills/\(.*\)/$#\1#' | LC_ALL=C sort)
+          else
+            # Any changed file under `skills/<skill>/` (SKILL.md, references,
+            # evals, fixtures) selects that skill once; skills without eval
+            # specs are dropped. The plugin mirror under .github/plugins only
+            # holds symlinks to these files, so it never selects a skill.
+            while IFS= read -r -d '' skill; do
+              [ -n "$skill" ] || continue
+              if has_eval_specs "$skill"; then
+                matched="${matched} ${skill}"
+              fi
+            done < <(printf '%s\0' "${changed_skills[@]}" | LC_ALL=C sort -zu)
+
+            if [ "$routing_helper_changed" = true ] \
+                && ! printf '%s\n' $matched | grep -qx 'aspire'; then
+              matched="${matched} aspire"
+            fi
+            if [ "$external_helper_changed" = true ] \
+                && ! printf '%s\n' $matched | grep -qx 'aspireify'; then
+              matched="${matched} aspireify"
+            fi
+
+            if [ -z "$matched" ] && [ "$workflow_changed" = true ]; then
+              matched=" aspire"
+            fi
+          fi
+
+          if [ -z "$matched" ]; then
+            echo "has_specs=false" >> "$GITHUB_OUTPUT"
+            echo "skills=[]" >> "$GITHUB_OUTPUT"
+          else
+            # Skill names are validated above, so they need no JSON escaping.
+            json=""
+            for skill in $matched; do
+              json="${json},\"${skill}\""
+            done
+            echo "has_specs=true" >> "$GITHUB_OUTPUT"
+            echo "skills=[${json#,}]" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Note no skills changed
+        if: steps.changed.outputs.has_specs == 'false'
+        run: |
+          {
+            echo "### ℹ️ ci-gate eval skipped"
+            echo ""
+            echo "No skills with eval specs under \`skills/<skill>/evals/\` were modified in"
+            echo "this change, so the model-backed ci-gate had nothing to evaluate. The full"
+            echo "suite still runs in the scheduled **Skill Eval (nightly)** workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   eval:
-    name: Run ci-gate eval suite
+    # One job per skill, so each skill gets its own check, runner, logs and
+    # results, and "Re-run failed jobs" retries only the skills that failed.
+    name: ${{ matrix.skill }}
+    needs: select
     runs-on: ubuntu-latest
     permissions:
       contents: read
       copilot-requests: write
-    # Keep fork code out of the job that can make organization-billed model requests.
-    # Allow maintainer pushes on Dependabot PRs, but not Dependabot-triggered events.
-    # Do not replace pull_request with pull_request_target to bypass this.
+    # Keep fork code out of the job that can make organization-billed model
+    # requests, and skip Dependabot-triggered events, which lack the Copilot
+    # request permission. A maintainer push to a Dependabot branch still runs.
+    # ci.yml applies the same rules before calling this workflow.
     if: >-
-      github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name &&
+      needs.select.outputs.has_specs == 'true' &&
+      (github.event_name != 'pull_request' ||
+        github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name) &&
       github.actor != 'dependabot[bot]'
+    strategy:
+      fail-fast: false
+      matrix:
+        skill: ${{ fromJSON(needs.select.outputs.skills) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,184 +240,48 @@ jobs:
           echo "$tools_dir/node_modules/.bin" >> "$GITHUB_PATH"
           echo "COPILOT_CLI_PATH=$cli_path" >> "$GITHUB_ENV"
 
-      - name: Determine changed skill eval specs
-        id: changed
-        # Scope the PR gate to only the skills this PR actually touches. The
-        # full suite still runs in the scheduled `Skill Eval (nightly)`
-        # workflow. Beyond keeping the gate fast, this stops a PR from being
-        # blocked by a flaky trial in an unrelated skill it never modified.
-        #
-        # A `.vally.yaml` change is the exception because its suite / tag / path
-        # definitions can affect every evaluation. Gate-workflow-only changes
-        # use the router spec as a runtime smoke test instead of pulling every
-        # unrelated, potentially flaky skill into the PR gate.
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          shopt -s globstar nullglob
-          # List paths from the PR files API rather than the PR diff: the diff
-          # endpoint returns HTTP 406 once a PR's diff exceeds 20,000 lines.
-          changed_files="$(
-            gh api --paginate \
-              "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" \
-              --jq '.[].filename'
-          )"
-
-          workflow_changed=false
-          if printf '%s\n' "$changed_files" \
-              | grep -Eq '^(\.github/workflows/skill-eval\.yml|scripts/redact-eval-artifacts\.mjs|scripts/check-eval-results\.mjs|evals/grade-routing-entry\.mjs)$'; then
-            workflow_changed=true
-          fi
-          routing_helper_changed=false
-          if printf '%s\n' "$changed_files" | grep -Eq '^evals/grade-routing-entry\.mjs$'; then
-            routing_helper_changed=true
-          fi
-          external_helper_changed=false
-          if printf '%s\n' "$changed_files" | grep -Eq '^evals/(grade-external-handoff\.mjs|external-dependencies-python/.*)$'; then
-            external_helper_changed=true
-          fi
-
-          # Global suite config change -> evaluate everything.
-          if printf '%s\n' "$changed_files" | grep -Eq '^\.vally\.yaml$'; then
-            echo "Global eval config changed — running the full ci-gate suite."
-            echo "run_full=true" >> "$GITHUB_OUTPUT"
-            echo "has_specs=false" >> "$GITHUB_OUTPUT"
-            echo "expected_runs=." >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "run_full=false" >> "$GITHUB_OUTPUT"
-
-          # Skills whose files changed in this PR, derived from paths of the
-          # form `skills/<skill>/...` and de-duplicated.
-          changed_skills="$(
-            printf '%s\n' "$changed_files" \
-              | sed -n 's#^skills/\([^/]*\)/.*#\1#p' \
-              | sort -u
-          )"
-
-          matched=""
-          for skill in $changed_skills; do
-            if ! printf '%s' "$skill" | grep -Eq '^[a-z0-9][a-z0-9-]*$'; then
-              echo "::error::Invalid skill directory name: $skill" >&2
-              exit 1
-            fi
-            specs=("skills/${skill}/evals"/**/eval.yaml)
-            if [ "${#specs[@]}" -gt 0 ]; then
-              matched="${matched} ${skill}"
-            fi
-          done
-
-          if [ "$routing_helper_changed" = true ] \
-              && ! printf '%s\n' $matched | grep -qx 'aspire'; then
-            matched="${matched} aspire"
-          fi
-          if [ "$external_helper_changed" = true ] \
-              && ! printf '%s\n' $matched | grep -qx 'aspireify'; then
-            matched="${matched} aspireify"
-          fi
-
-          if [ -z "$matched" ] && [ "$workflow_changed" = true ]; then
-            matched=" aspire"
-          fi
-
-          if [ -z "$matched" ]; then
-            echo "has_specs=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_specs=true" >> "$GITHUB_OUTPUT"
-            echo "matched=${matched# }" >> "$GITHUB_OUTPUT"
-            echo "expected_runs=${matched# }" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Run full ci-gate suite (global change)
-        if: steps.changed.outputs.run_full == 'true'
-        # A `.vally.yaml` change landed us here. `--suite ci-gate` applies the
-        # p0 + p1 priority filter across every skill. (`--suite` can't be
-        # combined with `-e`, which is why the scoped path below expresses the
-        # same filter with `--tag` instead.) PR runs use one trial so Vally can
-        # retry transient executor timeouts; nightly retains each spec's
-        # repeated-run sampling. Keep one worker because the Copilot session
-        # filesystem provider is process-global.
-        env:
-          COPILOT_GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          unset GITHUB_TOKEN GH_TOKEN GITHUB_COPILOT_API_TOKEN
-          echo "Global eval config changed — evaluating the full ci-gate suite."
-          vally eval \
-            --require-pass \
-            --runs 1 \
-            --max-retries 2 \
-            --suite ci-gate \
-            --workers 1 \
-            --output-dir ./results
-
       - name: Run CI gate evals
-        if: steps.changed.outputs.run_full == 'false' && steps.changed.outputs.has_specs == 'true'
+        id: evals
         # Use runtime env auth, not Vally's GITHUB_TOKEN -> SDK gitHubToken
         # user-token override. The Actions token is not a PAT.
         #
-        # Run each changed skill's specs in an isolated Vally process. Vally's session
-        # filesystem provider is process-global, so multiple workers can race
-        # while configuring it; one worker per process avoids that race while
-        # the processes still run concurrently. Apply the ci-gate-equivalent
-        # p0 + p1 filter so forward-looking p2 stimuli stay out of the PR gate.
-        # Vally disables per-stimulus retries for multi-trial plans, so the PR
-        # gate uses one trial plus bounded transient retries. Nightly keeps the
-        # eval specs' repeated-run defaults for variance measurement.
+        # `--tag priority=p0,p1` matches the ci-gate suite filter in
+        # `.vally.yaml`; `--suite` can't be combined with `--eval-spec`. Keep one
+        # worker because Vally's session filesystem provider is process-global.
+        # Vally disables per-stimulus retries for multi-trial plans, so the CI
+        # gate (PRs and pushes) uses one trial plus bounded transient retries.
+        # Nightly keeps the eval specs' repeated-run defaults for variance
+        # measurement.
         env:
           COPILOT_GITHUB_TOKEN: ${{ github.token }}
+          SKILL: ${{ matrix.skill }}
         run: |
           set -euo pipefail
           shopt -s globstar failglob
           unset GITHUB_TOKEN GH_TOKEN GITHUB_COPILOT_API_TOKEN
-          pids=()
-
-          for skill in ${{ steps.changed.outputs.matched }}; do
-            echo "Evaluating changed skill: $skill"
-            eval_args=()
-            for spec in "skills/${skill}/evals"/**/eval.yaml; do
-              eval_args+=(--eval-spec "$spec")
-            done
-            vally eval \
-              --require-pass \
-              --runs 1 \
-              --max-retries 2 \
-              "${eval_args[@]}" \
-              --tag priority=p0,p1 \
-              --workers 1 \
-              --output-dir "./results/${skill}" &
-            pids+=("$!")
+          eval_args=()
+          for spec in "skills/${SKILL}/evals"/**/eval.yaml; do
+            eval_args+=(--eval-spec "$spec")
           done
-
-          status=0
-          for pid in "${pids[@]}"; do
-            if ! wait "$pid"; then
-              status=1
-            fi
-          done
-          exit "$status"
-
-      - name: Note no skills changed
-        if: steps.changed.outputs.run_full == 'false' && steps.changed.outputs.has_specs == 'false'
-        run: |
-          {
-            echo "### ℹ️ ci-gate eval skipped"
-            echo ""
-            echo "No skills with eval specs under \`skills/<skill>/evals/\` were modified in"
-            echo "this PR, so the model-backed ci-gate had nothing to evaluate. The full"
-            echo "suite still runs in the scheduled **Skill Eval (nightly)** workflow."
-          } >> "$GITHUB_STEP_SUMMARY"
+          vally eval \
+            --require-pass \
+            --runs 1 \
+            --max-retries 2 \
+            "${eval_args[@]}" \
+            --tag priority=p0,p1 \
+            --workers 1 \
+            --output-dir "./results/${SKILL}"
 
       - name: Check evaluation infrastructure
-        if: ${{ !cancelled() && (steps.changed.outputs.run_full == 'true' || steps.changed.outputs.has_specs == 'true') }}
+        if: ${{ !cancelled() && (steps.evals.outcome == 'success' || steps.evals.outcome == 'failure') }}
+        env:
+          SKILL: ${{ matrix.skill }}
         run: |
-          expected_runs="${{ steps.changed.outputs.expected_runs }}"
-          read -r -a expected_run_args <<< "$expected_runs"
-          node scripts/check-eval-results.mjs ./results "${expected_run_args[@]}"
+          node scripts/check-eval-results.mjs ./results "$SKILL"
 
       - name: Redact evaluation artifacts
         id: redact
-        if: ${{ !cancelled() && (steps.changed.outputs.run_full == 'true' || steps.changed.outputs.has_specs == 'true') }}
+        if: ${{ !cancelled() && (steps.evals.outcome == 'success' || steps.evals.outcome == 'failure') }}
         env:
           COPILOT_GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/redact-eval-artifacts.mjs ./results
@@ -243,6 +290,6 @@ jobs:
         if: ${{ !cancelled() && steps.redact.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: eval-results-ci-gate
+          name: eval-results-ci-gate-${{ matrix.skill }}
           path: ./results/
           if-no-files-found: warn
