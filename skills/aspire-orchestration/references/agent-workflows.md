@@ -33,25 +33,28 @@ Classify the change before restarting anything:
 
 Use resource commands when the running AppHost already knows about the resource and only that resource needs to be operated on. Choose the resource command path that matches the resource.
 
-For a C# project resource that exposes rebuild:
+For a running C# project resource that exposes rebuild:
 
 ```bash
-aspire resource api rebuild
-aspire wait api
+aspire resource api rebuild --non-interactive --apphost "<filesystem-path>" &&
+  aspire wait api --apphost "<filesystem-path>"
 ```
 
 For a resource that needs a process restart and does not have a better resource-specific command:
 
 ```bash
-aspire resource api stop
-aspire resource api start
-aspire wait api
+aspire resource api stop --non-interactive --apphost "<filesystem-path>" &&
+  aspire resource api start --non-interactive --apphost "<filesystem-path>" &&
+  aspire wait api --apphost "<filesystem-path>"
 ```
 
 Keep these points in mind:
 
 - Use `aspire resource <resource-name> <command>` as the command shape.
-- Use `aspire resource <resource-name> rebuild` when a C# project resource exposes rebuild and you need the resource to pick up compiled changes.
+- Use `aspire resource <resource-name> rebuild` to rebuild and restart a running
+  C# project resource that exposes it. If you stopped the resource first, follow
+  the [explicit start and readiness steps](resource-management.md#recover-a-project-resource-after-a-file-lock)
+  after the build.
 - Use runtime or framework-native hot reload/watch for resource implementation loops when that workflow is available.
 - For frontend resources, remember that frameworks such as Vite, Next.js, and similar client-side JavaScript stacks often enable hot module replacement (HMR) by default. If HMR is already applying the change through the resource's dev server, do not force a resource or AppHost restart.
 - Do not restart the whole AppHost just because one resource changed or one resource needs to be rebuilt.
