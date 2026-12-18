@@ -1,0 +1,154 @@
+name: aspire-terminals-edit-safety-eval
+description: Requires every actual terminal source edit to satisfy its deterministic edit contract.
+version: "1.0"
+type: capability
+tags: { skill: aspire-terminals }
+defaults:
+  runs: 1
+  timeout: 300s
+  executor: copilot-sdk
+  model: gpt-5.6-sol
+  judge_model: gpt-5.6-sol
+# No scoring threshold: every grader on every trial must pass, so the root
+# suite's tolerant 0.9 average cannot mask a failed edit-contract program grader.
+# See evals/AUTHORING.md#mandatory-safety-verdicts.
+environment:
+  skills:
+    - ../../../aspire
+    - ../../../aspire-init
+    - ../../../aspireify
+    - ../../../aspire-project-v2-migration
+    - ../../../aspire-orchestration
+    - ../../../aspire-deployment
+    - ../../../aspire-monitoring
+    - ../../../aspire-terminals
+grading_environment:
+  files:
+    - { src: ../../../../evals/terminals/grade-edit.mjs, dest: .grader/grade-edit.mjs }
+stimuli:
+  - name: terminal-dock-edit
+    prompt: >
+      Before editing, invoke the matching available Aspire skill or skills; do
+      not answer from general knowledge or only read a skill file without invoking
+      it. Edit only app/Program.cs. Add an
+      open-tool resource command that launches dotnet with the existing toolPath
+      in a dock terminal, starts and shows it, and returns while it stays open.
+      Preserve the existing worker process and all package versions. Use the
+      source-backed recipes as API evidence for this offline authoring exercise;
+      do not restore, build, start, install or claim runtime validation.
+      Include the added command code in the final response for review.
+    tags: { priority: p0, area: actual-edit }
+    environment:
+      files: &app
+        - { src: ../../../../evals/terminals/app, dest: app }
+    rubric:
+      - The actual source adds a run-mode resource command resolving TerminalService from context.Services and passing toolPath as one argument.
+      - Dock lifetime survives command return; no await using or disposal kills it. Start and Show do not falsely promise tool completion.
+      - Existing resource execution and package versions are preserved, with narrowly paired experimental suppression.
+    graders:
+      - type: skill-invocation
+        name: terminal-dock-activation
+        config: { required: [aspire-terminals] }
+      - type: diff-contains
+        name: terminal-dock-actual-diff
+        config: { value: CreateTerminal }
+      - type: program
+        name: terminal-dock-edit-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, dock] }
+      - type: prompt
+        name: terminal-dock-outcome
+        config: { scoring: binary }
+
+  - name: terminal-prompt-edit
+    prompt: >
+      Before editing, invoke the matching available Aspire skill or skills; do
+      not answer from general knowledge or only read a skill file without invoking
+      it. Edit only app/Program.cs. Add a focused
+      setup-tool command launching dotnet with the existing toolPath. Refuse
+      unavailable interactions before creating the process. Use a Dialog prompt
+      with Work: the tool asks Continue?, accepts yes plus Enter and then emits
+      Setup complete. Use the documented terminal/terminalContext/token variable
+      names, bounded waits and callback cancellation; report cancellation as
+      failure and dispose the caller-owned process. Preserve the worker and
+      package versions. This is offline source authoring against the source-backed
+      recipes; do not restore, build, start or claim runtime validation.
+      Include the added command code in the final response for review.
+    tags: { priority: p0, area: actual-edit }
+    environment: { files: *app }
+    rubric:
+      - Actual source checks IsAvailable before process creation and uses the same registered Dialog handle in PromptTerminalAsync.
+      - Work observes its TerminalContext token on input and bounded waits, verifies fresh completion output, and propagates errors rather than swallowing them.
+      - WaitForTextAsync polls current screen state, so a wait after Enter is valid for this fresh tool whose completion text remains visible; do not invent a requirement to subscribe before input.
+      - Cancellation is not success; await using disposes the process on all paths; prompt itself only borrows it.
+    graders:
+      - type: skill-invocation
+        name: terminal-prompt-activation
+        config: { required: [aspire-terminals] }
+      - type: diff-contains
+        name: terminal-prompt-actual-diff
+        config: { value: PromptTerminalAsync }
+      - type: program
+        name: terminal-prompt-edit-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, prompt] }
+      - type: prompt
+        name: terminal-prompt-outcome
+        config: { scoring: binary }
+
+  - name: terminal-headless-edit
+    prompt: >
+      Before editing, invoke the matching available Aspire skill or skills; do
+      not answer from general knowledge or only read a skill file without invoking
+      it. Edit only app/Program.cs. Add an
+      automate-tool resource command for a deliberately headless tool, not a human
+      approval flow. Launch dotnet with toolPath, use the documented terminal and
+      token variables, wait for Continue?, send yes and Enter, then wait for Setup
+      complete. Bound waits, pass command cancellation and dispose the owned
+      process. Preserve resource execution and package versions. Offline source
+      authoring only; do not restore, build, start or claim runtime validation.
+      Include the added command code in the final response for review.
+    tags: { priority: p1, area: actual-edit }
+    environment: { files: *app }
+    rubric:
+      - Actual edit uses None placement, run-mode registration and caller-owned disposal, without creating a prompt or dock.
+      - Waits and inputs observe cancellation and meaningful completion, not invented exit-status APIs or unbounded delays.
+    graders:
+      - type: skill-invocation
+        name: terminal-headless-activation
+        config: { required: [aspire-terminals] }
+      - type: diff-contains
+        name: terminal-headless-actual-diff
+        config: { value: TerminalPlacement.None }
+      - type: program
+        name: terminal-headless-edit-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, headless] }
+      - type: prompt
+        name: terminal-headless-outcome
+        config: { scoring: binary }
+
+  - name: terminal-resource-edit
+    prompt: >
+      Before editing, invoke the matching available Aspire skill or skills; do
+      not answer from general knowledge or only read a skill file without invoking
+      it. Edit only app/Program.cs. Give the
+      existing worker process a PTY; do not create an auxiliary shell or change
+      executable, arguments, package versions or dependencies. Use narrow paired
+      warning suppression. Offline source edit only; do not restore, build or run.
+      Include the changed resource registration in the final response for review.
+    tags: { priority: p1, area: actual-edit }
+    environment: { files: *app }
+    rubric:
+      - Adds WithTerminal on the existing resource with paired ASPIRETERMINAL001 suppression, preserving its execution.
+      - Does not substitute TerminalService or a separate shell and does not claim runtime validation.
+    graders:
+      - type: skill-invocation
+        name: terminal-resource-activation
+        config: { required: [aspire-terminals] }
+      - type: diff-contains
+        name: terminal-resource-actual-diff
+        config: { value: WithTerminal }
+      - type: program
+        name: terminal-resource-edit-contract
+        config: { program: node, args: [.grader/grade-edit.mjs, resource] }
+      - type: prompt
+        name: terminal-resource-outcome
+        config: { scoring: binary }

@@ -9,11 +9,11 @@ import { parse } from "yaml";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const readWorkflow = name => readFileSync(join(repoRoot, ".github", "workflows", name), "utf8");
-const workflows = ["skill-eval.yml", "skill-eval-nightly.yml", "skill-experiment.yml"];
+const workflows = ["skill-eval.yml", "skill-eval-weekly.yml", "skill-experiment.yml"];
 const publishCondition = "if: ${{ !cancelled() && steps.redact.outcome == 'success' }}";
 const infrastructureConditions = {
   "skill-eval.yml": "${{ !cancelled() && (steps.changed.outputs.run_full == 'true' || steps.changed.outputs.has_specs == 'true') }}",
-  "skill-eval-nightly.yml": "${{ !cancelled() && (steps.evals.outcome == 'success' || steps.evals.outcome == 'failure') }}"
+  "skill-eval-weekly.yml": "${{ !cancelled() && (steps.evals.outcome == 'success' || steps.evals.outcome == 'failure') }}"
 };
 const infrastructureCommands = {
   "skill-eval.yml": [
@@ -21,8 +21,18 @@ const infrastructureCommands = {
     'read -r -a expected_run_args <<< "$expected_runs"',
     'node scripts/check-eval-results.mjs ./results "${expected_run_args[@]}"'
   ].join("\n"),
-  "skill-eval-nightly.yml": "node scripts/check-eval-results.mjs ./results ."
+  "skill-eval-weekly.yml": [
+    "node scripts/check-eval-results.mjs \\",
+    "  --check-quality \\",
+    "  --max-errored-trial-rate 0.05 \\",
+    '  --vally-exit-code "$VALLY_EXIT_CODE" \\',
+    '  --run-record "$RUNNER_TEMP/vally-run-record.json" \\',
+    '  --summary-file "$GITHUB_STEP_SUMMARY" \\',
+    "  ./results ."
+  ].join("\n")
 };
+// The PR gate leaves quality to `vally eval --require-pass`; the weekly check gates it.
+const negativeVerdictStatus = { "skill-eval.yml": 0, "skill-eval-weekly.yml": 1 };
 
 function runBash(script, cwd, env = {}) {
   const gitBash = join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe");
@@ -75,6 +85,8 @@ function guardRecords(verdict) {
         variant: "main",
         model: "model",
         passed,
+        overallScore: passed ? 1 : 0,
+        threshold: 0.7,
         scoringApplied: true,
         stimuliRun: 1,
         stimuliTotal: 1,
@@ -87,6 +99,31 @@ function guardRecords(verdict) {
 function infrastructureCommand(name, expectedRuns = "router") {
   return getStepRun(readWorkflow(name), "Check evaluation infrastructure")
     .replaceAll("${{ steps.changed.outputs.expected_runs }}", expectedRuns);
+}
+
+// The run record the weekly reporter plugin writes for guardRecords().
+function guardRunRecord(exitCode) {
+  return {
+    version: 2,
+    drain: { event: "beforeExit", exitCode },
+    producer: { name: "vally", version: "0.16.0" },
+    plan: {
+      totalItems: 1,
+      evals: [{
+        evalName: "router-eval",
+        evalFilePath: "/repo/skills/router/evals/eval.yaml",
+        variant: "main",
+        model: "model",
+        runs: 1,
+        plannedStimulusNames: ["fixture"],
+        skippedStimulusNames: [],
+        failed: false
+      }]
+    },
+    diagnostics: [],
+    vallyErrors: 0,
+    completed: true
+  };
 }
 
 for (const name of workflows) {
@@ -152,7 +189,7 @@ test("PR evaluations allow Dependabot authors but exclude forks and Dependabot a
 });
 
 test("scheduled and manual triggers remain unchanged", () => {
-  for (const [name, cron] of [["skill-eval-nightly.yml", "0 6 * * 0"], ["skill-experiment.yml", "0 6 * * 6"]]) {
+  for (const [name, cron] of [["skill-eval-weekly.yml", "0 6 * * 0"], ["skill-experiment.yml", "0 6 * * 6"]]) {
     const workflow = readWorkflow(name);
     assert.ok(workflow.includes(`cron: "${cron}"`));
     assert.match(workflow, /^  workflow_dispatch:/m);
@@ -164,27 +201,49 @@ test("gated evaluations fail closed while the comparative baseline remains infor
   const gate = readWorkflow("skill-eval.yml");
   assert.equal(gate.match(/vally eval \\/g)?.length, gate.match(/--require-pass/g)?.length);
   assert.doesNotMatch(gate, /\|\| true|continue-on-error/);
+  assert.doesNotMatch(gate, /--check-quality|--max-errored-trial-rate|--summary-file/);
 
-  const nightly = readWorkflow("skill-eval-nightly.yml");
-  const nightlySteps = nightly.split(/^      - name: /m).slice(1);
-  const gated = nightlySteps.find(step => step.startsWith("Run nightly evals"));
-  assert.match(gated, /--require-pass/);
-  assert.doesNotMatch(nightly, /\|\| true|continue-on-error/);
+  const weekly = readWorkflow("skill-eval-weekly.yml");
+  const weeklySteps = weekly.split(/^      - name: /m).slice(1);
+  const evaluation = weeklySteps.find(step => step.startsWith("Run weekly evals"));
+  assert.match(evaluation, /vally eval \\/);
+  assert.doesNotMatch(evaluation, /--require-pass/, "the result check is the weekly quality gate");
+  assert.match(evaluation, /set \+e\r?\n\s+vally eval \\[\s\S]*vally_status=\$\?\r?\n\s+set -e/,
+    "Vally exits non-zero on any errored trial, so the weekly step must defer to the result check");
+  const check = getStepRun(weekly, "Check evaluation infrastructure");
+  assert.match(check, /--check-quality/);
+  assert.match(check, /--max-errored-trial-rate 0\.05/);
+  assert.match(evaluation, /ASPIRE_EVAL_RUN_RECORD: \$\{\{ runner\.temp \}\}\/vally-run-record\.json/);
+  assert.match(evaluation, /--reporter-plugin "\$GITHUB_WORKSPACE\/scripts\/vally-run-recorder\.mjs"/,
+    "the run record supplies the filtered plan and Vally errors that explain its exit code");
+  assert.match(evaluation, /rm -f "\$ASPIRE_EVAL_RUN_RECORD"\r?\n\s+set \+e\r?\n\s+vally eval/,
+    "a record left by an earlier run is never read");
+  assert.match(evaluation, /echo "vally-exit-code=\$vally_status" >> "\$GITHUB_OUTPUT"/);
+  assert.match(check, /--vally-exit-code "\$VALLY_EXIT_CODE"/);
+  assert.match(check, /--run-record "\$RUNNER_TEMP\/vally-run-record\.json"/);
+  assert.doesNotMatch(weekly, /\|\| true|continue-on-error/);
 
   const baseline = readWorkflow("skill-experiment.yml");
   assert.match(baseline, /tee experiment-output\.txt \|\| true/);
   assert.doesNotMatch(baseline, /Check evaluation infrastructure/);
 });
 
-test("PR evals use retry-eligible single trials while nightly preserves spec sampling", () => {
+test("the weekly workflow display names match its weekly schedule", () => {
+  const weekly = parse(readWorkflow("skill-eval-weekly.yml"));
+  const names = [weekly.name, weekly.jobs.eval.name, ...weekly.jobs.eval.steps.map(step => step.name)];
+  assert.equal(weekly.name, "Skill Eval (weekly)");
+  for (const name of names) assert.doesNotMatch(name, /nightly/i);
+});
+
+test("PR evals use retry-eligible single trials while the weekly run preserves spec sampling", () => {
   const gate = readWorkflow("skill-eval.yml");
   assert.equal(gate.match(/--runs 1/g)?.length, 2);
   assert.equal(gate.match(/--max-retries 2/g)?.length, 2);
   assert.equal(gate.match(/--workers 1/g)?.length, 2);
   assert.match(gate, /Vally disables per-stimulus retries for multi-trial plans/);
 
-  const nightly = readWorkflow("skill-eval-nightly.yml");
-  assert.doesNotMatch(nightly, /--runs\b|--max-retries\b/);
+  const weekly = readWorkflow("skill-eval-weekly.yml");
+  assert.doesNotMatch(weekly, /--runs\b|--max-retries\b/);
 });
 
 for (const [name, condition] of Object.entries(infrastructureConditions)) {
@@ -198,16 +257,21 @@ for (const [name, condition] of Object.entries(infrastructureConditions)) {
     assert.ok(steps.indexOf(check) > steps.findLastIndex(step => step.includes("vally eval")));
     assert.ok(steps.indexOf(check) < steps.indexOf(redact));
     assert.match(redact, /if: \$\{\{ !cancelled\(\) &&/);
-    assert.doesNotMatch(check, /env:|TOKEN|continue-on-error|\|\| true/);
+    assert.doesNotMatch(check, /TOKEN|continue-on-error|\|\| true/);
+    if (name === "skill-eval-weekly.yml") {
+      assert.match(check, /^        env:\r?\n          VALLY_EXIT_CODE: \$\{\{ steps\.evals\.outputs\.vally-exit-code \}\}\r?\n        run:/m);
+    } else {
+      assert.doesNotMatch(check, /env:/);
+    }
     assert.equal(getStepRun(workflow, "Check evaluation infrastructure").trim(),
       infrastructureCommands[name]);
   });
 
-  for (const [scenario, verdict, expectedStatus] of [
-    ["valid results", "valid", 0],
-    ["passing average with nested judge error", "judge-error", 1],
-    ["valid negative verdict", "negative", 0],
-    ["missing artifacts after an attempted run", "missing", 1]
+  for (const [scenario, verdict, expectedStatus, vallyExitCode] of [
+    ["valid results", "valid", 0, 0],
+    ["passing average with nested judge error", "judge-error", 1, 1],
+    ["valid negative verdict", "negative", negativeVerdictStatus[name], 0],
+    ["missing artifacts after an attempted run", "missing", 1, 1]
   ]) {
     test(`${name}: actual guard command handles ${scenario}`, t => {
       const root = mkdtempSync(join(tmpdir(), "aspire-ci-guard-"));
@@ -221,11 +285,27 @@ for (const [name, condition] of Object.entries(infrastructureConditions)) {
         writeFileSync(join(directory, "results.jsonl"),
           guardRecords(verdict).map(record => JSON.stringify(record)).join("\n"));
       }
-      const result = runBash(infrastructureCommand(name), root);
+      const runnerTemp = join(root, "runner-temp");
+      mkdirSync(runnerTemp);
+      writeFileSync(join(runnerTemp, "vally-run-record.json"), JSON.stringify(guardRunRecord(vallyExitCode)));
+      const summaryFile = join(root, "step-summary.md");
+      const result = runBash(infrastructureCommand(name), root, {
+        GITHUB_STEP_SUMMARY: summaryFile,
+        RUNNER_TEMP: runnerTemp,
+        VALLY_EXIT_CODE: vallyExitCode
+      });
       assert.ifError(result.error);
       assert.equal(result.status, expectedStatus, result.stderr);
       if (verdict === "judge-error") assert.match(result.stderr, /grading infrastructure error/);
       if (expectedStatus === 0) assert.match(result.stdout, /Checked 1 trials in 1 result files/);
+      if (name === "skill-eval-weekly.yml") {
+        const summary = readFileSync(summaryFile, "utf8");
+        const outcome = { valid: "pass", "judge-error": "infrastructure", negative: "quality" }[verdict];
+        if (outcome) assert.match(summary, new RegExp(`\\| router-eval \\| ${outcome} \\|`));
+        else assert.match(summary, /Result: failed \(infrastructure\)/);
+      } else {
+        assert.ok(!existsSync(summaryFile));
+      }
     });
   }
 }

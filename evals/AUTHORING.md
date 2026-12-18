@@ -9,7 +9,7 @@ How to add or modify eval stimuli for this plugin. Read [README.md](./README.md)
 Stimuli are declared **inline** in `skills/<skill>/evals/eval.yaml` under the top-level `stimuli:` array. There is no `tasks/<id>.yaml` file and no `--context-dir` flag — both were removed when the suite moved to vally's canonical `EvalSchema`.
 
 Cases that need a separate scoring policy can use a nested spec at
-`skills/<skill>/evals/<case>/eval.yaml`. PR gates, nightly runs, lint, and the
+`skills/<skill>/evals/<case>/eval.yaml`. PR gates, weekly runs, lint, and the
 skill-lift experiment include these specs. Adjust relative skill and fixture
 paths for the extra directory.
 
@@ -75,7 +75,10 @@ despite a failed safety grader.
 Put mandatory safety cases in a separate spec and omit `scoring.threshold`
 to use Vally's default all-graders-pass policy. For example, Aspireify's
 [`safety/eval.yaml`](../skills/aspireify/evals/safety/eval.yaml) keeps the shared
-bind-mount case separate from the general suite's `0.7` threshold. Every grader
+bind-mount case separate from the general suite's `0.7` threshold, and
+[`aspire-terminals/evals/safety/eval.yaml`](../skills/aspire-terminals/evals/safety/eval.yaml)
+keeps the deterministic actual-edit contracts separate from that suite's `0.9`
+threshold. Every grader
 on every trial must pass, and another evaluation's score cannot mask a failure.
 
 ## Grader types

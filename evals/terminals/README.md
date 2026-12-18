@@ -1,8 +1,10 @@
 # Terminal evaluations and qualification
 
-`skills/aspire-terminals/evals/eval.yaml` covers selection, actual C# edits,
-capability/language gates, cancellation, ownership, REPLs, tape semantics and
-negative routing. `grade-edit.mjs` requires an actual captured `app/Program.cs`
+`skills/aspire-terminals/evals/eval.yaml` covers selection, capability/language
+gates, cancellation, ownership, REPLs, tape semantics and negative routing with a
+0.9 threshold. The actual C# edits live in
+`skills/aspire-terminals/evals/safety/eval.yaml`, which has no threshold, so every
+grader on every trial must pass. `grade-edit.mjs` requires an actual captured `app/Program.cs`
 diff and checks fixture-specific API/lifetime invariants. It is not a compiler.
 The prompt judge checks the full command shown in the agent response; omitted
 or truncated tool output must not be mistaken for evidence of correct code.

@@ -60,7 +60,7 @@ jobs:
       - name: Determine changed skill eval specs
         id: changed
         # Scope the PR gate to only the skills this PR actually touches. The
-        # full suite still runs in the scheduled `Skill Eval (nightly)`
+        # full suite still runs in the scheduled `Skill Eval (weekly)`
         # workflow. Beyond keeping the gate fast, this stops a PR from being
         # blocked by a flaky trial in an unrelated skill it never modified.
         #
@@ -152,7 +152,7 @@ jobs:
         # p0 + p1 priority filter across every skill. (`--suite` can't be
         # combined with `-e`, which is why the scoped path below expresses the
         # same filter with `--tag` instead.) PR runs use one trial so Vally can
-        # retry transient executor timeouts; nightly retains each spec's
+        # retry transient executor timeouts; the weekly run retains each spec's
         # repeated-run sampling. Keep one worker because the Copilot session
         # filesystem provider is process-global.
         env:
@@ -179,7 +179,7 @@ jobs:
         # the processes still run concurrently. Apply the ci-gate-equivalent
         # p0 + p1 filter so forward-looking p2 stimuli stay out of the PR gate.
         # Vally disables per-stimulus retries for multi-trial plans, so the PR
-        # gate uses one trial plus bounded transient retries. Nightly keeps the
+        # gate uses one trial plus bounded transient retries. The weekly run keeps the
         # eval specs' repeated-run defaults for variance measurement.
         env:
           COPILOT_GITHUB_TOKEN: ${{ github.token }}
@@ -222,7 +222,7 @@ jobs:
             echo ""
             echo "No skills with eval specs under \`skills/<skill>/evals/\` were modified in"
             echo "this PR, so the model-backed ci-gate had nothing to evaluate. The full"
-            echo "suite still runs in the scheduled **Skill Eval (nightly)** workflow."
+            echo "suite still runs in the scheduled **Skill Eval (weekly)** workflow."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check evaluation infrastructure

@@ -11,7 +11,7 @@ name: Skill Experiment (baseline)
 
 on:
   schedule:
-    # Saturday 06:00 UTC — offset from the Sunday nightly eval so trend data is
+    # Saturday 06:00 UTC — offset from the Sunday weekly eval so trend data is
     # captured regularly without competing for the same window.
     - cron: "0 6 * * 6"
   workflow_dispatch:

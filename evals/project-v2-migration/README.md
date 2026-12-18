@@ -79,7 +79,7 @@ case executes the plan.
 
 The separate opt-in [`execution` spec](execution/eval.yaml)
 uses a fixture-local Node mock CLI and the default all-graders-pass policy.
-It lives outside automatic CI/nightly model discovery so those jobs cannot run
+It lives outside automatic CI/weekly model discovery so those jobs cannot run
 controlled commands without first satisfying its execution preconditions.
 Run model-backed execution only in an environment that enforces workspace-only
 filesystem writes and denies agent network access, with inherited personal
