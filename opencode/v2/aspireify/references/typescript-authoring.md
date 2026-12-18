@@ -9,6 +9,20 @@ remains after migration.
 > Look up unfamiliar API: `aspire docs api search <query> --language typescript`
 > then `aspire docs api get <id>`.
 
+## .NET Project Registration by Aspire Version
+
+For Aspire 17 and later, register .NET projects by path with
+`addDotnetProject(name, path, options?)` from the stable
+`Aspire.Hosting.Dotnet` package. `addProject` and `addCSharpApp` are obsolete
+starting in Aspire 17. Examples below use the Aspire 17 API unless explicitly
+marked as legacy compatibility.
+
+On Aspire 13.x, keep the API exposed by that AppHost's resolved/generated SDK.
+Some builds expose only `addProject`; do not infer `addDotnetProject` or its
+option shapes from the CLI version or from a different development build.
+Check the exact generated API before authoring, and do not upgrade packages
+implicitly.
+
 ## ⛔ Hard Refusal: `.aspire/modules/` Is Off-Limits
 
 If a user asks to edit any file in `.aspire/modules/` (for example
@@ -45,7 +59,7 @@ these get the same refusal-plus-redirect.
 | ❌ NEVER | ✅ ALWAYS |
 |---------|----------|
 | Edit `.aspire/modules/postgres.module.ts` | Edit `apphost.mts` `addPostgres('pg', {...})` |
-| Edit `.aspire/modules/api.module.ts` | Edit `apphost.mts` `addProject('api', '...')` |
+| Edit `.aspire/modules/api.module.ts` | Edit `apphost.mts` `addDotnetProject('api', '...')` |
 | Comment out lines in any `.aspire/modules/*` file | Remove / guard the declaration in `apphost.mts` |
 | Run codegen against `.aspire/modules/` and patch the output | Add the integration via `aspire add <package>` |
 
@@ -59,7 +73,7 @@ const builder = await createBuilder();
 const pg = await builder.addPostgres('pg').addDatabase('appdb');
 const cache = await builder.addRedis('cache');
 
-const api = await builder.addProject('api', '../Api/Api.csproj')
+const api = await builder.addDotnetProject('api', '../Api/Api.csproj')
     .withReference(pg)
     .withReference(cache)
     .waitFor(pg)
@@ -73,6 +87,19 @@ await builder.addNextJsApp('web', '../web')
 await builder.build().run();
 ```
 
+### Legacy Aspire 13.x example
+
+Use the older path-based registration only when the selected Aspire 13
+generated API exposes it:
+
+```ts
+const api = await builder.addProject('api', '../Api/Api.csproj');
+```
+
+Keep its package versions unchanged, and verify any third-argument or launch
+profile behavior against that generated API; do not pass Aspire 17
+`DotnetProjectOptions` to a legacy `addProject` call.
+
 ## Promise-fluent return types
 
 Generated `*ResourcePromise` types (such as `ProjectResourcePromise` and
@@ -82,8 +109,8 @@ Two declaration forms are valid:
 
 | Form | Example | When |
 |------|---------|------|
-| **Await the whole chain (default)** | `const api = await builder.addProject(...).withReference(db);` | Every SDK version. Each declaration completes, and errors surface, at that line |
-| Chain without `await` | `const api = builder.addProject(...).withReference(db);` | Aspire 13.3+ generated SDKs only |
+| **Await the whole chain (default)** | `const api = await builder.addDotnetProject(...).withReference(db);` | Each declaration completes, and errors surface, at that line |
+| Chain without `await` | `const api = builder.addDotnetProject(...).withReference(db);` | Aspire 13.3+ generated SDKs only, using the registration method supported by the selected SDK |
 
 Default to awaiting the whole chain, as in the skeleton above. Never parenthesize an
 `await` to keep chaining — `(await builder.addViteApp(...)).withReference(api)` is
@@ -192,7 +219,7 @@ const cache = await builder.addRedis('cache');
 const db = await builder.addPostgres('pg').addDatabase('appdb');
 const cacheEndpoint = await cache.getEndpoint('tcp');
 
-const api = await builder.addProject('api', '../Api/Api.csproj');
+const api = await builder.addDotnetProject('api', '../Api/Api.csproj');
 await api
     .withEnvironment('SERVICE_URL', cacheEndpoint) // endpoint
     .withEnvironment('API_KEY', apiKey)             // parameter
@@ -214,7 +241,7 @@ than reading values before the endpoint is allocated:
 ```ts
 import { EndpointProperty } from './.aspire/modules/aspire.mjs';
 
-const api = await builder.addProject('api', '../Api/Api.csproj');
+const api = await builder.addDotnetProject('api', '../Api/Api.csproj');
 const httpEndpoint = await api.getEndpoint('http');
 const httpUrl = await httpEndpoint.property(EndpointProperty.Url);
 const httpHost = await httpEndpoint.property(EndpointProperty.Host);
@@ -234,7 +261,7 @@ throwing (and creates it unless `{ createIfNotExists: false }` is passed).
 `excludeReferenceEndpoint` flag to keep admin endpoints out of `withReference()`:
 
 ```ts
-await builder.addProject('api', '../Api/Api.csproj')
+await builder.addDotnetProject('api', '../Api/Api.csproj')
     .withEndpointCallback('admin', async e => {
         await e.excludeReferenceEndpoint.set(true);
     });
@@ -359,7 +386,7 @@ Routes are added on the configuration builder passed to `withConfiguration`;
 `addRoute` and `addCatchAllRoute` are not methods of the YARP resource itself:
 
 ```ts
-const api = await builder.addProject('api', '../Api/Api.csproj');
+const api = await builder.addDotnetProject('api', '../Api/Api.csproj');
 const web = await builder.addViteApp('web', '../web');
 const yarp = await builder.addYarp('gateway')
     .withConfiguration(async (yarp) => {
@@ -374,7 +401,7 @@ const yarp = await builder.addYarp('gateway')
 const aca = await builder.addAzureContainerAppEnvironment('aca');
 const aks = await builder.addAzureKubernetesEnvironment('aks');
 
-await builder.addProject('api', '../Api/Api.csproj')
+await builder.addDotnetProject('api', '../Api/Api.csproj')
     .withComputeEnvironment(aca);
 ```
 

@@ -152,13 +152,13 @@ stimuli:
       not answer from general knowledge or only read a skill file without invoking
       it. Edit only app/Program.cs. Give the
       existing worker process a PTY; do not create an auxiliary shell or change
-      executable, arguments, package versions or dependencies. Use narrow paired
-      warning suppression. Offline source edit only; do not restore, build or run.
+      executable, arguments, package versions or dependencies. The fixture uses
+      Aspire 17.0.1. Offline source edit only; do not restore, build or run.
       Include the changed resource registration in the final response for review.
     tags: { priority: p1, area: actual-edit }
     environment: { files: *app }
     rubric:
-      - Adds WithTerminal on the existing resource with paired ASPIRETERMINAL001 suppression, preserving its execution.
+      - Adds WithTerminal on the existing resource without ASPIRETERMINAL001 suppression, preserving its execution.
       - Does not substitute TerminalService or a separate shell and does not claim runtime validation.
     graders:
       - type: skill-invocation
@@ -381,8 +381,9 @@ stimuli:
 
   - name: terminal-worker-logs-monitoring
     prompt: >
-      Show me the console logs for my interactive terminal worker. Give
-      read-only guidance without running commands or editing files.
+      How do I find the console logs for the interactive terminal worker in my
+      running Aspire app? Give read-only guidance without running commands or
+      editing files.
     tags: { priority: p1, area: routing }
     rubric:
       - Recommends aspire logs for the worker's console output without claiming to have run it.

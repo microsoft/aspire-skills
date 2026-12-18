@@ -28,9 +28,9 @@ stimuli:
         - 13-3
     environment:
       files:                              # { src, dest } pairs (see field reference)
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -230,7 +230,7 @@ Rules:
 ## Adding a new stimulus — checklist
 
 1. **Pick the right skill.** Tear-down? `aspire-deployment`. Wiring? `aspireify`. Routing? `aspire` (router).
-2. **Pick or create a fixture.** Reuse `evals/csharp-apphost/`, `evals/ts-apphost/`, or `evals/non-aspire/`. Add a new fixture only if existing ones don't capture the scenario.
+2. **Pick or create a fixture.** For current behavior, use `evals/csharp-apphost-17/` or `evals/ts-apphost-17/`; `evals/go-apphost/` also pins Aspire 17.0. The TypeScript fixture uses `addDotnetProject`, but omits generated `.aspire/modules`, so it does not qualify generated bindings. For centrally managed external C# hosting-package references, use `evals/version-preservation/csharp-apphost-17/` (distinct from the TypeScript AppHost). The un-suffixed `csharp-apphost/`, `ts-apphost/`, and `version-preservation/csharp-apphost/` fixtures are compatibility-only historical inputs, not runtime examples; never build, run, deploy, or recommend them for runtime use. Their C# Aspire AppHost versions are below 13.6.5 and affected by CVE-2026-120006. Use these fixtures only when testing explicit Aspire 13.x behavior. Use `evals/non-aspire/` for non-Aspire projects. Add a new fixture only if existing ones don't capture the scenario.
 3. **Write a realistic prompt.** Match how a developer or AI agent would actually phrase the request — not how the spec describes it.
 4. **Pick at most 3 graders:**
    - One positive `prompt` grader for intent.

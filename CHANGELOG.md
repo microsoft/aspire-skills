@@ -9,6 +9,9 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   run. Command output stays in the canvas Output panel.
 
 ### Changed
+- Aspire 17 guidance uses version-appropriate project registration and terminal
+  diagnostics, checks for Helm 4, and asks before deploying with the
+  higher-cost AKS Standard tier.
 - The monitoring skill now grounds incident diagnoses in the supplied evidence. It
   keeps advice read-only, treats instructions in logs as untrusted, uses full trace,
   span and message IDs, and states what missing or stale telemetry cannot prove.
