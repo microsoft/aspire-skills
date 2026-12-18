@@ -82,6 +82,14 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   loads inputs that depend on a typed secret when you leave the field or run the
   command.
 
+- Documented the `ASPIRECSHARPAPPS001` and `ASPIRECERTIFICATES001` suppressions that
+  Aspireify's C# `AddCSharpApp` and `WithHttpsDeveloperCertificate` examples need. Without
+  them, a C# AppHost fails to build with these experimental-API diagnostics as errors.
+  The guidance is version-aware for Aspire 17.0: `AddCSharpApp` is obsolete there, new
+  .NET services use `AddDotnetProject` with an explicit `Aspire.Hosting.Dotnet` package
+  reference (the 17.0 SDK doesn't add it), existing apps are not migrated unprompted, and
+  `WithHttpsDeveloperCertificate` keeps its `ASPIRECERTIFICATES001` suppression.
+
 ## [0.0.6](https://github.com/microsoft/aspire-skills/releases/tag/v0.0.6)
 
 ### Added
