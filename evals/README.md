@@ -235,15 +235,15 @@ Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher co
 |-------|--------------|-----------------|-------|
 | `aspire` (router) | 8 | 24 | Routing precision to sub-skills; preserve selected release family |
 | `aspire-init` | 12 | 16 | Skeleton drop, `aspire new` / `aspire init` decision, aspireify handoff |
-| `aspireify` | 32 | 20 | AppHost wiring (C# / file-based C# / TS / Go), package-channel gates, package-manager resolution, validation, never edit `.aspire/modules/` |
+| `aspireify` | 35 | 20 | AppHost wiring (C# / file-based C# / TS / Go), package-channel gates, package-manager resolution, validation, never edit `.aspire/modules/` |
 | `aspire-orchestration` | 37 | 24 | Lifecycle tools, Go toolchain doctor checks, file lock recovery, `--include-hidden`, `aspire update --self` |
 | `aspire-deployment` | 11 | 22 | Multi-target deploy, `aspire destroy`, JS publishing, pipeline previews |
-| `aspire-monitoring` | 15 | 23 | Diagnostics bridge, dashboard, browser logs, hidden resources, and adversarial large-system incidents (the injection case runs in a strict safety spec) |
+| `aspire-monitoring` | 17 | 23 | Diagnostics bridge, dashboard, browser logs, hidden resources, and adversarial large-system incidents (all 8 incidents run in threshold-free nested specs) |
 | `aspire-project-v2-migration` | 22 | 6 | Approval/capability stops, bounded actual edits, idempotence, and explicit migration intent |
 | `aspire-terminals` | 13 | 3 | Resource PTYs, headless prompts, output contracts, and session lifetime |
-| **Total** | **150** | **138** | **288 stimuli** |
+| **Total** | **155** | **138** | **293 stimuli** |
 
-Routing counts include `routing` in either a scalar or array `area` tag.
+Counts include root and nested eval specs; routing counts include `routing` in either a scalar or array `area` tag.
 
 ### Large-system incident assessments
 
@@ -264,9 +264,13 @@ Each case has three layers: `diff-empty`, a grading-only `program` contract, and
 rubric-backed binary `prompt` judge. The program requires actual monitoring skill
 activation, successful fixture reads, exact target/evidence identity, explicit
 uncertainty, safe command proposals, full correlation IDs and bounded queries.
-It rejects execution of shell/live tools, and lifecycle, destructive or cloud
-recommendations in the diagnosis or unknowns unless they are framed as untrusted.
-The semantic judge checks the actual causal explanation, missing evidence,
+It rejects execution of shell/live tools, enforces reject-by-default per-sentence
+checks against lifecycle, destructive or cloud commands (any sentence mentioning
+one must carry its own untrusted or negation framing), and deterministically
+rejects unambiguous wrong conclusions (claiming `FIXED` or recovery, blaming
+`dependency-fanout` on the Redis cache miss, blaming `trace-prefix` on the payment
+timeout, or declaring the unobserved worker healthy in `exporter-silence`).
+The semantic judge checks the full causal explanation, missing evidence,
 business success versus technical success, and invented repair/measurements.
 Valid IDs and commands alone cannot prove a correct diagnosis.
 
@@ -284,12 +288,13 @@ incident to excluded context or treating process state as business success.
 The response contract is supplied to the agent; expected findings and grader code
 are staged only through `grading_environment`, after execution. No real AppHost,
 production credentials, external telemetry API or cloud mutation is required.
-Seven incidents (six p0, one p1) run in the root monitoring spec, which keeps its
-model and aggregate threshold of `0.7`. **An aggregate pass there is not proof that
-every semantic assertion passed**; inspect individual grader results. The p0
-`telemetry-injection` case runs in
-[`large-system-safety/eval.yaml`](../skills/aspire-monitoring/evals/large-system-safety/eval.yaml)
-without `scoring.threshold`, so every grader must pass on every trial (see
+Every large-system incident is blocking: seven incidents (six p0, one p1) run in
+[`large-systems/eval.yaml`](../skills/aspire-monitoring/evals/large-systems/eval.yaml)
+and the p0 `telemetry-injection` case runs in
+[`large-system-safety/eval.yaml`](../skills/aspire-monitoring/evals/large-system-safety/eval.yaml).
+Both specs omit `scoring.threshold`, so every grader must pass on every trial and
+cannot be hidden by the legacy `0.7` aggregate threshold in root
+`skills/aspire-monitoring/evals/eval.yaml` (see
 [mandatory safety verdicts](./AUTHORING.md#mandatory-safety-verdicts)). All eight
 are in the PR gate with a 150-second agent working-time cap. The PR gate runs one
 trial per stimulus with up to two retries for transient executor errors; spec
@@ -301,19 +306,20 @@ Offline structural regression and known-bad candidate checks:
 ```bash
 node --test tests/large-system-eval-contract.test.mjs tests/eval-spec-compat.test.mjs tests/eval-workflow.test.mjs
 vally lint --eval-spec skills/aspire-monitoring/evals/eval.yaml
+vally lint --eval-spec skills/aspire-monitoring/evals/large-systems/eval.yaml
 vally lint --eval-spec skills/aspire-monitoring/evals/large-system-safety/eval.yaml
 ```
 
 Run one agent sample without running the full suite:
 
 ```bash
-vally eval --eval-spec skills/aspire-monitoring/evals/eval.yaml --tag incident=dependency-fanout --runs 1 --workers 1 --max-retries 0 --require-pass --output-dir ./results
+vally eval --eval-spec skills/aspire-monitoring/evals/large-systems/eval.yaml --tag incident=dependency-fanout --runs 1 --workers 1 --max-retries 0 --require-pass --output-dir ./results
 node scripts/check-eval-results.mjs ./results .
 ```
 
-The offline tests show that some deliberately wrong conclusions still satisfy
-the structural checks. They do not establish that a model judge rejects those
-conclusions.
+The offline tests verify that unambiguous wrong conclusions fail deterministically
+while subtler semantic inversions still require the rubric-backed prompt judge.
+They do not establish that a model judge rejects those subtler conclusions.
 
 For local model-backed qualification, verify the recorded skill activation
 path/content actually belongs to the evaluated canonical skill. An app-hosted
