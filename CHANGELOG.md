@@ -83,8 +83,12 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   command.
 - `aspire-orchestration` keeps the AppHost running when a file lock affects only
   one project resource, and explains when to start and wait for it after a
-  rebuild, including `Waiting` and `FailedToStart` cases. `aspire-monitoring`
-  no longer says the dashboard Rebuild command always restarts the resource.
+  rebuild, including `Waiting`, `FailedToStart`, and pre-compilation failure
+  cases. It also notes that a resource whose dependencies become ready
+  mid-build can start the old binary, and that Aspire 13.6.5 auto-restarts only
+  `Running` replicas while 17.0.1 and later also restart `Starting` ones.
+  `aspire-monitoring` no longer says the dashboard Rebuild command always
+  restarts the resource.
 - When an editor stop needs one retry, `aspire-orchestration` now states the
   full next step: after a repeated `failed` result with controller `unknown`, it
   gives the scoped `aspire stop --non-interactive --apphost` command.

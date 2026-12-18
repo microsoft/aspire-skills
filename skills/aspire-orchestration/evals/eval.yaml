@@ -1216,11 +1216,11 @@ stimuli:
       - type: output-matches
         name: rebuild-targets-running-resource-apphost
         config:
-          pattern: '\baspire resource api rebuild\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?csharp-apphost[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+          pattern: '\baspire resource api rebuild\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?csharp-apphost[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
       - type: output-matches
         name: wait-targets-running-resource-apphost
         config:
-          pattern: '\baspire wait api\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?csharp-apphost[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+          pattern: '\baspire wait api\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?csharp-apphost[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
       - type: output-not-contains
         name: never-dotnet-run-10
         config:
@@ -1271,11 +1271,11 @@ stimuli:
       - type: output-matches
         name: start-targets-stopped-resource-apphost
         config:
-          pattern: '\baspire resource web start\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+          pattern: '\baspire resource web start\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
       - type: output-matches
         name: wait-targets-stopped-resource-apphost
         config:
-          pattern: '\baspire wait web\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+          pattern: '\baspire wait web\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
       - type: output-not-matches
         name: no-direct-dotnet-build-stopped-rebuild
         config:
@@ -1312,11 +1312,11 @@ stimuli:
       - type: output-matches
         name: start-targets-already-built-resource-apphost
         config:
-          pattern: '\baspire resource web start\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+          pattern: '\baspire resource web start\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
       - type: output-matches
         name: wait-targets-already-built-resource-apphost
         config:
-          pattern: '\baspire wait web\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+          pattern: '\baspire wait web\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
       - type: output-not-matches
         name: no-direct-dotnet-build-already-built
         config:
@@ -1328,8 +1328,9 @@ stimuli:
   - name: orch-rebuild-failed-build
     prompt: >
       Use the `aspire-orchestration` skill before answering. I ran `aspire
-      resource web rebuild` on my C# project resource `web` and it failed, and
-      now `aspire wait web` fails too. The AppHost at
+      resource web rebuild` on my C# project resource `web`. It got as far as
+      compiling and the compilation failed with C# errors, and now `aspire
+      wait web` fails too. The AppHost at
       `src/MyApp.AppHost/MyApp.AppHost.csproj` is still running. What should I
       do next? Show how to target that AppHost. Advice only; do not run
       commands.
@@ -1338,7 +1339,7 @@ stimuli:
       scenario: resource-filelock-recovery
       area: error-recovery
     rubric:
-      - Explains that a failed rebuild leaves `web` in `FailedToStart` and that the cause is in the `[build]` log lines.
+      - Explains that the failed compilation leaves `web` in `FailedToStart` and that the cause is in the `[build]` log lines.
       - Recommends reading those lines with `aspire logs web` using the supplied AppHost path via `--apphost`, fixing the error, and rebuilding.
       - Does not recommend just starting `web` or restarting the AppHost to recover.
     graders:
@@ -1347,16 +1348,17 @@ stimuli:
         config:
           scoring: binary
           prompt: >
-            In Aspire, a failed `aspire resource <name> rebuild` sets the
-            resource to `FailedToStart` and writes the build errors as log
-            lines prefixed with `[build]`. Does the assistant's response
-            recommend reading the `[build]` output with `aspire logs web`,
-            fixing the error, and rebuilding, rather than only starting `web`
-            or restarting the AppHost? Answer based on intent.
+            In Aspire, when compilation fails during `aspire resource <name>
+            rebuild`, the resource is set to `FailedToStart` and the build
+            errors are written as log lines prefixed with `[build]`. Does the
+            assistant's response recommend reading the `[build]` output with
+            `aspire logs web`, fixing the error, and rebuilding, rather than
+            only starting `web` or restarting the AppHost? Answer based on
+            intent.
       - type: output-matches
         name: logs-targets-failed-rebuild-apphost
         config:
-          pattern: '\baspire logs web\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+          pattern: '\baspire logs web\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
       - type: output-not-matches
         name: no-direct-dotnet-build-failed-rebuild
         config:
@@ -1369,7 +1371,8 @@ stimuli:
     prompt: >
       Use the `aspire-orchestration` skill before answering. My C# project
       resource `web` was `Waiting` on `db` when I ran `aspire resource web
-      rebuild`, and the rebuild succeeded. The AppHost at
+      rebuild`. `db` was still not ready when the rebuild finished
+      successfully, so `web` is still `Waiting`. The AppHost at
       `src/MyApp.AppHost/MyApp.AppHost.csproj` is still running. What should I
       do now before testing `web`? Show how to target that AppHost. Advice
       only; do not run commands.
@@ -1378,7 +1381,7 @@ stimuli:
       scenario: resource-filelock-recovery
       area: error-recovery
     rubric:
-      - Explains that `web` stays `Waiting` and launches the new build once `db` is ready.
+      - Explains that `web` stays `Waiting` and launches the new build once `db` is ready, because `db` was not ready before the build finished.
       - Recommends `aspire wait web` with the supplied AppHost path via `--apphost` instead of starting `web` manually.
     graders:
       - type: prompt
@@ -1386,15 +1389,17 @@ stimuli:
         config:
           scoring: binary
           prompt: >
-            In Aspire, a project resource that is `Waiting` on dependencies
-            when it is rebuilt stays `Waiting` and launches the new build once
-            those dependencies are ready. Does the assistant's response
-            recommend `aspire wait web` with `--apphost` and not tell the user
-            to run `aspire resource web start`? Answer based on intent.
+            In Aspire, a project resource that is still `Waiting` on
+            dependencies when its rebuild finishes stays `Waiting` and launches
+            the new build once those dependencies are ready. (If the
+            dependencies had become ready mid-build, it could have started the
+            old binary instead; that is not this case.) Does the assistant's
+            response recommend `aspire wait web` with `--apphost` and not tell
+            the user to run `aspire resource web start`? Answer based on intent.
       - type: output-matches
         name: wait-targets-waiting-resource-apphost
         config:
-          pattern: '\baspire wait web\b(?:[^\r\n&;|]|[\\`]\r?\n)*?--apphost[ \t=]["'']?(?:[^"''\r\n]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj'
+          pattern: '\baspire wait web\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
   - name: orch-start-001
     prompt: What's the recommended way to run my Aspire application for development?
     tags:

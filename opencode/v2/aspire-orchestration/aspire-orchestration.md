@@ -211,8 +211,8 @@ lock or report a permanent build failure based on that error.
   the affected resource and verify it stopped before continuing. Once any
   required build succeeds, explicitly start the resource and wait before interacting;
   a successful `rebuild` keeps a stopped resource stopped (including an earlier
-  `FailedToStart`). If the rebuild itself failed, read its `[build]` log lines
-  instead of starting it.
+  `FailedToStart`). If compilation itself failed, read the `[build]` log lines
+  instead of starting it; if `rebuild` failed before compiling, report that error.
   See [the command sequences](references/resource-management.md#recover-a-project-resource-after-a-file-lock).
   Defer to any IDE session already managing debug or hot reload.
 - **AppHost or shared outputs, or resource commands cannot release the lock:**
