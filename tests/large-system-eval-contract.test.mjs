@@ -606,9 +606,12 @@ test("captured CI replay grades each successful trial with the evaluated commit'
   git("-c", "user.name=replay", "-c", "user.email=replay@example.invalid", "-c", "commit.gpgsign=false",
     "commit", "--no-verify", "-q", "-m", "fixtures");
   const commit = git("rev-parse", "HEAD");
-  // Replay must read the contract and fixtures from the commit, never from the working tree.
-  writeFileSync(join(copy, "incident-contract.mjs"), 'throw new Error("Replay imported the working-tree contract");\n');
+  // Replay must read the contract and fixtures from the evaluated commit, never from HEAD or the working tree.
+  writeFileSync(join(copy, "incident-contract.mjs"), 'throw new Error("Replay imported the HEAD or working-tree contract");\n');
   for (const path of ["incidents", "topology.json", "response-contract.md"]) rmSync(join(copy, path), { recursive: true });
+  git("add", "-A");
+  git("-c", "user.name=replay", "-c", "user.email=replay@example.invalid", "-c", "commit.gpgsign=false",
+    "commit", "--no-verify", "-q", "-m", "later commit");
   const artifact = join(directory, "artifact");
   mkdirSync(artifact);
   writeFileSync(join(artifact, "empty.diff"), "");
@@ -654,6 +657,12 @@ test("captured CI replay grades each successful trial with the evaluated commit'
   const infrastructure = run(errored);
   assert.notEqual(infrastructure.status, 0);
   assert.match(infrastructure.stderr, /grading infrastructure error/);
+  writeFileSync(join(directory, "outside.diff"), "");
+  const outside = structuredClone(records);
+  outside[0].trajectory.diffPath = "../outside.diff";
+  const escaped = run(outside);
+  assert.notEqual(escaped.status, 0);
+  assert.ok(escaped.stderr.includes("Diff escapes the artifact directory"), escaped.stderr);
   // Vally persists each workspace diff under diffs/ next to results.jsonl.
   const diff = "diff --git a/incident.json b/incident.json\n";
   mkdirSync(join(artifact, "diffs"));
