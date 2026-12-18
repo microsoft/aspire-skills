@@ -151,6 +151,73 @@ test("PR evaluations allow Dependabot authors but exclude forks and Dependabot a
   assert.doesNotMatch(workflow, /gh pr diff/);
 });
 
+test("model discovery stays inside authenticated gate and nightly eval steps", () => {
+  for (const name of ["skill-eval.yml", "skill-eval-nightly.yml"]) {
+    const workflow = readWorkflow(name);
+    const steps = workflow.split(/^      - name: /m).slice(1);
+    for (const step of steps.filter(step => step.includes("vally eval"))) {
+      assert.match(step, /node scripts\/report-eval-models\.mjs "\$RUNNER_TEMP\/aspire-eval-tools"/);
+      assert.ok(step.indexOf("unset GITHUB_TOKEN") < step.indexOf("node scripts/report-eval-models"));
+      assert.ok(step.indexOf("node scripts/report-eval-models") < step.indexOf("vally eval"));
+      assert.doesNotMatch(step, /--model\b|--judge-model\b|--threshold\b/);
+    }
+  }
+  assert.match(readWorkflow("skill-eval.yml"), /- "scripts\/report-eval-models\.mjs"/);
+});
+
+for (const scenario of ["success", "startup-error", "discovery-error", "cleanup-error", "invalid-model"]) {
+  test(`model discovery reports IDs without masking ${scenario}`, t => {
+    const root = mkdtempSync(join(tmpdir(), "aspire-eval-models-"));
+    t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+    const sdk = join(root, "node_modules", "@github", "copilot-sdk");
+    mkdirSync(sdk, { recursive: true });
+    writeFileSync(join(sdk, "package.json"), JSON.stringify({ type: "module", exports: "./index.js" }));
+    writeFileSync(join(sdk, "index.js"), `
+      import { writeFileSync } from "node:fs";
+      export class CopilotClient {
+        constructor(options) {
+          if (options.cliPath !== "selected-runtime") throw new Error("Wrong runtime");
+          this.started = false;
+        }
+        async start() {
+          if (${JSON.stringify(scenario)} === "startup-error") throw new Error("Startup failed");
+          this.started = true;
+        }
+        async listModels() {
+          if (!this.started) throw new Error("Client not connected");
+          if (${JSON.stringify(scenario)} === "discovery-error") throw new Error("Discovery failed");
+          return ${scenario === "invalid-model" ? "[{ id: null }]" : '[{ id: "model-b", policy: { state: "disabled" } }, { id: "model-a", policy: { state: "enabled" } }, { id: "model-c" }]'};
+        }
+        async stop() {
+          writeFileSync(${JSON.stringify(join(root, "stopped"))}, "stopped");
+          return ${scenario === "cleanup-error" ? '[new Error("Cleanup failed")]' : "[]"};
+        }
+      }
+    `);
+    const result = spawnSync(process.execPath, [join(repoRoot, "scripts/report-eval-models.mjs"), root], {
+      encoding: "utf8",
+      env: { ...process.env, COPILOT_CLI_PATH: "selected-runtime" },
+      timeout: 30_000
+    });
+    assert.ifError(result.error);
+    assert.equal(readFileSync(join(root, "stopped"), "utf8"), "stopped");
+    assert.equal(result.status, scenario === "success" ? 0 : 1, result.stderr);
+    if (scenario === "success" || scenario === "cleanup-error") {
+      assert.deepEqual(JSON.parse(result.stdout), { listedModels: [
+        { id: "model-a", policyState: "enabled" },
+        { id: "model-b", policyState: "disabled" },
+        { id: "model-c", policyState: null }
+      ] });
+    } else {
+      assert.equal(result.stdout, "");
+    }
+    if (scenario === "discovery-error") assert.match(result.stderr, /Discovery failed/);
+    if (scenario === "startup-error") assert.match(result.stderr, /Startup failed/);
+    if (scenario === "cleanup-error") assert.match(result.stderr, /Cleanup failed/);
+    if (scenario === "invalid-model") assert.match(result.stderr, /invalid model ID/);
+  });
+}
+
 test("scheduled and manual triggers remain unchanged", () => {
   for (const [name, cron] of [["skill-eval-nightly.yml", "0 6 * * 0"], ["skill-experiment.yml", "0 6 * * 6"]]) {
     const workflow = readWorkflow(name);
@@ -251,7 +318,7 @@ test("redaction and grading infrastructure stay covered by the eval workflow", (
   const gate = readWorkflow("skill-eval.yml");
   assert.match(gate, /- "scripts\/redact-eval-artifacts\.mjs"/);
   assert.match(gate, /scripts\/redact-eval-artifacts\\\.mjs/);
-  for (const path of ["scripts/check-eval-results.mjs", "evals/grade-routing-entry.mjs"]) {
+  for (const path of ["scripts/check-eval-results.mjs", "scripts/report-eval-models.mjs", "evals/grade-routing-entry.mjs"]) {
     assert.ok(gate.includes(`- "${path}"`));
     assert.ok(gate.includes(path.replace(".mjs", "\\.mjs")));
   }
@@ -286,7 +353,8 @@ function runChangedSpecSelection(t, changedPaths, specs) {
   return readFileSync(output, "utf8").replaceAll("\r\n", "\n");
 }
 
-for (const changedPath of [".github/workflows/skill-eval.yml", "scripts/check-eval-results.mjs", "evals/grade-routing-entry.mjs"]) {
+for (const changedPath of [".github/workflows/skill-eval.yml", "scripts/check-eval-results.mjs",
+  "scripts/report-eval-models.mjs", "evals/grade-routing-entry.mjs"]) {
   test(`${changedPath}: an eval-infrastructure-only PR selects the router smoke evaluation`, t => {
     assert.equal(runChangedSpecSelection(t, [changedPath], ["aspire/evals/eval.yaml"]),
       "run_full=false\nhas_specs=true\nmatched=aspire\nexpected_runs=aspire\n");
@@ -342,6 +410,18 @@ test("root and nested eval changes select the owning skill once", t => {
   "run_full=false\nhas_specs=true\nmatched=aspireify\nexpected_runs=aspireify\n");
 });
 
+function runScopedEval(root, vallyStub) {
+  const script = getStepRun(readWorkflow("skill-eval.yml"), "Run CI gate evals")
+    .replaceAll("${{ steps.changed.outputs.matched }}", "aspireify");
+  return runBash(`
+RUNNER_TEMP=.
+node() {
+  [[ $# -eq 2 && "$1" == scripts/report-eval-models.mjs && "$2" == ./aspire-eval-tools ]]
+}
+${vallyStub}
+${script}`, root);
+}
+
 for (const [name, failingSpec, expectedStatus] of [
   ["passes when both specs pass", "", 0],
   ["fails when the strict safety spec fails", "skills/aspireify/evals/safety/eval.yaml", 1],
@@ -355,17 +435,14 @@ for (const [name, failingSpec, expectedStatus] of [
       mkdirSync(dirname(join(root, spec)), { recursive: true });
       writeFileSync(join(root, spec), "");
     }
-    const script = getStepRun(readWorkflow("skill-eval.yml"), "Run CI gate evals")
-      .replaceAll("${{ steps.changed.outputs.matched }}", "aspireify");
-    const result = runBash(`
+    const result = runScopedEval(root, `
 vally() {
   printf 'argument:%s\\n' "$@"
   for argument; do
     if [[ "$argument" = "${failingSpec}" ]]; then return 1; fi
   done
   return 0
-}
-${script}`, root);
+}`);
     assert.ifError(result.error);
     assert.equal(result.status, expectedStatus, result.stderr);
     const args = [...result.stdout.matchAll(/^argument:(.*)$/gm)].map(match => match[1]);
@@ -378,9 +455,7 @@ ${script}`, root);
 test("scoped PR execution rejects missing specs rather than running the full suite", t => {
   const root = mkdtempSync(join(tmpdir(), "aspire-ci-missing-specs-"));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
-  const script = getStepRun(readWorkflow("skill-eval.yml"), "Run CI gate evals")
-    .replaceAll("${{ steps.changed.outputs.matched }}", "aspireify");
-  const result = runBash(`vally() { echo "unexpected-eval"; }\n${script}`, root);
+  const result = runScopedEval(root, 'vally() { echo "unexpected-eval"; }');
   assert.ifError(result.error);
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /no match/);

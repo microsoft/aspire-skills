@@ -290,6 +290,20 @@ npm run catalog:check
 The catalog check verifies that the committed V1 and V2 catalogs match the
 committed skill source, including file lists and SHA-512 content versions.
 
+### Model-backed evaluation failures
+
+Router and Project v2 migration evaluations use `gpt-5.6-sol` as their executor;
+the other skill evaluations use `gpt-5-mini`. All retain `gpt-5.6-sol` as the judge.
+
+The PR gate and nightly evaluation steps report `listedModels` using their
+pinned Copilot runtime and the same Actions identity as the evaluations. A
+session-creation or model-discovery error is an infrastructure failure, not a
+skill-behavior verdict. Model discovery does not change the configured executor
+or judge models, thresholds, or approval guards. Policy state is reported when
+provided (`null` means it was omitted); a listed model is not necessarily enabled
+and still needs successful execution and grading. Local reproduction can have different account
+or network access, so distinguish those failures from the original CI error.
+
 ### Publishing releases
 
 Merging a same-repository `release/<version>` PR into `main` runs

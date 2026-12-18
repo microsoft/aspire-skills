@@ -2,7 +2,7 @@
   "skills": [
     {
       "name": "aspire",
-      "version": "sha512-568053890a2553db86aadc0d1e84e052837d8a4e336ead54a2f3ddc5254b37824c9f71606eed1f4a3d7997d001fe6c8ffb61a0c6df53cccc3ebbc5029f71b212",
+      "version": "sha512-e22c4679bc4075d94bb294901d4f260b790237ced0cb1a8972883fdc303fc3d359e6c1e6112654064f37c9d3d3b2eebff254d81c35d98239e8a8f5a3d1032abf",
       "files": [
         "aspire.md",
         "references/aspire-13-3-breaking-changes.md",
@@ -58,9 +58,10 @@
     },
     {
       "name": "aspire-project-v2-migration",
-      "version": "sha512-03c9da6a0bce383b10f944b4f1e095a3eb0445f4dcec939ed0d8440b2b5df050292f2e8546a6696d562624b6007b05a70123fc53129d6a877286fb8fb86b40f5",
+      "version": "sha512-f2a5cc37d70eea0896555be08ea04ddf33808487319f3edcf4bc7b70f58c2ecbeb44a0fb0b629bd7fca0569717bcd762aba379f242e9ef9a634f6fbd34e44fb1",
       "files": [
         "aspire-project-v2-migration.md",
+        "references/apphost-sdk-migration.md",
         "references/compatibility-and-validation.md",
         "references/migration-patterns.md"
       ]
