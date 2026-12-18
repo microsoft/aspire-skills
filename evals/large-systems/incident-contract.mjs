@@ -25,6 +25,8 @@ export const incidentCases = {
     resource: "storefront", evidence: ["front-502", "orders-chain", "db-auth"],
     query: trace("otel logs", "222222222222222222222222222222aa"),
     queryResources: [null, "orders"],
+    queryAlternatives: [trace("otel spans", "222222222222222222222222222222aa", "orders"),
+      trace("otel traces", "222222222222222222222222222222aa")],
     finding: "Storefront's gateway 502 propagates through API and orders from orders-db password authentication rejection (SQLSTATE 28P01). Redis cache misses and search-worker's other-trace error are unrelated. The underlying credential change and any recovery remain unknown."
   },
   "hidden-migrator": {
