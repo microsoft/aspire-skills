@@ -696,4 +696,16 @@ test("captured CI replay grades each successful trial with the evaluated commit'
   assert.notEqual(otherReason.status, 0);
   assert.ok(otherReason.stderr.includes(
     `${changedCase}: CI rejected (Wrong or guessed AppHost), replay rejected (${reason})`), otherReason.stderr);
+  // JSON.parse words unparseable output differently across Node versions, so only those verdicts must agree.
+  const unparseable = structuredClone(records);
+  unparseable[0].trajectory.output = "not json";
+  unparseable[0].gradeResult.passed = false;
+  Object.assign(unparseable[0].gradeResult.details[0], { passed: false, evidence: "Unexpected token o in JSON at position 1" });
+  const otherNode = run(unparseable);
+  assert.equal(otherNode.status, 0, otherNode.stderr);
+  assert.ok(otherNode.stdout.includes(`${changedCase}: rejected (reason not compared): `), otherNode.stdout);
+  unparseable[0].gradeResult.passed = unparseable[0].gradeResult.details[0].passed = true;
+  const unparseableAccepted = run(unparseable);
+  assert.notEqual(unparseableAccepted.status, 0);
+  assert.match(unparseableAccepted.stderr, new RegExp(`${changedCase}: CI accepted, replay rejected`));
 });

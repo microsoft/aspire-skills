@@ -358,8 +358,10 @@ the three trials per incident from a nightly run. Errored or skipped trials have
 no verdict to compare, so it lists them as not replayed and counts them in the
 summary, and it still exits nonzero unless every incident has at least one
 successful trial. It compares each replayed structural verdict, and for
-rejections the first line of the reason, with that trial's recorded
-`large-<case>-contract` program verdict, and exits nonzero on any disagreement,
+contract assertion rejections the first line of the reason, with that trial's
+recorded `large-<case>-contract` program verdict. Other rejections, such as
+unparseable output whose `JSON.parse` wording varies by Node version, must still
+agree but their reasons are not compared. It exits nonzero on any disagreement,
 duplicate trial, or errored recorded grade. It is not an agent run or a
 semantic-judge rerun.
 

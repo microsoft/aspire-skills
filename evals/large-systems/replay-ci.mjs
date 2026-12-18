@@ -77,13 +77,14 @@ for (const record of readFileSync(resultsPath, "utf8").split("\n").filter(Boolea
     console.log(`${label}: accepted`);
   } catch (error) {
     replayed = false;
-    reason = firstLine(error.message);
+    // Contract assertions have fixed messages; other errors, such as JSON.parse's, are worded by the Node version.
+    if (error instanceof assert.AssertionError) reason = firstLine(error.message);
     rejected++;
-    console.log(`${label}: rejected: ${error.message}`);
+    console.log(`${label}: rejected${reason === undefined ? " (reason not compared)" : ""}: ${error.message}`);
   }
   if (replayed !== recorded) {
     mismatches.push(`${label}: CI ${recorded ? "accepted" : "rejected"}, replay ${replayed ? "accepted" : "rejected"}`);
-  } else if (!replayed && firstLine(grade.evidence) !== reason) {
+  } else if (reason !== undefined && firstLine(grade.evidence) !== reason) {
     mismatches.push(`${label}: CI rejected (${firstLine(grade.evidence)}), replay rejected (${reason})`);
   }
 }
