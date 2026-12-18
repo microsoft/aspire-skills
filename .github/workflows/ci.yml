@@ -31,6 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run_skill_lint: ${{ steps.detect.outputs.run_skill_lint }}
+      run_changelog_check: ${{ steps.detect.outputs.run_changelog_check }}
+      run_release_branch_check: ${{ steps.detect.outputs.run_release_branch_check }}
     steps:
       - name: Checkout
         if: github.event_name == 'pull_request'
@@ -46,7 +48,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The branch this event would change: the PR base, the merge queue's
+          # target branch, or the pushed branch.
+          TARGET_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.base_ref) || github.event_name == 'merge_group' && github.event.merge_group.base_ref || github.ref }}
         run: |
+          target="${TARGET_REF:?Missing target branch ref}"
           run_skill_lint=true
           if [ "$EVENT_NAME" = pull_request ]; then
             range="${BASE_SHA:?Missing pull request base SHA}...${HEAD_SHA:?Missing pull request head SHA}"
@@ -66,7 +72,21 @@ jobs:
                 ;;
             esac
           fi
+          run_changelog_check=false
+          if [ "$target" = refs/heads/dev ]; then
+            run_changelog_check=true
+          else
+            echo "::notice::Not targeting dev; skipping Changelog check."
+          fi
+          run_release_branch_check=false
+          if [ "$target" = refs/heads/main ]; then
+            run_release_branch_check=true
+          else
+            echo "::notice::Not targeting main; skipping Release branch check."
+          fi
           echo "run_skill_lint=$run_skill_lint" >> "$GITHUB_OUTPUT"
+          echo "run_changelog_check=$run_changelog_check" >> "$GITHUB_OUTPUT"
+          echo "run_release_branch_check=$run_release_branch_check" >> "$GITHUB_OUTPUT"
 
   tests:
     name: Tests
@@ -82,11 +102,23 @@ jobs:
     if: needs.changes.outputs.run_skill_lint == 'true'
     uses: ./.github/workflows/skill-lint.yml
 
+  changelog:
+    name: Changelog check
+    needs: changes
+    if: needs.changes.outputs.run_changelog_check == 'true'
+    uses: ./.github/workflows/changelog-check.yml
+
+  release-branch:
+    name: Release branch check
+    needs: changes
+    if: needs.changes.outputs.run_release_branch_check == 'true'
+    uses: ./.github/workflows/release-branch-check.yml
+
   # The only check the branch rulesets need to require. It always runs, and it
   # fails unless every check this event needed succeeded.
   results:
     name: Final Results
-    needs: [changes, tests, catalogs, skill-lint]
+    needs: [changes, tests, catalogs, skill-lint, changelog, release-branch]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -98,6 +130,10 @@ jobs:
           CATALOGS_RESULT: ${{ needs.catalogs.result }}
           RUN_SKILL_LINT: ${{ needs.changes.outputs.run_skill_lint }}
           SKILL_LINT_RESULT: ${{ needs.skill-lint.result }}
+          RUN_CHANGELOG_CHECK: ${{ needs.changes.outputs.run_changelog_check }}
+          CHANGELOG_RESULT: ${{ needs.changelog.result }}
+          RUN_RELEASE_BRANCH_CHECK: ${{ needs.changes.outputs.run_release_branch_check }}
+          RELEASE_BRANCH_RESULT: ${{ needs.release-branch.result }}
         run: |
           status=0
           # A needed check must succeed. An unneeded check may only be skipped
@@ -114,4 +150,6 @@ jobs:
           require "OpenCode catalogs" true "$CATALOGS_RESULT"
           require "Tests" true "$TESTS_RESULT"
           require "Skill Lint" "$RUN_SKILL_LINT" "$SKILL_LINT_RESULT"
+          require "Changelog check" "$RUN_CHANGELOG_CHECK" "$CHANGELOG_RESULT"
+          require "Release branch check" "$RUN_RELEASE_BRANCH_CHECK" "$RELEASE_BRANCH_RESULT"
           exit "$status"
