@@ -349,6 +349,82 @@ The offline tests verify that unambiguous wrong conclusions fail deterministical
 while subtler semantic inversions still require the rubric-backed prompt judge.
 They do not establish that a model judge rejects those subtler conclusions.
 
+Semantic grader qualification is separately opt-in and makes **twenty-two judge calls**:
+three positive controls (including a paraphrase) and nineteen subtler wrong answers with
+otherwise valid IDs/commands/reads that pass the deterministic structural and phrase checks.
+It uses only Vally's public root exports (`PromptGrader`,
+`createCopilotLlmClient`, `createDefaultGraderRegistry`, `computeMetrics`, and
+`gradeInDisposableWorkspace`), not internal module paths or a new evaluation engine,
+and discovers incident stimuli across every spec under `skills/aspire-monitoring/evals/`:
+
+```bash
+# Use the @microsoft/vally module installed alongside the pinned Vally CLI.
+node evals/large-systems/check-semantic-controls.mjs /path/to/node_modules/@microsoft/vally/dist/index.js
+```
+
+The module path is required because Vally is not a dependency of this
+repository; without it the runner prints its usage and exits nonzero.
+Set the existing Copilot runtime/authentication environment as documented below.
+On Windows, supply a Windows module path. `npm test` never runs live model calls,
+though `tests/large-system-eval-contract.test.mjs` includes an offline smoke test
+that stubs `PromptGrader` and the Copilot client while running the real structural
+program grader in a disposable workspace.
+The runner also exercises the program grader through Vally's actual disposable
+workspace pipeline for every control, including the otherwise structurally valid
+semantic negatives.
+The runner exits nonzero for incorrect positive/negative verdicts or judge
+infrastructure errors, and stops with a nonzero exit at the first control that
+fails the structural layer, before the remaining judge calls. The structural
+tests explicitly demonstrate that semantic counterexamples pass the structural
+layer and therefore need the independent judge;
+they do **not** claim offline proof that a model judge rejects them.
+
+Both `skill-eval.yml` (whenever `aspire-monitoring` or the full `ci-gate` suite
+runs) and `skill-eval-nightly.yml` automatically record the checked-out commit
+(`git rev-parse HEAD`) into `evaluated-commit.txt` next to each `results.jsonl`
+before redaction, and then run `evals/large-systems/replay-ci.mjs` against the
+redacted artifact after upload.
+
+To replay captured CI structural results locally, download the redacted
+`eval-results-ci-gate` artifact from a pull request run that evaluated
+`aspire-monitoring`, or the `eval-results-nightly` artifact. Pass its
+`results.jsonl` (`aspire-monitoring/<timestamp>/results.jsonl` for skill-scoped
+pull request runs, `<timestamp>/results.jsonl` for full-suite runs, including
+nightly runs; keep the sibling `diffs/` directory and `evaluated-commit.txt` when
+present) and the commit that run evaluated. For `pull_request` runs that is
+GitHub's merge commit (`git rev-parse HEAD` in the runner checkout), not the PR
+head; for nightly runs it is the commit the run checked out. Newer artifacts
+record it in `evaluated-commit.txt`, and the Checkout step log also prints it
+after `git log -1 --format=%H`. Fetch it first:
+
+```bash
+git fetch origin <40-character-evaluated-commit-sha>
+node evals/large-systems/replay-ci.mjs /path/to/results.jsonl <40-character-evaluated-commit-sha>
+```
+
+When `evaluated-commit.txt` sits next to `results.jsonl`, replay verifies that
+it contains the exact 40-character SHA passed on the command line and fails on
+any mismatch. Replay hydrates the saved workspace diffs, reads the original
+fixture bytes and the structural contract (`incident-contract.mjs`) from that
+commit, then reproduces workspace relocation without modifying captured events.
+It skips records from other skills (requiring `evalFilePath` under
+`skills/aspire-monitoring/evals/` and `evalName` starting with
+`aspire-monitoring` when present) and non-`mon-large-*` stimuli, while failing on
+unknown `mon-large-*` monitoring incidents. Each trial is identified by
+`(evalFilePath, evalName, variant, model, caseName, trialIndex)` with missing
+`trialIndex` normalized to `0`, so multi-model and multi-variant runs remain
+distinct while mixed omitted/`0` duplicates fail. It replays every successful
+captured trial, reports errored or skipped trials as not replayed, requires all
+`0..totalTrials-1` trials to be present whenever `totalTrials` is recorded
+(failing on missing nightly trials), and exits nonzero unless every incident in
+`incidentCases` has at least one successful trial per `(variant, model)` run. It
+compares each replayed structural verdict, and for contract assertion rejections
+the first line of the reason, with that trial's recorded `large-<case>-contract`
+program verdict. Other rejections, such as unparseable output whose `JSON.parse`
+wording varies by Node version, must still agree but their reasons are not
+compared. It exits nonzero on any disagreement, duplicate trial, or errored
+recorded grade. It is not an agent run or a semantic-judge rerun.
+
 For local model-backed qualification, verify the recorded skill activation
 path/content actually belongs to the evaluated canonical skill. An app-hosted
 Windows runtime can resolve user-installed skills instead of the staged skill;

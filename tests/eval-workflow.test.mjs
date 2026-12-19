@@ -510,6 +510,110 @@ test("skill lint uses the evaluation workflows' pinned Vally version", () => {
   assert.match(script, /vally --version/);
 });
 
+for (const [name, expectedReplayCondition] of [
+  ["skill-eval.yml", "${{ !cancelled() && steps.redact.outcome == 'success' && (steps.changed.outputs.run_full == 'true' || contains(format(' {0} ', steps.changed.outputs.matched), ' aspire-monitoring ')) }}"],
+  ["skill-eval-nightly.yml", "${{ !cancelled() && steps.redact.outcome == 'success' }}"]
+]) {
+  test(`${name}: records evaluated commit before redaction and replays large-system verdicts after upload`, () => {
+    const workflow = readWorkflow(name);
+    const steps = workflow.split(/^      - name: /m).slice(1);
+    const check = steps.find(step => step.startsWith("Check evaluation infrastructure"));
+    const record = steps.find(step => step.startsWith("Record evaluated commit"));
+    const redact = steps.find(step => step.startsWith("Redact evaluation artifacts"));
+    const upload = steps.find(step => step.startsWith("Upload trajectories"));
+    const replay = steps.find(step => step.startsWith("Replay large-system structural verdicts"));
+    assert.ok(record);
+    assert.ok(replay);
+    assert.ok(record.includes(`if: ${infrastructureConditions[name]}`));
+    assert.ok(replay.includes(`if: ${expectedReplayCondition}`));
+    assert.ok(steps.indexOf(check) < steps.indexOf(record));
+    assert.ok(steps.indexOf(record) < steps.indexOf(redact));
+    assert.ok(steps.indexOf(upload) < steps.indexOf(replay));
+    assert.doesNotMatch(record, /env:|TOKEN|continue-on-error|\|\| true/);
+    assert.doesNotMatch(replay, /env:|TOKEN|continue-on-error|\|\| true/);
+  });
+
+  test(`${name}: record evaluated commit step writes evaluated-commit.txt next to results.jsonl`, t => {
+    const root = mkdtempSync(join(tmpdir(), "aspire-ci-record-sha-"));
+    t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+    const runDir = join(root, "results", "aspire-monitoring", "2026-01-01T00-00-00");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "results.jsonl"), "");
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const script = getStepRun(readWorkflow(name), "Record evaluated commit");
+    const result = runBash(`git() { printf '%s\\n' '${sha}'; }\n${script}`, root);
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(join(root, "results", "evaluated-commit.txt"), "utf8").trim(), sha);
+    assert.equal(readFileSync(join(runDir, "evaluated-commit.txt"), "utf8").trim(), sha);
+  });
+
+  test(`${name}: replay step invokes replay-ci.mjs with the checked-out commit and fails closed when results are missing`, t => {
+    const root = mkdtempSync(join(tmpdir(), "aspire-ci-replay-step-"));
+    t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+    const sha = "abcdef0123456789abcdef0123456789abcdef01";
+    const isPrGate = name === "skill-eval.yml";
+    const rawScript = getStepRun(readWorkflow(name), "Replay large-system structural verdicts");
+
+    // Missing results directory fails closed.
+    const scopedScript = rawScript.replaceAll("${{ steps.changed.outputs.run_full }}", "false");
+    const missingDir = runBash(`git() { printf '%s\\n' '${sha}'; }\n${scopedScript}`, root);
+    assert.ifError(missingDir.error);
+    assert.notEqual(missingDir.status, 0);
+    assert.match(missingDir.stderr, /Missing results directory/);
+
+    // Scoped run (for PR gate) or full run (for nightly) passes the exact results.jsonl and HEAD SHA.
+    const runDir = isPrGate
+      ? join(root, "results", "aspire-monitoring", "2026-01-01T00-00-00")
+      : join(root, "results", "2026-01-01T00-00-00");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "results.jsonl"), "");
+    mkdirSync(join(root, "evals", "large-systems"), { recursive: true });
+    writeFileSync(join(root, "evals", "large-systems", "replay-ci.mjs"),
+      'console.log(JSON.stringify(process.argv.slice(2)));\n');
+
+    const okRun = runBash(`git() { printf '%s\\n' '${sha}'; }\n${scopedScript}`, root);
+    assert.ifError(okRun.error);
+    assert.equal(okRun.status, 0, okRun.stderr);
+    const args = JSON.parse(okRun.stdout.trim());
+    assert.equal(args[1], sha);
+    assert.ok(args[0].replaceAll("\\", "/").endsWith("/results.jsonl"), args[0]);
+
+    // Multiple results.jsonl files fail closed instead of picking an arbitrary one.
+    const secondDir = isPrGate
+      ? join(root, "results", "aspire-monitoring", "2026-01-01T01-00-00")
+      : join(root, "results", "2026-01-01T01-00-00");
+    mkdirSync(secondDir, { recursive: true });
+    writeFileSync(join(secondDir, "results.jsonl"), "");
+    const multiRun = runBash(`git() { printf '%s\\n' '${sha}'; }\n${scopedScript}`, root);
+    assert.ifError(multiRun.error);
+    assert.notEqual(multiRun.status, 0);
+    assert.match(multiRun.stderr, /Expected exactly one results\.jsonl/);
+
+    // For PR gate, run_full=true inspects ./results directly.
+    if (isPrGate) {
+      rmSync(join(root, "results"), { recursive: true, force: true });
+      const fullRunDir = join(root, "results", "2026-01-01T00-00-00");
+      mkdirSync(fullRunDir, { recursive: true });
+      writeFileSync(join(fullRunDir, "results.jsonl"), "");
+      const fullScript = rawScript.replaceAll("${{ steps.changed.outputs.run_full }}", "true");
+      const fullRun = runBash(`git() { printf '%s\\n' '${sha}'; }\n${fullScript}`, root);
+      assert.ifError(fullRun.error);
+      assert.equal(fullRun.status, 0, fullRun.stderr);
+      const fullArgs = JSON.parse(fullRun.stdout.trim());
+      assert.equal(fullArgs[0].replaceAll("\\", "/"), "./results/2026-01-01T00-00-00/results.jsonl");
+      assert.equal(fullArgs[1], sha);
+    }
+  });
+}
+
+for (const path of ["evals/large-systems/replay-ci.mjs", "evals/large-systems/check-semantic-controls.mjs"]) {
+  test(`${path}: verification tooling changes select the monitoring evaluation`, t => {
+    assert.equal(runChangedSpecSelection(t, [path], ["aspire-monitoring/evals/eval.yaml"]),
+      "run_full=false\nhas_specs=true\nmatched=aspire-monitoring\nexpected_runs=aspire-monitoring\n");
+  });
+}
+
 for (const [name, specs, expectedStatus] of [
   ["continues after the first failure", ["a-fail/evals/eval.yaml", "b-pass/evals/eval.yaml"], 1],
   ["reports every failure", ["a-fail/evals/eval.yaml", "b-pass/evals/eval.yaml", "c-fail/evals/eval.yaml"], 1],

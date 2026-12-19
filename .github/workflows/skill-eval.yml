@@ -241,6 +241,18 @@ jobs:
           read -r -a expected_run_args <<< "$expected_runs"
           node scripts/check-eval-results.mjs ./results "${expected_run_args[@]}"
 
+      - name: Record evaluated commit
+        if: ${{ !cancelled() && (steps.changed.outputs.run_full == 'true' || steps.changed.outputs.has_specs == 'true') }}
+        run: |
+          set -euo pipefail
+          evaluated_commit="$(git rev-parse HEAD)"
+          if [ -d ./results ]; then
+            printf '%s\n' "$evaluated_commit" > ./results/evaluated-commit.txt
+            while IFS= read -r -d '' results_file; do
+              printf '%s\n' "$evaluated_commit" > "$(dirname "$results_file")/evaluated-commit.txt"
+            done < <(find ./results -type f -name results.jsonl -print0)
+          fi
+
       - name: Redact evaluation artifacts
         id: redact
         if: ${{ !cancelled() && (steps.changed.outputs.run_full == 'true' || steps.changed.outputs.has_specs == 'true') }}
@@ -255,3 +267,27 @@ jobs:
           name: eval-results-ci-gate
           path: ./results/
           if-no-files-found: warn
+
+      - name: Replay large-system structural verdicts
+        if: ${{ !cancelled() && steps.redact.outcome == 'success' && (steps.changed.outputs.run_full == 'true' || contains(format(' {0} ', steps.changed.outputs.matched), ' aspire-monitoring ')) }}
+        run: |
+          set -euo pipefail
+          evaluated_commit="$(git rev-parse HEAD)"
+          if [ "${{ steps.changed.outputs.run_full }}" = "true" ]; then
+            results_root="./results"
+          else
+            results_root="./results/aspire-monitoring"
+          fi
+          if [ ! -d "$results_root" ]; then
+            echo "::error::Missing results directory for large-system replay: $results_root" >&2
+            exit 1
+          fi
+          results_files=()
+          while IFS= read -r -d '' results_file; do
+            results_files+=("$results_file")
+          done < <(find "$results_root" -type f -name results.jsonl -print0)
+          if [ "${#results_files[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one results.jsonl under $results_root for large-system replay, found ${#results_files[@]}" >&2
+            exit 1
+          fi
+          node evals/large-systems/replay-ci.mjs "${results_files[0]}" "$evaluated_commit"

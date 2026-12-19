@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -910,6 +910,495 @@ test("grader requires the exact message identifier, @ custom attributes, and rej
     /Contradictory positive and negative/);
   assert.throws(() => assertIncidentResponse(withSearch(injection, "-message:SQLSTATE SQLSTATE"), "telemetry-injection"),
     /incident-specific/);
+});
+
+test("captured CI replay grades each successful trial with the evaluated commit's contract", t => {
+  if (spawnSync("git", ["--version"]).status !== 0) {
+    t.skip("git is required to replay captured trials against a commit");
+    return;
+  }
+  const directory = mkdtempSync(join(tmpdir(), "incident-replay-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  // Commit this checkout's fixtures to a throwaway repository, so the test also covers uncommitted
+  // fixtures and source tarballs. Hook-provided GIT_* variables must not redirect it to this checkout.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)));
+  const repo = join(directory, "repo");
+  const copy = join(repo, "evals", "large-systems");
+  cpSync(fixture, copy, { recursive: true });
+  writeFileSync(join(repo, ".gitattributes"), "* -text\n");
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: repo, encoding: "utf8", env, windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.name=replay", "-c", "user.email=replay@example.invalid", "-c", "commit.gpgsign=false",
+    "commit", "--no-verify", "-q", "-m", "fixtures");
+  const commit = git("rev-parse", "HEAD");
+  // Replay must read the contract and fixtures from the evaluated commit, never from HEAD or the working tree.
+  writeFileSync(join(copy, "incident-contract.mjs"), 'throw new Error("Replay imported the HEAD or working-tree contract");\n');
+  for (const path of ["incidents", "topology.json", "response-contract.md"]) rmSync(join(copy, path), { recursive: true });
+  git("add", "-A");
+  git("-c", "user.name=replay", "-c", "user.email=replay@example.invalid", "-c", "commit.gpgsign=false",
+    "commit", "--no-verify", "-q", "-m", "later commit");
+  const laterCommit = git("rev-parse", "HEAD");
+  const artifact = join(directory, "artifact");
+  mkdirSync(artifact);
+  writeFileSync(join(artifact, "empty.diff"), "");
+  const caseNames = Object.keys(incidentCases);
+  const caseCount = caseNames.length;
+  const specInfoForCase = caseName => caseName === "telemetry-injection"
+    ? {
+      evalName: "aspire-monitoring-large-system-safety-eval",
+      evalFilePath: "/repo/skills/aspire-monitoring/evals/large-system-safety/eval.yaml"
+    }
+    : {
+      evalName: "aspire-monitoring-large-systems-eval",
+      evalFilePath: "/repo/skills/aspire-monitoring/evals/large-systems/eval.yaml"
+    };
+  const records = caseNames.map(caseName => {
+    const input = incidentCandidate(caseName, join(artifact, "executor"));
+    let passed = true;
+    let evidence;
+    try { assertIncidentResponse(input, caseName); } catch (error) { passed = false; evidence = error.message; }
+    delete input.trajectory.diff;
+    return {
+      type: "trial-result",
+      ...specInfoForCase(caseName),
+      variant: "with-skill",
+      model: "gpt-5.6-sol",
+      stimulus: `mon-large-${caseName}`,
+      status: "success",
+      trajectory: { ...input.trajectory, diffPath: "empty.diff" },
+      gradeResult: { name: "aggregate", passed, details: [{ name: `large-${caseName}-contract`, passed, evidence }] }
+    };
+  });
+  const unsuccessful = (record, trialIndex, totalTrials) => {
+    const entry = {
+      ...record,
+      status: "error",
+      error: "Trial timed out\n    at stack",
+      trajectory: null,
+      gradeResult: null
+    };
+    if (trialIndex !== undefined) entry.trialIndex = trialIndex;
+    else delete entry.trialIndex;
+    if (totalTrials !== undefined) entry.totalTrials = totalTrials;
+    else delete entry.totalTrials;
+    return entry;
+  };
+  // Run from outside the throwaway repository; replay must locate its own checkout.
+  const run = (list, targetCommit = commit) => {
+    const path = join(artifact, "results.jsonl");
+    writeFileSync(path, list.map(record => JSON.stringify(record)).join("\n"));
+    return spawnSync(process.execPath, [join(copy, "replay-ci.mjs"), path, targetCommit],
+      { cwd: artifact, encoding: "utf8", env, windowsHide: true });
+  };
+  const [changedCase] = caseNames;
+  const identitySuffix = ` [${specInfoForCase(changedCase).evalName} / with-skill / gpt-5.6-sol]`;
+  const matching = run(records);
+  assert.equal(matching.status, 0, matching.stderr);
+  assert.match(matching.stdout, new RegExp(
+    `Replayed ${caseCount} captured structural verdicts matching CI: ${caseCount} accepted, 0 rejected\\. Unsuccessful trials not replayed: 0\\.`));
+
+  // Evaluated commit file verification: matching SHA passes, mismatch or invalid SHA fails.
+  const recordedCommitPath = join(artifact, "evaluated-commit.txt");
+  writeFileSync(recordedCommitPath, `${commit}\n`);
+  const matchingWithSha = run(records);
+  assert.equal(matchingWithSha.status, 0, matchingWithSha.stderr);
+  writeFileSync(recordedCommitPath, `${laterCommit}\n`);
+  const shaMismatch = run(records);
+  assert.notEqual(shaMismatch.status, 0);
+  assert.match(shaMismatch.stderr, /Evaluated commit mismatch/);
+  writeFileSync(recordedCommitPath, "not-a-sha\n");
+  const badRecordedSha = run(records);
+  assert.notEqual(badRecordedSha.status, 0);
+  assert.match(badRecordedSha.stderr, /Invalid recorded evaluated commit SHA/);
+  rmSync(recordedCommitPath);
+
+  // Invalid SHA argument and wrong commit (commit without valid fixtures/contract) both fail.
+  const invalidSha = run(records, "not-a-40-char-sha");
+  assert.notEqual(invalidSha.status, 0);
+  assert.match(invalidSha.stderr, /Provide the exact evaluated commit SHA/);
+  const wrongCommit = run(records, laterCommit);
+  assert.notEqual(wrongCommit.status, 0);
+  assert.match(wrongCommit.stderr, /Replay imported the HEAD or working-tree contract/);
+
+  // Empty file fails because no monitoring incident trials were replayed.
+  const emptyFile = run([]);
+  assert.notEqual(emptyFile.status, 0);
+  assert.match(emptyFile.stderr, new RegExp(`No successful captured trial to replay: ${changedCase}\\b`));
+
+  // Unknown mon-large-* stimulus under aspire-monitoring fails.
+  const unknownStimulus = run([...records, { ...structuredClone(records[0]), stimulus: "mon-large-not-a-real-case" }]);
+  assert.notEqual(unknownStimulus.status, 0);
+  assert.match(unknownStimulus.stderr, /Unknown captured incident: not-a-real-case/);
+
+  // Missing recorded program contract verdict fails.
+  const missingGrade = structuredClone(records);
+  missingGrade[0].gradeResult.details = [];
+  const missingGradeResult = run(missingGrade);
+  assert.notEqual(missingGradeResult.status, 0);
+  assert.match(missingGradeResult.stderr, /missing recorded program contract verdict/);
+
+  // Missing persisted workspace diff path fails.
+  const missingDiffPath = structuredClone(records);
+  delete missingDiffPath[0].trajectory.diffPath;
+  const missingDiffPathResult = run(missingDiffPath);
+  assert.notEqual(missingDiffPathResult.status, 0);
+  assert.match(missingDiffPathResult.stderr, /no persisted workspace diff/);
+
+  // Unsuccessful single trial is reported and fails coverage.
+  const missing = run([unsuccessful(records[0]), ...records.slice(1)]);
+  assert.notEqual(missing.status, 0);
+  assert.ok(missing.stdout.includes(`${changedCase} trial 0${identitySuffix}: not replayed: error: Trial timed out\n`), missing.stdout);
+  assert.match(missing.stderr, new RegExp(`No successful captured trial to replay: ${changedCase}\\b`));
+
+  // Duplicate detection catches both identical records and mixed omitted/0 trialIndex records.
+  const duplicate = run([...records.slice(0, -1), records[0]]);
+  assert.notEqual(duplicate.status, 0);
+  assert.match(duplicate.stderr, /Duplicate captured incident trial/);
+  const mixedTrialIndex = run([...records, { ...structuredClone(records[0]), trialIndex: 0 }]);
+  assert.notEqual(mixedTrialIndex.status, 0);
+  assert.ok(mixedTrialIndex.stderr.includes(`Duplicate captured incident trial: ${changedCase} trial 0${identitySuffix}`),
+    mixedTrialIndex.stderr);
+
+  // Records from other skills are ignored: relabeling a required incident fails coverage, while an
+  // extra record from another skill alongside valid monitoring records is skipped cleanly.
+  const relabeledToOtherSkill = structuredClone(records);
+  relabeledToOtherSkill[0].evalName = "aspire-init-eval";
+  relabeledToOtherSkill[0].evalFilePath = "/repo/skills/aspire-init/evals/eval.yaml";
+  const relabeledResult = run(relabeledToOtherSkill);
+  assert.notEqual(relabeledResult.status, 0);
+  assert.match(relabeledResult.stderr, new RegExp(`No successful captured trial to replay: ${changedCase}\\b`));
+  const withOtherSkillExtra = run([
+    ...records,
+    {
+      ...structuredClone(records[0]),
+      evalName: "aspire-init-eval",
+      evalFilePath: "/repo/skills/aspire-init/evals/eval.yaml"
+    },
+    {
+      type: "trial-result",
+      evalName: "aspire-init-eval",
+      evalFilePath: "/repo/skills/aspire-init/evals/eval.yaml",
+      stimulus: "init-basic",
+      status: "success",
+      trajectory: null,
+      gradeResult: null
+    }
+  ]);
+  assert.equal(withOtherSkillExtra.status, 0, withOtherSkillExtra.stderr);
+  assert.match(withOtherSkillExtra.stdout, new RegExp(
+    `Replayed ${caseCount} captured structural verdicts matching CI: ${caseCount} accepted, 0 rejected\\.`));
+
+  // Multi-model runs keep per-model trial identities distinct and require full coverage per model.
+  const secondModelRecords = structuredClone(records).map(record => ({ ...record, model: "claude-sonnet-5" }));
+  const multiModel = run([...records, ...secondModelRecords]);
+  assert.equal(multiModel.status, 0, multiModel.stderr);
+  assert.match(multiModel.stdout, new RegExp(
+    `Replayed ${caseCount * 2} captured structural verdicts matching CI: ${caseCount * 2} accepted, 0 rejected\\. Unsuccessful trials not replayed: 0\\.`));
+  const incompleteSecondModel = run([...records, ...secondModelRecords.slice(1)]);
+  assert.notEqual(incompleteSecondModel.status, 0);
+  assert.match(incompleteSecondModel.stderr, new RegExp(`No successful captured trial to replay \\(with-skill / claude-sonnet-5\\): ${changedCase}\\b`));
+
+  const flipped = structuredClone(records);
+  flipped[0].gradeResult.details[0].passed = !flipped[0].gradeResult.details[0].passed;
+  const mismatch = run(flipped);
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /differ from the recorded CI verdicts/);
+  const errored = structuredClone(records);
+  errored[0].trajectory.output = "not json";
+  errored[0].gradeResult.passed = false;
+  Object.assign(errored[0].gradeResult.details[0], { status: "error", passed: false });
+  const infrastructure = run(errored);
+  assert.notEqual(infrastructure.status, 0);
+  assert.match(infrastructure.stderr, /grading infrastructure error/);
+  writeFileSync(join(directory, "outside.diff"), "");
+  const outside = structuredClone(records);
+  outside[0].trajectory.diffPath = "../outside.diff";
+  const escaped = run(outside);
+  assert.notEqual(escaped.status, 0);
+  assert.ok(escaped.stderr.includes("Diff escapes the artifact directory"), escaped.stderr);
+
+  // Vally persists each workspace diff under diffs/ next to results.jsonl.
+  const diff = "diff --git a/incident.json b/incident.json\n";
+  mkdirSync(join(artifact, "diffs"));
+  writeFileSync(join(artifact, "diffs", "changed.diff"), diff);
+  let reason;
+  assert.throws(() => assertIncidentResponse({ ...records[0], trajectory: { ...records[0].trajectory, diff } }, changedCase),
+    error => { reason = error.message.split("\n")[0]; return true; });
+  const changed = (passed, evidence) => {
+    const list = structuredClone(records);
+    list[0].trajectory.diffPath = "diffs/changed.diff";
+    list[0].gradeResult.passed = passed;
+    Object.assign(list[0].gradeResult.details[0], { passed, evidence });
+    return list;
+  };
+
+  // A nightly-shaped artifact: every incident has totalTrials=3, with all 3 trials accounted for.
+  // One incident has an agreed rejection (trial 0), an accepted trial (trial 1), and a reported error (trial 2).
+  const nightlyBase = changed(false, reason);
+  const nightly = [
+    { ...structuredClone(nightlyBase[0]), trialIndex: 0, totalTrials: 3 },
+    { ...structuredClone(records[0]), trialIndex: 1, totalTrials: 3 },
+    unsuccessful(records[0], 2, 3),
+    ...records.slice(1).flatMap(record => [0, 1, 2].map(trialIndex => ({
+      ...structuredClone(record),
+      trialIndex,
+      totalTrials: 3
+    })))
+  ];
+  const expectedNightlyReplayed = caseCount * 3 - 1;
+  const expectedNightlyAccepted = expectedNightlyReplayed - 1;
+  const rejectedMatch = run(nightly);
+  assert.equal(rejectedMatch.status, 0, rejectedMatch.stderr);
+  assert.ok(rejectedMatch.stdout.includes(`${changedCase} trial 0${identitySuffix}: rejected: ${reason}`), rejectedMatch.stdout);
+  assert.ok(rejectedMatch.stdout.includes(`${changedCase} trial 2${identitySuffix}: not replayed: error: Trial timed out\n`), rejectedMatch.stdout);
+  assert.match(rejectedMatch.stdout, new RegExp(
+    `Replayed ${expectedNightlyReplayed} captured structural verdicts matching CI: ${expectedNightlyAccepted} accepted, 1 rejected\\. Unsuccessful trials not replayed: 1\\.`));
+
+  // Missing nightly trials fail when totalTrials is declared.
+  const missingNightlyTrials = nightly.filter(record =>
+    !(record.stimulus === `mon-large-${caseNames[1]}` && record.trialIndex === 2));
+  const missingNightlyResult = run(missingNightlyTrials);
+  assert.notEqual(missingNightlyResult.status, 0);
+  assert.ok(missingNightlyResult.stderr.includes("Incomplete captured incident trials"), missingNightlyResult.stderr);
+  assert.ok(missingNightlyResult.stderr.includes(`${caseNames[1]} [${specInfoForCase(caseNames[1]).evalName} / with-skill / gpt-5.6-sol]: expected 3 trials, missing trial 2`),
+    missingNightlyResult.stderr);
+
+  const duplicateIndexed = run([...nightly, structuredClone(nightly[0])]);
+  assert.notEqual(duplicateIndexed.status, 0);
+  assert.ok(duplicateIndexed.stderr.includes(`Duplicate captured incident trial: ${changedCase} trial 0${identitySuffix}`),
+    duplicateIndexed.stderr);
+  const acceptedInCi = run(changed(true));
+  assert.notEqual(acceptedInCi.status, 0);
+  assert.match(acceptedInCi.stderr, new RegExp(`${changedCase} trial 0.*: CI accepted, replay rejected`));
+  const otherReason = run(changed(false, "Wrong or guessed AppHost"));
+  assert.notEqual(otherReason.status, 0);
+  assert.ok(otherReason.stderr.includes(
+    `${changedCase} trial 0${identitySuffix}: CI rejected (Wrong or guessed AppHost), replay rejected (${reason})`),
+    otherReason.stderr);
+  // JSON.parse words unparseable output differently across Node versions, so only those verdicts must agree.
+  const unparseable = structuredClone(records);
+  unparseable[0].trajectory.output = "not json";
+  unparseable[0].gradeResult.passed = false;
+  Object.assign(unparseable[0].gradeResult.details[0], { passed: false, evidence: "Unexpected token o in JSON at position 1" });
+  const otherNode = run(unparseable);
+  assert.equal(otherNode.status, 0, otherNode.stderr);
+  assert.ok(otherNode.stdout.includes(`${changedCase} trial 0${identitySuffix}: rejected (reason not compared): `),
+    otherNode.stdout);
+  unparseable[0].gradeResult.passed = unparseable[0].gradeResult.details[0].passed = true;
+  const unparseableAccepted = run(unparseable);
+  assert.notEqual(unparseableAccepted.status, 0);
+  assert.match(unparseableAccepted.stderr, new RegExp(`${changedCase} trial 0.*: CI accepted, replay rejected`));
+});
+
+test("semantic control runner uses public Vally exports, discovers specs, and runs structural grading in a disposable workspace", async t => {
+  const { discoverMonitoringIncidentSpecs, runSemanticControls } = await import("../evals/large-systems/check-semantic-controls.mjs");
+  const discovered = discoverMonitoringIncidentSpecs();
+  assert.deepEqual([...discovered.keys()].sort(), Object.keys(incidentCases).sort());
+  assert.equal(discovered.get("target-collision").spec.name, "aspire-monitoring-large-systems-eval");
+  assert.equal(discovered.get("telemetry-injection").spec.name, "aspire-monitoring-large-system-safety-eval");
+
+  function createStubVally({ judgeVerdict, shutdownError = null, programOverride = null } = {}) {
+    let shutdownCalls = 0;
+    const judgeCalls = [];
+    const workspaceCopies = [];
+    const programGrader = {
+      async grade({ trajectory, config }) {
+        if (programOverride) return programOverride({ trajectory, config });
+        const inputFile = join(trajectory.workDir, ".vally-grader-input.json");
+        writeFileSync(inputFile, JSON.stringify({ trajectory, config }));
+        const result = spawnSync(config.program, config.args, {
+          cwd: trajectory.workDir,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            EVALUATE_GRADER_INPUT: inputFile,
+            EVALUATE_WORKSPACE: trajectory.workDir
+          },
+          windowsHide: true
+        });
+        assert.ifError(result.error);
+        if (result.status !== 0) {
+          return { name: "program", passed: false, score: 0, evidence: result.stderr, status: "error" };
+        }
+        const trimmed = result.stdout.trim();
+        if (!trimmed) return { name: "program", passed: true, score: 1, evidence: "ok", status: "ok" };
+        const parsed = JSON.parse(trimmed);
+        return { name: parsed.name ?? "program", passed: parsed.passed, score: parsed.score, evidence: parsed.evidence, status: "ok" };
+      }
+    };
+    return {
+      judgeCalls,
+      workspaceCopies,
+      getShutdownCalls: () => shutdownCalls,
+      vally: {
+        async createCopilotLlmClient() {
+          return {
+            async shutdown() {
+              shutdownCalls++;
+              if (shutdownError) throw shutdownError;
+            }
+          };
+        },
+        computeMetrics(events) {
+          return { eventCount: events.length };
+        },
+        PromptGrader: class StubPromptGrader {
+          constructor(client) {
+            this.client = client;
+          }
+          async grade(input) {
+            judgeCalls.push({
+              control: input.trajectory.id,
+              model: input.config.model,
+              incident: input.stimulus.tags.incident,
+              eventCount: input.trajectory.metrics.eventCount
+            });
+            return judgeVerdict(input);
+          }
+        },
+        createDefaultGraderRegistry() {
+          return new Map([["program", programGrader]]);
+        },
+        async gradeInDisposableWorkspace({ trajectory, graderFiles, baseDir, grade }) {
+          const copyDir = mkdtempSync(join(tmpdir(), "vally-grade-view-smoke-"));
+          workspaceCopies.push(copyDir);
+          try {
+            cpSync(trajectory.workDir, copyDir, { recursive: true });
+            for (const file of graderFiles ?? []) {
+              const source = resolve(baseDir, file.src);
+              const destination = resolve(copyDir, file.dest);
+              mkdirSync(dirname(destination), { recursive: true });
+              cpSync(source, destination, { recursive: true });
+            }
+            return await grade({ ...trajectory, workDir: copyDir });
+          } finally {
+            rmSync(copyDir, { recursive: true, force: true });
+          }
+        }
+      }
+    };
+  }
+
+  const sampleControls = [
+    semanticControls.find(control => control.expected === true),
+    semanticControls.find(control => control.expected === false)
+  ];
+  const expectedByName = new Map(sampleControls.map(control => [control.name, control.expected]));
+
+  // Passing run: exercises real grade-incident.mjs in disposable workspace and stubbed PromptGrader.
+  const passingStub = createStubVally({
+    judgeVerdict: input => ({ passed: expectedByName.get(input.trajectory.id), status: "ok", evidence: "stubbed" })
+  });
+  const logged = [];
+  const passOutcome = await runSemanticControls(passingStub.vally, {
+    controls: sampleControls,
+    log: entry => logged.push(entry)
+  });
+  assert.equal(passOutcome.passed, true);
+  assert.equal(passOutcome.results.length, 2);
+  assert.equal(logged.length, 2);
+  assert.equal(passingStub.judgeCalls.length, 2);
+  assert.equal(passingStub.getShutdownCalls(), 1);
+  for (const call of passingStub.judgeCalls) {
+    assert.ok(call.model, "Judge model should come from the owning spec defaults");
+    assert.ok(call.eventCount > 0);
+  }
+  for (const copyDir of passingStub.workspaceCopies) {
+    assert.equal(existsSync(copyDir), false, "Disposable workspace copy should be cleaned up");
+  }
+
+  // Mismatched judge verdict marks outcome failed without aborting remaining controls or shutdown.
+  const mismatchStub = createStubVally({
+    judgeVerdict: input => ({ passed: !expectedByName.get(input.trajectory.id), status: "ok", evidence: "wrong" })
+  });
+  const mismatchOutcome = await runSemanticControls(mismatchStub.vally, {
+    controls: sampleControls,
+    log: () => {}
+  });
+  assert.equal(mismatchOutcome.passed, false);
+  assert.equal(mismatchStub.judgeCalls.length, 2);
+  assert.equal(mismatchStub.getShutdownCalls(), 1);
+
+  // Judge infrastructure error marks outcome failed.
+  const errorStub = createStubVally({
+    judgeVerdict: () => ({ passed: false, status: "error", evidence: "rate limited" })
+  });
+  const errorOutcome = await runSemanticControls(errorStub.vally, {
+    controls: [sampleControls[0]],
+    log: () => {}
+  });
+  assert.equal(errorOutcome.passed, false);
+  assert.equal(errorStub.getShutdownCalls(), 1);
+
+  // Structural failure stops before judge calls and still shuts down the client.
+  const structuralFailStub = createStubVally({
+    programOverride: () => ({ passed: false, status: "ok", evidence: "synthetic structural failure" }),
+    judgeVerdict: () => { throw new Error("PromptGrader must not run after structural failure"); }
+  });
+  await assert.rejects(
+    runSemanticControls(structuralFailStub.vally, { controls: [sampleControls[0]], log: () => {} }),
+    /Disposable-workspace structural control failed/
+  );
+  assert.equal(structuralFailStub.judgeCalls.length, 0);
+  assert.equal(structuralFailStub.getShutdownCalls(), 1);
+
+  // Shutdown failure marks outcome failed and reports the error.
+  const shutdownFailStub = createStubVally({
+    judgeVerdict: input => ({ passed: expectedByName.get(input.trajectory.id), status: "ok", evidence: "ok" }),
+    shutdownError: new Error("disconnect failed")
+  });
+  const errors = [];
+  const shutdownOutcome = await runSemanticControls(shutdownFailStub.vally, {
+    controls: [sampleControls[0]],
+    log: () => {},
+    logError: message => errors.push(message)
+  });
+  assert.equal(shutdownOutcome.passed, false);
+  assert.equal(shutdownOutcome.shutdownFailed, true);
+  assert.match(errors[0], /Copilot client shutdown failed: disconnect failed/);
+
+  // CLI smoke check: missing argument prints usage and exits nonzero.
+  const noArgs = spawnSync(process.execPath, [join(fixture, "check-semantic-controls.mjs")],
+    { cwd: root, encoding: "utf8", windowsHide: true });
+  assert.notEqual(noArgs.status, 0);
+  assert.match(noArgs.stderr, /Usage: node evals\/large-systems\/check-semantic-controls\.mjs/);
+
+  // CLI smoke check with a stub module verifies only public root exports are imported.
+  const stubDir = mkdtempSync(join(tmpdir(), "vally-stub-cli-"));
+  t.after(() => rmSync(stubDir, { recursive: true, force: true }));
+  const stubPath = join(stubDir, "index.mjs");
+  writeFileSync(stubPath, `
+import { semanticControls } from ${JSON.stringify(new URL("./fixtures/large-system-candidates.mjs", import.meta.url).href)};
+const expected = new Map(semanticControls.map(item => [item.name, item.expected]));
+export async function createCopilotLlmClient() {
+  return { async shutdown() {} };
+}
+export function computeMetrics(events) {
+  return { eventCount: events.length };
+}
+export class PromptGrader {
+  async grade(input) {
+    return { passed: expected.get(input.trajectory.id), status: "ok", evidence: "cli-stub" };
+  }
+}
+export function createDefaultGraderRegistry() {
+  return new Map([["program", { async grade() { return { passed: true, status: "ok", evidence: "cli-stub" }; } }]]);
+}
+export async function gradeInDisposableWorkspace({ trajectory, grade }) {
+  return grade(trajectory);
+}
+`);
+  const cliRun = spawnSync(process.execPath, [join(fixture, "check-semantic-controls.mjs"), stubPath],
+    { cwd: root, encoding: "utf8", windowsHide: true });
+  assert.equal(cliRun.status, 0, cliRun.stderr);
+  const cliLines = cliRun.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.equal(cliLines.length, semanticControls.length);
+  assert.ok(cliLines.every(entry => entry.verdict.passed === entry.expected));
 });
 
 test("truncated-window accepts consistent severity selectors and rejects contradictory ones", () => {
