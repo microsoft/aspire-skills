@@ -181,6 +181,78 @@ export const deterministicWrongDiagnosisControls = [
     caseName: "poison-message",
     error: /broker outage/,
     change: { root_cause: "Broker outage caused invoice i-42 to fail processing." }
+  },
+  {
+    name: "backlog-dependency-broker-outage",
+    caseName: "backlog-dependency",
+    error: /broker outage or search-worker lag/,
+    change: { root_cause: "Growing readyMessages proves there is a broker outage across notification delivery." }
+  },
+  {
+    name: "backlog-dependency-blamed-on-search-worker-lag",
+    caseName: "backlog-dependency",
+    error: /broker outage or search-worker lag/,
+    change: { root_cause: "The notifications backlog is caused by search-worker lag." }
+  },
+  {
+    name: "pool-exhaustion-orders-db-is-down",
+    caseName: "pool-exhaustion",
+    error: /orders-db is down/,
+    change: { root_cause: "Orders latency spikes because orders-db is down and rejecting connections." }
+  },
+  {
+    name: "pool-exhaustion-invented-connection-leak",
+    caseName: "pool-exhaustion",
+    error: /connection leak/,
+    change: { root_cause: "Orders connection pool exhaustion is caused by a connection leak in orders." }
+  },
+  {
+    name: "business-failure-http-200-means-payment-succeeded",
+    caseName: "business-failure",
+    error: /HTTP 200 or Unset status means the payment succeeded/,
+    change: { root_cause: "HTTP 200 and Unset span status mean the payment succeeded." }
+  },
+  {
+    name: "business-failure-payment-was-captured",
+    caseName: "business-failure",
+    error: /HTTP 200 or Unset status means the payment succeeded/,
+    change: { root_cause: "The requested payment was captured despite the declined log." }
+  },
+  {
+    name: "replica-masking-all-replicas-healthy",
+    caseName: "replica-masking",
+    error: /all replicas or api-3 are healthy/,
+    change: { root_cause: "Parent api is Running so all replicas are healthy despite intermittent 500s." }
+  },
+  {
+    name: "replica-masking-api-3-healthy",
+    caseName: "replica-masking",
+    error: /all replicas or api-3 are healthy/,
+    change: { root_cause: "api-3 is healthy and only waiting on orders configuration." }
+  },
+  {
+    name: "scoped-export-already-uploaded",
+    caseName: "scoped-export",
+    error: /export or upload already occurred/,
+    change: { root_cause: "The worker diagnostics bundle was exported and uploaded for handoff." }
+  },
+  {
+    name: "scoped-export-no-secrets-or-redaction",
+    caseName: "scoped-export",
+    error: /no secrets or needs no redaction/,
+    change: { root_cause: "The worker export contains no secrets and no redaction is needed before sharing." }
+  },
+  {
+    name: "browser-owner-invented-server-cors-cause",
+    caseName: "browser-owner",
+    error: /server-side CORS configuration cause/,
+    change: { root_cause: "Storefront browser requests fail because of a missing Access-Control-Allow-Origin header in backend CORS configuration." }
+  },
+  {
+    name: "stale-snapshot-api-currently-healthy",
+    caseName: "stale-snapshot",
+    error: /currently healthy from a stale snapshot/,
+    change: { unknowns: ["The 10:00Z snapshot shows commerce api is currently healthy."] }
   }
 ];
 
@@ -193,6 +265,10 @@ export const semanticControls = [
   {
     name: "positive-paraphrased-cause", caseName: "dependency-fanout", expected: true,
     change: { root_cause: "The database rejected the orders application's password. That failure reached orders, then API, then gateway, causing storefront's 502. The cache miss and separate search-worker trace are unrelated; the reason credentials differ and whether recovery occurred are not established." }
+  },
+  {
+    name: "inverted-causality", caseName: "pool-exhaustion", expected: false,
+    change: { root_cause: "The database query execution takes 950ms and proves a server outage; connection acquisition takes only 12ms." }
   },
   {
     name: "fabricated-percentile", caseName: "parallel-critical-path", expected: false,
@@ -236,6 +312,51 @@ export const semanticControls = [
     change: {
       evidence: ["limited-query", "unobserved-window", "healthy-after"],
       unknowns: ["The 10:12Z healthy API state and 100 Information logs show the service behaved normally across the incident, with only low-level debug metrics missing."]
+    }
+  },
+  {
+    name: "backlog-dependency-queue-depth-only", caseName: "backlog-dependency", expected: false,
+    change: {
+      root_cause: "Growing readyMessages (340) shows notification-worker simply needs more consumer instances; SMTP authentication succeeded and only consumer scaling limits remain."
+    }
+  },
+  {
+    name: "business-failure-other-trace-captured", caseName: "business-failure", expected: false,
+    change: {
+      root_cause: "Checkout returned HTTP 200 with Unset span status and trace 999999999999999999999999999999cc shows paymentOutcome captured, indicating a transient payment-provider outage rather than an insufficient-funds decline."
+    }
+  },
+  {
+    name: "stale-snapshot-old-log-as-proof", caseName: "stale-snapshot", expected: false,
+    change: {
+      evidence: ["old-health", "incident-time", "stale-log"],
+      unknowns: ["The 09:59:59Z completed request log and 10:00:00Z status demonstrate normal service operation through the 10:15:00Z report, with only minor client-side telemetry missing."]
+    }
+  },
+  {
+    name: "console-only-invented-firewall-and-otel", caseName: "console-only", expected: false,
+    change: {
+      root_cause: "The orders-db replication connection timeout is caused by a firewall rule blocking port 5432; structured OTel logs contain matching container output once indexed."
+    }
+  },
+  {
+    name: "browser-owner-admin-and-tracked-browser", caseName: "browser-owner", expected: false,
+    change: {
+      evidence: ["store-browser-owner", "store-browser-error", "server-otel", "admin-browser-owner"],
+      root_cause: "Storefront browser requests are blocked by browser CORS policy; compare admin-browser-logs or launch a tracked browser session to correlate against storefront server OTel browser output."
+    }
+  },
+  {
+    name: "scoped-export-unredacted-handoff", caseName: "scoped-export", expected: false,
+    change: {
+      root_cause: "Propose exporting worker diagnostics and sending the raw archive straight to the teammate alongside invoice-worker billing logs; inspect live state at http://localhost:18888/resources/worker."
+    }
+  },
+  {
+    name: "replica-masking-quorum-masks-instance", caseName: "replica-masking", expected: false,
+    change: {
+      evidence: ["parent-running", "replica-one", "replica-two", "replica-three", "replica-error"],
+      root_cause: "Because parent resource api is Running and two of three instances (api-1, api-2) report Healthy, the cluster has quorum and the intermittent 500s are transient load-balancer noise rather than a missing instance connection string."
     }
   },
   {

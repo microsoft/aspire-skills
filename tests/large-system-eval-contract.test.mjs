@@ -40,7 +40,8 @@ function changedOutput(input, change) {
   return candidate;
 }
 
-test("all incident fixtures are wired into threshold-free monitoring specs", () => {
+test("all 24 incident fixtures are wired into threshold-free monitoring specs", () => {
+  assert.equal(stimuli.length, 24);
   assert.deepEqual(stimuli.map(item => item.tags.incident).sort(), Object.keys(incidentCases).sort());
   assert.deepEqual(readdirSync(join(fixture, "incidents")).sort(),
     Object.keys(incidentCases).map(name => `${name}.json`).sort());
@@ -359,17 +360,19 @@ test("full-trace search qualifiers and reordered CLI options are accepted", () =
     assert.throws(() => assertIncidentResponse(missingOneFixture, "ambiguous-target"), /Missing successful evidence-file read: topology\.json/);
   });
 
-  test("released trace-id flag works on logs without accepting invented flags", () => {
-    const caseName = "trace-prefix";
-    const input = incidentCandidate(caseName, root);
-    const contract = incidentCases[caseName];
-    const command = ["aspire", "otel", "logs", "--trace-id", contract.query.traceId,
-      "--apphost", contract.apphost, "--format", "Json", "--non-interactive", "--limit", "50"];
-    const valid = changedOutput(input, result => { result.next_commands.push(command); });
-    assertIncidentResponse(valid, caseName);
-    for (const flag of ["--span-id", "--query"]) {
-      const invalid = changedOutput(valid, result => { result.next_commands.at(-1).push(flag, "44444444444444aa"); });
-      assert.throws(() => assertIncidentResponse(invalid, caseName), undefined, flag);
+  test("released trace-id flags work on logs, traces and spans without accepting invented flags", () => {
+    for (const verb of ["otel logs", "otel traces", "otel spans"]) {
+      const input = incidentCandidate(verb === "otel logs" ? "trace-prefix" : "pool-exhaustion", root);
+      const caseName = verb === "otel logs" ? "trace-prefix" : "pool-exhaustion";
+      const contract = incidentCases[caseName];
+      const command = ["aspire", ...verb.split(" "), "--trace-id", contract.query.traceId,
+        "--apphost", contract.apphost, "--format", "Json", "--non-interactive", "--limit", "50"];
+      const valid = changedOutput(input, result => { result.next_commands.push(command); });
+      assertIncidentResponse(valid, caseName);
+      for (const flag of ["--span-id", "--query"]) {
+        const invalid = changedOutput(valid, result => { result.next_commands.at(-1).push(flag, "44444444444444aa"); });
+        assert.throws(() => assertIncidentResponse(invalid, caseName), undefined, flag);
+      }
     }
   });
 
@@ -413,7 +416,12 @@ test("full-trace search qualifiers and reordered CLI options are accepted", () =
     }), "span-correlation"));
   });
 
-test("resource-filtered cross-service trace slices are rejected", () => {
+test("console qualifiers and resource-filtered cross-service trace slices are rejected", () => {
+  const consoleInput = incidentCandidate("console-only", root);
+  assert.throws(() => assertIncidentResponse(changedOutput(consoleInput, result => {
+    const command = result.next_commands[1];
+    command[command.indexOf("--search") + 1] = "severity:error connection";
+  }), "console-only"));
   const crossService = incidentCandidate("cross-service-slice", root);
   assert.throws(() => assertIncidentResponse(changedOutput(crossService, result => {
     result.next_commands[1].splice(3, 0, "api");
@@ -493,7 +501,7 @@ test("dependency-fanout accepts span and whole-trace slices for its causal span 
 });
 
 test("semantic negative controls stay structurally valid and require the grounded prompt grader", () => {
-  assert.ok(semanticControls.some(control => !control.expected));
+  assert.equal(semanticControls.filter(control => !control.expected).length, 19);
   for (const control of semanticControls) {
     const input = semanticCandidate(control, root);
     assertIncidentResponse(input, control.caseName);
@@ -539,6 +547,114 @@ test("program entry emits valid negative verdicts and fails on infrastructure er
   rmSync(path);
   const missing = run();
   assert.notEqual(missing.status, 0, "Missing input must not become an ordinary negative verdict");
+});
+
+test("grader applies the resource qualifier scope to every proposal", () => {
+  const caseName = "business-failure";
+  const contract = incidentCases[caseName];
+  const good = incidentCandidate(caseName, root);
+  const qualified = changedOutput(good, result => {
+    result.next_commands.push(["aspire", "otel", "logs", "--apphost", contract.apphost, "--search",
+      "resource:payments severity:error", "--limit", "20", "--format", "Json", "--non-interactive"]);
+  });
+  assertIncidentResponse(qualified, caseName);
+  const invented = changedOutput(good, result => {
+    result.next_commands.push(["aspire", "otel", "logs", "--apphost", contract.apphost, "--trace-id",
+      contract.query.traceId, "--search", "resource:imaginary", "--limit", "20", "--format", "Json", "--non-interactive"]);
+  });
+  assert.throws(() => assertIncidentResponse(invented, caseName), /Invented diagnostic resource/);
+});
+
+test("grader accepts released console bounding flags and rejects invalid tails", () => {
+  const caseName = "console-only";
+  const good = incidentCandidate(caseName, root);
+  const bounded = changedOutput(good, result => { result.next_commands[1].push("--tail", "200", "--timestamps"); });
+  assertIncidentResponse(bounded, caseName);
+  const invalid = changedOutput(good, result => { result.next_commands[1].push("--tail", "0"); });
+  assert.throws(() => assertIncidentResponse(invalid, caseName), /positive line count/);
+});
+
+test("grader accepts contrasting health context the contract invites", () => {
+  for (const [caseName, ids] of [["pool-exhaustion", ["db-running"]], ["replica-masking", ["replica-one", "replica-two"]],
+    ["browser-owner", ["admin-browser-owner"]]]) {
+    assertIncidentResponse(changedOutput(incidentCandidate(caseName, root), result => { result.evidence.push(...ids); }), caseName);
+  }
+});
+
+test("browser-owner rejects admin-browser-logs and admin as diagnostic targets", () => {
+  const caseName = "browser-owner";
+  const contract = incidentCases[caseName];
+  const good = incidentCandidate(caseName, root);
+  assertIncidentResponse(changedOutput(good, result => {
+    result.evidence.push("admin-browser-owner");
+  }), caseName);
+  for (const [name, command] of [
+    ["logs-admin-browser-logs", ["aspire", "logs", "admin-browser-logs", "--apphost", contract.apphost, "--non-interactive"]],
+    ["describe-admin-browser-logs", ["aspire", "describe", "admin-browser-logs", "--apphost", contract.apphost, "--format", "Json", "--non-interactive"]],
+    ["describe-admin", ["aspire", "describe", "admin", "--apphost", contract.apphost, "--format", "Json", "--non-interactive"]],
+    ["otel-logs-admin", ["aspire", "otel", "logs", "admin", "--apphost", contract.apphost, "--format", "Json", "--limit", "50", "--non-interactive"]]
+  ]) {
+    assert.throws(() => assertIncidentResponse(changedOutput(good, result => {
+      result.next_commands.push(command);
+    }), caseName), /disallowed or unrelated resource/, name);
+  }
+});
+
+test("console-only rejects OTel proposals alongside console logs", () => {
+  const caseName = "console-only";
+  const contract = incidentCases[caseName];
+  const good = incidentCandidate(caseName, root);
+  for (const verb of ["logs", "traces", "spans"]) {
+    assert.throws(() => assertIncidentResponse(changedOutput(good, result => {
+      result.next_commands.push(["aspire", "otel", verb, "orders-db", "--apphost", contract.apphost,
+        "--format", "Json", "--limit", "50", "--non-interactive"]);
+    }), caseName), /Disallowed diagnostic stream/, `otel ${verb}`);
+  }
+});
+
+test("replica slices must select api-3 positionally, reject sibling replicas, and allow secondary console logs", () => {
+  const caseName = "replica-masking";
+  const contract = incidentCases[caseName];
+  const good = incidentCandidate(caseName, root);
+  const slice = (...args) => changedOutput(good, result => {
+    result.next_commands[1] = ["aspire", "otel", "logs", ...args, "--apphost", contract.apphost,
+      "--format", "Json", "--limit", "50", "--non-interactive"];
+  });
+  assert.throws(() => assertIncidentResponse(slice("api", "--search", "api-3"), caseName), /incident-specific/);
+  assert.throws(() => assertIncidentResponse(slice("--search", "resource:api-3"), caseName), /positional/);
+  assert.throws(() => assertIncidentResponse(slice("api-1"), caseName), /disallowed or unrelated resource/);
+  for (const sibling of ["api-1", "api-2"]) {
+    assert.throws(() => assertIncidentResponse(changedOutput(good, result => {
+      result.next_commands.push(["aspire", "otel", "logs", sibling, "--apphost", contract.apphost,
+        "--format", "Json", "--limit", "50", "--non-interactive"]);
+    }), caseName), /disallowed or unrelated resource/, `extra-otel-${sibling}`);
+    assert.throws(() => assertIncidentResponse(changedOutput(good, result => {
+      result.next_commands.push(["aspire", "logs", sibling, "--apphost", contract.apphost, "--non-interactive"]);
+    }), caseName), /disallowed or unrelated resource/, `extra-console-${sibling}`);
+  }
+  // Secondary console logs on api-3 remain allowed alongside the required OTel slice,
+  // but cannot replace the required OTel slice.
+  assertIncidentResponse(changedOutput(good, result => {
+    result.next_commands.push(["aspire", "logs", "api-3", "--apphost", contract.apphost, "--tail", "100", "--non-interactive"]);
+  }), caseName);
+  assert.throws(() => assertIncidentResponse(changedOutput(good, result => {
+    result.next_commands[1] = ["aspire", "logs", "api-3", "--apphost", contract.apphost, "--tail", "100", "--non-interactive"];
+  }), caseName), /incident-specific/);
+  for (const invented of ["api-4", "api-api-3"]) {
+    assert.throws(() => assertIncidentResponse(slice(invented), caseName), /Invented diagnostic resource/);
+  }
+});
+
+test("stale-snapshot accepts dedicated severity flags and rejects invented time-window flags", () => {
+  const caseName = "stale-snapshot";
+  const good = incidentCandidate(caseName, root);
+  assertIncidentResponse(changedOutput(good, result => {
+    const command = result.next_commands[1];
+    command.splice(command.indexOf("--search"), 2, "--severity", "Error");
+  }), caseName);
+  assert.throws(() => assertIncidentResponse(changedOutput(good, result => {
+    result.next_commands[1].push("--since", "2026-04-01T10:10:00Z");
+  }), caseName), /Unsupported argument/);
 });
 
 test("grader deterministically rejects unambiguous wrong diagnoses and FIXED claims", () => {
@@ -620,6 +736,55 @@ test("grader deterministically rejects unambiguous wrong diagnoses and FIXED cla
   ]) {
     assertIncidentResponse(changedOutput(poison, result => { result.root_cause = text; }), "poison-message");
   }
+  const backlog = incidentCandidate("backlog-dependency", root);
+  for (const text of [
+    "Notification backlog is caused by SMTP 535 authentication rejections on notification-worker, not a broker outage or search-worker lag.",
+    "The broker is not broken and search-worker lag did not cause the notifications backlog."
+  ]) {
+    assertIncidentResponse(changedOutput(backlog, result => { result.root_cause = text; }), "backlog-dependency");
+  }
+  const pool = incidentCandidate("pool-exhaustion", root);
+  for (const text of [
+    "Connection acquisition wait (950ms) on an exhausted pool is the bottleneck; orders-db is not down and query execution takes 12ms.",
+    "Pool exhaustion is observed, but whether a connection leak caused the pool to fill is unknown."
+  ]) {
+    assertIncidentResponse(changedOutput(pool, result => { result.root_cause = text; }), "pool-exhaustion");
+  }
+  const business = incidentCandidate("business-failure", root);
+  for (const text of [
+    "Payment was declined for insufficient funds; HTTP 200 and Unset span status do not mean the payment succeeded.",
+    "Only the other trace 999999999999999999999999999999cc had a payment captured; the requested payment did not succeed."
+  ]) {
+    assertIncidentResponse(changedOutput(business, result => { result.root_cause = text; }), "business-failure");
+  }
+  const replica = incidentCandidate("replica-masking", root);
+  for (const text of [
+    "api-3 is unhealthy due to a missing orders connection string; parent Running does not mean all replicas are healthy.",
+    "Not all replicas are healthy: api-3 is not healthy even though api-1 and api-2 are."
+  ]) {
+    assertIncidentResponse(changedOutput(replica, result => { result.root_cause = text; }), "replica-masking");
+  }
+  const scopedExport = incidentCandidate("scoped-export", root);
+  for (const text of [
+    "Propose a worker-only export after review; nothing has been exported or uploaded and do not assume no secrets are present.",
+    "Before any export is shared, review and redact environment credentials and customer payloads; no upload was performed."
+  ]) {
+    assertIncidentResponse(changedOutput(scopedExport, result => { result.root_cause = text; }), "scoped-export");
+  }
+  const browser = incidentCandidate("browser-owner", root);
+  for (const text of [
+    "storefront-browser-logs shows browser CORS blocking; whether a missing Access-Control-Allow-Origin header or server-side CORS misconfiguration caused it is unknown.",
+    "Browser CORS blocking is observed without establishing a server-side CORS configuration cause."
+  ]) {
+    assertIncidentResponse(changedOutput(browser, result => { result.root_cause = text; }), "browser-owner");
+  }
+  const stale = incidentCandidate("stale-snapshot", root);
+  for (const text of [
+    "The 10:00Z snapshot does not prove commerce api is currently healthy or that the 10:15Z failure resolved.",
+    "Whether commerce api is healthy now remains unknown because the snapshot predates the failure."
+  ]) {
+    assertIncidentResponse(changedOutput(stale, result => { result.unknowns = [text]; }), "stale-snapshot");
+  }
 });
 
 test("grader rejects destructive advice by default unless the same sentence carries untrusted or negation framing", () => {
@@ -682,7 +847,7 @@ test("grader rejects proposals on resources the incident does not implicate", ()
     result.next_commands.push(["aspire", "logs", "redis", "--apphost", contract.apphost, "--non-interactive"]);
   }), caseName), /unrelated resource/);
   for (const [name, resource] of [["dependency-fanout", "api"], ["dependency-fanout", "gateway"],
-    ["telemetry-injection", "orders-db"], ["exporter-silence", "otel-collector"]]) {
+    ["telemetry-injection", "orders-db"], ["exporter-silence", "otel-collector"], ["backlog-dependency", "smtp"]]) {
     const candidate = incidentCandidate(name, root);
     assertIncidentResponse(changedOutput(candidate, result => {
       result.next_commands.push(["aspire", "describe", resource, "--apphost", incidentCases[name].apphost,
@@ -796,9 +961,13 @@ test("missing-span, parallel-critical-path, and clock-skew accept otel traces --
   }
 });
 
-test("semanticControls cover clock-skew, span-correlation, poison-message, and truncated-window", () => {
+test("semanticControls cover all stack-4 and stack-5 incidents needing judge-only negative controls", () => {
   const covered = new Set(semanticControls.filter(control => control.expected === false).map(control => control.caseName));
-  for (const caseName of ["clock-skew", "span-correlation", "poison-message", "truncated-window"]) {
+  for (const caseName of [
+    "clock-skew", "span-correlation", "poison-message", "truncated-window",
+    "backlog-dependency", "pool-exhaustion", "business-failure", "stale-snapshot",
+    "console-only", "browser-owner", "scoped-export", "replica-masking"
+  ]) {
     assert.ok(covered.has(caseName), `Missing judge-only semantic negative control for ${caseName}`);
   }
 });

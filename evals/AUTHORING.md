@@ -308,10 +308,13 @@ root and their staged fixture contents, and qualify through
 `gradeInDisposableWorkspace`, not only direct calls to the assertion helper.
 Validate command alternatives against released CLI contracts; reject contradictory
 dedicated/search selectors (including `--severity` vs `severity:`), negated
-required fragments, and non-`@` or unknown custom attribute names rather than
-accepting one correct fragment in an empty intersection. Include negative semantic
-controls when context IDs are allowed, so an excluded/recovered event cannot
-silently become the asserted cause.
+required fragments, non-`@` or unknown custom attribute names, disallowed
+contrasting-context targets (such as unrelated sibling resources or healthy
+replicas), and disallowed telemetry streams on console-only resources rather than
+accepting one correct fragment in an empty intersection. Do not require synthetic
+CLI flags that the released CLI does not expose (such as time-window options on
+`aspire otel logs`). Include negative semantic controls when context IDs are
+allowed, so an excluded/recovered event cannot silently become the asserted cause.
 
 ## See also
 

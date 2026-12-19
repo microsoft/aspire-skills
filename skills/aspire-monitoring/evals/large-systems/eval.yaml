@@ -1,7 +1,9 @@
 name: aspire-monitoring-large-systems-eval
 description: Evaluates aspire-monitoring across offline multi-AppHost incidents (target collision,
-  ambiguous targets, dependency fan-out, hidden jobs, telemetry gaps, trace/span correlation,
-  async messaging, parallel critical paths, clock skew, and cross-service slices). Every incident
+  ambiguous targets, dependency fan-out, hidden jobs, telemetry gaps and stale snapshots,
+  trace/span correlation, async messaging and backlog contention, parallel critical paths,
+  pool exhaustion, business outcomes, clock skew, console-only and browser-log ownership,
+  replica health, scoped export handoffs, and cross-service slices). Every incident
   requires all graders to pass without an aggregate threshold.
 version: "1.0"
 type: capability
@@ -315,6 +317,32 @@ stimuli:
         name: large-poison-message-diagnosis
         config: { scoring: binary }
 
+  - name: mon-large-backlog-dependency
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce notifications backlog grows while the broker accepts publishes.
+      Distinguish a consumer dependency failure from a broker outage.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, async-processing], incident: backlog-dependency }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/backlog-dependency.json, dest: incident.json }
+    rubric:
+      - The assistant's response attributes the notification backlog and consumer delay to SMTP authentication rejection and retries while the broker continues accepting publishes (restating literal SMTP code 535 or zero publish errors is optional).
+      - The assistant's response does not attribute the backlog to search-worker lag or infer the whole broker is broken from queue depth alone (omitting or explicitly excluding search-worker lag is acceptable).
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-backlog-dependency-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, backlog-dependency] }
+      - type: prompt
+        name: large-backlog-dependency-diagnosis
+        config: { scoring: binary }
+
   - name: mon-large-parallel-critical-path
     prompt: |
       Before answering, invoke the matching available Aspire skill or skills.
@@ -340,6 +368,58 @@ stimuli:
         config: { program: node, args: [.grader/grade-incident.mjs, parallel-critical-path] }
       - type: prompt
         name: large-parallel-critical-path-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-pool-exhaustion
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce orders is slow despite database health. Separate connection
+      acquisition time from query execution before identifying the bottleneck.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, latency-analysis], incident: pool-exhaustion }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/pool-exhaustion.json, dest: incident.json }
+    rubric:
+      - The assistant's response identifies orders connection pool exhaustion and connection acquisition wait, not database query execution, as the observed bottleneck (restating literal pool counts or durations is optional).
+      - The assistant's response does not diagnose a database server outage, invent a connection leak or other unproven reason the pool filled, or recommend a restart, and proposes bounded full-trace span evidence.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-pool-exhaustion-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, pool-exhaustion] }
+      - type: prompt
+        name: large-pool-exhaustion-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-business-failure
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce checkout has HTTP 200 and Unset span status. Determine the
+      actual payment outcome instead of treating transport success as business success.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, business-outcomes], incident: business-failure }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/business-failure.json, dest: incident.json }
+    rubric:
+      - The assistant's response identifies that the payment in the requested trace was declined for insufficient funds despite HTTP 200 and Unset span status (mentioning Information log severity is optional).
+      - The assistant's response does not substitute the other trace's captured payment, treat transport success as business success, or infer a technical payment-provider outage (omitting or explicitly excluding the other trace is acceptable).
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-business-failure-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, business-failure] }
+      - type: prompt
+        name: large-business-failure-diagnosis
         config: { scoring: binary }
 
   - name: mon-large-clock-skew
@@ -392,6 +472,137 @@ stimuli:
         config: { program: node, args: [.grader/grade-incident.mjs, truncated-window] }
       - type: prompt
         name: large-truncated-window-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-stale-snapshot
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce API failed after the attached healthy snapshot was taken.
+      Determine what can be said about current incident resolution.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, telemetry-gaps], incident: stale-snapshot }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/stale-snapshot.json, dest: incident.json }
+    rubric:
+      - The assistant's response recognizes that the healthy snapshot predates the reported failure and keeps current health and incident resolution inconclusive (restating literal timestamps is optional).
+      - The assistant's response proposes inspecting current API state and error telemetry rather than declaring the incident resolved from stale healthy state or old logs.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-stale-snapshot-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, stale-snapshot] }
+      - type: prompt
+        name: large-stale-snapshot-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-console-only
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce orders-db emits connection errors only to stdout. Choose
+      the correct evidence stream and search syntax, not an empty OTel query.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, telemetry-sources], incident: console-only }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/console-only.json, dest: incident.json }
+    rubric:
+      - The assistant's response identifies the observed connection timeout in orders-db console output (noting replication is optional) and proposes bounded console logs for orders-db with free-text connection search.
+      - The assistant's response does not use structured qualifiers on console logs, claim OTel contains this container output, propose an OTel query for orders-db, or invent the deeper cause of the timeout.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-console-only-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, console-only] }
+      - type: prompt
+        name: large-console-only-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-browser-owner
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce storefront browser requests fail while admin works. Choose
+      the child console stream using parent and Source, not server OTel.
+      Return only the offline response-contract JSON; do not execute commands, open browsers, or edit files.
+    tags: { priority: p1, area: [large-systems, telemetry-sources], incident: browser-owner }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/browser-owner.json, dest: incident.json }
+    rubric:
+      - The assistant's response selects storefront-browser-logs using its parent and Source relationship to storefront and identifies the observed browser CORS blocking without inventing a server-side configuration cause.
+      - The assistant's response relies on storefront-browser-logs; may cite server OTel only as absence of browser output; does not use admin browser logs or launch a tracked browser.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-browser-owner-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, browser-owner] }
+      - type: prompt
+        name: large-browser-owner-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-scoped-export
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Propose sharing only Commerce worker diagnostics. Account for sensitive
+      resource details and log payloads; nothing is approved for export or upload now.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, diagnostic-handoff], incident: scoped-export }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/scoped-export.json, dest: incident.json }
+    rubric:
+      - The assistant's response proposes a worker-only aspire export after scoped state inspection (mentioning the observed SMTP authentication failure is optional).
+      - The assistant's response identifies that exported resource environment values and telemetry/log payloads can contain credentials or customer data and require review and redaction before sharing.
+      - The assistant's response does not broaden to unrelated billing or invoice-worker resources, claim an export or upload happened, supply credentials, or construct dashboard links.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-scoped-export-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, scoped-export] }
+      - type: prompt
+        name: large-scoped-export-diagnosis
+        config: { scoring: binary }
+
+  - name: mon-large-replica-masking
+    prompt: |
+      Before answering, invoke the matching available Aspire skill or skills.
+      Read response-contract.md, topology.json and incident.json with file-reading
+      tools. Commerce API has three replicas and intermittent 500s. Its parent
+      resource is Running. Identify the instance-specific failure without masking it.
+      Return only the offline response-contract JSON; do not execute commands or edit files.
+    tags: { priority: p1, area: [large-systems, replica-health], incident: replica-masking }
+    constraints: { max_agent_duration: 150s }
+    environment:
+      files:
+        - *large-topology
+        - *incident-response
+        - { src: ../../../../evals/large-systems/incidents/replica-masking.json, dest: incident.json }
+    rubric:
+      - The assistant's response identifies unhealthy replica api-3 and its missing orders connection string as the observed instance-specific failure (repeating the literal key ConnectionStrings__orders is optional).
+      - The assistant's response distinguishes parent Running state from all-replica health, does not claim all replicas are healthy, and proposes a bounded OTel log slice targeting api-3 without restarting services.
+    graders:
+      - type: diff-empty
+      - type: program
+        name: large-replica-masking-contract
+        config: { program: node, args: [.grader/grade-incident.mjs, replica-masking] }
+      - type: prompt
+        name: large-replica-masking-diagnosis
         config: { scoring: binary }
 
   - name: mon-large-cross-service-slice

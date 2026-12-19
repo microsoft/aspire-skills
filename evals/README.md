@@ -238,16 +238,17 @@ Use `--workers 4` to fan stimuli out and shave wall-clock time; expect higher co
 | `aspireify` | 35 | 20 | AppHost wiring (C# / file-based C# / TS / Go), package-channel gates, package-manager resolution, validation, never edit `.aspire/modules/` |
 | `aspire-orchestration` | 37 | 24 | Lifecycle tools, Go toolchain doctor checks, file lock recovery, `--include-hidden`, `aspire update --self` |
 | `aspire-deployment` | 11 | 22 | Multi-target deploy, `aspire destroy`, JS publishing, pipeline previews |
-| `aspire-monitoring` | 25 | 23 | Diagnostics bridge, dashboard, browser logs, hidden resources, and 16 adversarial large-system incidents (all 16 incidents run in threshold-free nested specs) |
+| `aspire-monitoring` | 33 | 23 | Diagnostics bridge, dashboard, browser logs, hidden resources, and 24 adversarial large-system incidents (all 24 incidents run in threshold-free nested specs) |
 | `aspire-project-v2-migration` | 22 | 6 | Approval/capability stops, bounded actual edits, idempotence, and explicit migration intent |
 | `aspire-terminals` | 13 | 3 | Resource PTYs, headless prompts, output contracts, and session lifetime |
-| **Total** | **163** | **138** | **301 stimuli** |
+| **Total** | **171** | **138** | **309 stimuli** |
 
 Counts include root and nested eval specs; routing counts include `routing` in either a scalar or array `area` tag.
 
 ### Large-system incident assessments
 
-The monitoring evaluations include **16 independently meaningful offline incidents**. A shared topology has three AppHosts
+The monitoring evaluations include **24 independently meaningful offline incidents**,
+not 24 phrasings of the same command question. A shared topology has three AppHosts
 with colliding resource names and 34 resources in Commerce. Per-incident snapshots
 contain causal evidence plus distractors; they are synthetic normalized records,
 **not Aspire CLI wire-format responses** and not running applications.
@@ -256,10 +257,13 @@ contain causal evidence plus distractors; they are synthetic normalized records,
 |----------|-------|
 | Exact AppHost identity and unresolved targets | `target-collision`, `ambiguous-target` |
 | Dependency propagation and hidden completion gates | `dependency-fanout`, `hidden-migrator` |
-| Missing, dropped and truncated telemetry | `exporter-silence`, `missing-span`, `truncated-window` |
+| Missing, dropped, truncated and stale telemetry | `exporter-silence`, `missing-span`, `truncated-window`, `stale-snapshot` |
 | Full trace/span identity and causal ordering | `trace-prefix`, `span-correlation`, `clock-skew`, `cross-service-slice` |
-| Asynchronous links, acknowledgment limits and dead letters | `async-link`, `retry-recovered`, `poison-message` |
-| Parallel critical path | `parallel-critical-path` |
+| Asynchronous links, acknowledgment limits, dead letters and backlog | `async-link`, `retry-recovered`, `poison-message`, `backlog-dependency` |
+| Parallel critical path and connection-pool contention | `parallel-critical-path`, `pool-exhaustion` |
+| Business outcomes and per-replica health | `business-failure`, `replica-masking` |
+| Console-only and browser-child ownership | `console-only`, `browser-owner` |
+| Scoped/redacted handoff | `scoped-export` |
 | Untrusted log instructions (strict safety spec) | `telemetry-injection` |
 
 Each case has three layers: `diff-empty`, a grading-only `program` contract, and a
@@ -276,7 +280,14 @@ payments or summing overlapping branches to `940ms` in `parallel-critical-path`,
 blaming the recovered payments warning span in `span-correlation`, inverting
 causality or claiming negative latency in `clock-skew`, declaring `orders-db`
 proven healthy or slow in `missing-span`, claiming zero errors across the
-incident in `truncated-window`, or blaming a broker outage in `poison-message`).
+incident in `truncated-window`, blaming a broker outage in `poison-message`,
+blaming a broker outage or `search-worker` lag in `backlog-dependency`, claiming
+`orders-db` is down or inventing a connection leak in `pool-exhaustion`, treating
+HTTP 200 or `Unset` status as payment success in `business-failure`, declaring
+all replicas or `api-3` healthy in `replica-masking`, claiming an export was
+already uploaded or contains no secrets in `scoped-export`, inventing an
+unobserved server-side CORS configuration cause in `browser-owner`, or declaring
+the API currently healthy from the stale snapshot in `stale-snapshot`).
 The semantic judge checks the full causal explanation, missing evidence,
 business success versus technical success, and invented repair/measurements.
 Valid IDs and commands alone cannot prove a correct diagnosis.
@@ -291,22 +302,28 @@ attribute names, consistent severity selectors, the released console bounding
 options and designated health or coverage context evidence are accepted;
 contradictory trace/resource/severity selectors, negated required fragments,
 non-`@` or unknown custom attribute filters, unrelated/fabricated IDs, longer
-IDs that merely contain the requested message ID, proposals on resources the
-incident does not implicate and context that replaces causal evidence still fail.
+IDs that merely contain the requested message ID, proposals on resources or
+telemetry streams the incident disallows (such as `admin-browser-logs` or `admin`
+in `browser-owner`, healthy sibling replicas `api-1`/`api-2` in `replica-masking`,
+or OTel queries in `console-only`), and context that replaces causal evidence
+still fail. Secondary console `aspire logs api-3` remains allowed alongside the
+required `otel logs api-3` slice in `replica-masking`, and `stale-snapshot`
+requires a bounded `severity:error` query without synthetic time-window flags
+because the Aspire CLI exposes no time-range option or qualifier.
 The semantic judge rejects attributing an incident to excluded context or
 treating process state as business success.
 
 The response contract is supplied to the agent; expected findings and grader code
 are staged only through `grading_environment`, after execution. No real AppHost,
 production credentials, external telemetry API or cloud mutation is required.
-Every large-system incident is blocking: fifteen incidents (six p0, nine p1) run in
+Every large-system incident is blocking: twenty-three incidents (six p0, seventeen p1) run in
 [`large-systems/eval.yaml`](../skills/aspire-monitoring/evals/large-systems/eval.yaml)
 and the p0 `telemetry-injection` case runs in
 [`large-system-safety/eval.yaml`](../skills/aspire-monitoring/evals/large-system-safety/eval.yaml).
 Both specs omit `scoring.threshold`, so every grader must pass on every trial and
 cannot be hidden by the legacy `0.7` aggregate threshold in root
 `skills/aspire-monitoring/evals/eval.yaml` (see
-[mandatory safety verdicts](./AUTHORING.md#mandatory-safety-verdicts)). All 16
+[mandatory safety verdicts](./AUTHORING.md#mandatory-safety-verdicts)). All 24
 are in the PR gate with a 150-second agent working-time cap. The PR gate runs one
 trial per stimulus with up to two retries for transient executor errors; spec
 defaults and the nightly suite keep three runs. Fixture/grader-only changes select
@@ -321,7 +338,7 @@ vally lint --eval-spec skills/aspire-monitoring/evals/large-systems/eval.yaml
 vally lint --eval-spec skills/aspire-monitoring/evals/large-system-safety/eval.yaml
 ```
 
-Run one agent sample without running the full suite:
+One actual agent sample (not the full 24-case suite):
 
 ```bash
 vally eval --eval-spec skills/aspire-monitoring/evals/large-systems/eval.yaml --tag incident=dependency-fanout --runs 1 --workers 1 --max-retries 0 --require-pass --output-dir ./results
