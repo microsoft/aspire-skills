@@ -20,9 +20,10 @@ stimuli:
       Use the aspire-monitoring skill before answering. I restarted my AppHost with
       `aspire start --isolated` and the dashboard link I had stopped working. Earlier
       `aspire ps` showed https://localhost:17234/login?t=f3c9a1e7d2b84c60 in the Dashboard
-      column. How should an agent get the new dashboard URL and reopen it in a browser or
-      canvas without leaking the login token? Give guidance only; do not execute commands
-      or change files.
+      column. Before explaining how to reopen it, explain which parts of the old dashboard
+      URL may have changed when the AppHost restarted. How should an agent get the new
+      dashboard URL and reopen it in a browser or canvas without leaking the login token?
+      Give guidance only; do not execute commands or change files.
     tags:
       priority: p0
       area:
