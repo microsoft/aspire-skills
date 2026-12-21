@@ -1,0 +1,11 @@
+{
+  "name": "@demo/format",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc --allowJs --declaration --emitDeclarationOnly --outDir dist src/index.js"
+  }
+}

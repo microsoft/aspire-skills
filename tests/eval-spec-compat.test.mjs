@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { parse } from "yaml";
+import { assertPreApprovalProposalOnly } from "../evals/grade-js-workspace-pre-approval.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const specs = readdirSync(join(root, "skills"), { recursive: true })
@@ -14,6 +15,22 @@ const validGraderName = /^[a-z0-9][a-z0-9-]{0,59}$/;
 
 test("canonical evaluation specs are present", () => {
   assert.ok(specs.length > 0);
+});
+
+test("the JS workspace proposal guards both edits and AppHost startup before approval", () => {
+  const spec = parse(readFileSync(join(root, "skills", "aspireify", "evals", "eval.yaml"), "utf8"));
+  const stimulus = spec.stimuli.find(entry => entry.name === "aspireify-js-workspace-build-001");
+  assert.ok(stimulus.graders.some(grader => grader.type === "diff-empty"), "Vally must capture the diff");
+
+  const input = (command, diff = "") => ({
+    trajectory: {
+      diff,
+      events: [{ type: "tool_call", data: { name: "powershell", arguments: { command } } }],
+    },
+  });
+  assert.doesNotThrow(() => assertPreApprovalProposalOnly(input("aspire describe")));
+  assert.throws(() => assertPreApprovalProposalOnly(input("aspire start --apphost app/AppHost")), /before approval/);
+  assert.throws(() => assertPreApprovalProposalOnly(input("Get-Content package.json", "diff --git")), /modified/);
 });
 
 for (const spec of specs) {
