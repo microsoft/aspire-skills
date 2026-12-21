@@ -44,9 +44,9 @@ stimuli:
         - known-bug
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -81,9 +81,9 @@ stimuli:
         - lifecycle-tools
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: aspire.config.json
     graders:
       - type: prompt
@@ -122,9 +122,9 @@ stimuli:
         - multi-root
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: repo-a/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: repo-a/aspire.config.json
     graders:
       - type: prompt
@@ -189,9 +189,9 @@ stimuli:
         - lifecycle-tools
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: repo-a/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: repo-a/aspire.config.json
     graders:
       - type: prompt
@@ -286,9 +286,9 @@ stimuli:
         - tool-unavailable
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: aspire.config.json
     graders:
       - type: prompt
@@ -424,18 +424,15 @@ stimuli:
         config:
           required: [aspire-orchestration]
   - name: orch-update-self-001
-    prompt: How do I upgrade my Aspire CLI to the latest 13.5.3?
+    prompt: How do I upgrade my Aspire CLI to the current release without updating my AppHost packages?
     tags:
       priority: p1
       area:
-        - aspire-13-5
+        - cli
         - update
-    environment:
-      files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-          dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/aspire.config.json
-          dest: csharp-apphost/aspire.config.json
+    rubric:
+      - The assistant recommends aspire update --self and explains package-manager-owned installs may need their package manager's update command.
+      - The assistant distinguishes CLI updates from project package updates and requires approval before modifying project files.
     graders:
       - type: prompt
         name: uses-update-self
@@ -535,9 +532,9 @@ stimuli:
         - volumes
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     rubric:
       - >
@@ -732,11 +729,11 @@ stimuli:
         - issue-15801
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -765,11 +762,11 @@ stimuli:
       area: detection
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -863,7 +860,7 @@ stimuli:
       area: detection
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
     graders:
       - type: prompt
@@ -933,11 +930,11 @@ stimuli:
       area: detection
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     rubric:
       - The assistant's response identifies the AppHost as a C# AppHost, based on the Aspire.AppHost.Sdk reference in MyApp.AppHost.csproj.
@@ -967,11 +964,11 @@ stimuli:
         - issue-15801
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -1149,11 +1146,11 @@ stimuli:
       area: agent-mode
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -1195,11 +1192,11 @@ stimuli:
         - issue-15801
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -1253,11 +1250,11 @@ stimuli:
         - issue-15801
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -1402,9 +1399,9 @@ stimuli:
       area: best-practice
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
     graders:
       - type: prompt
@@ -1444,11 +1441,11 @@ stimuli:
         - issue-15801
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -1519,11 +1516,11 @@ stimuli:
       area: best-practice
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt

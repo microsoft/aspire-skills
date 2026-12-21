@@ -11,7 +11,7 @@
     },
     {
       "name": "aspire-deployment",
-      "version": "sha512-48fab8a30cdaf577d34092e7d03ba8cdc33367c78597e5ae4ca01ae42b735f1c4a18189b241b4e18359502a772c1cec1c6ce4e273d587e4733e26130a3c049f2",
+      "version": "sha512-2c6750b8205aa824225cacf32a9226d7248ad8f8fe04721ee6e322098641fbf2be366338b8143091c8e08d3fcc0b5994d19f3689f8acdeb59539db8900c40b6b",
       "files": [
         "SKILL.md",
         "references/aws.md",
@@ -58,7 +58,7 @@
     },
     {
       "name": "aspire-project-v2-migration",
-      "version": "sha512-7cd6657c07df1e4da314a3fa8c48a7068fa9f0d713c1a3cb6140334c2e756975a6bca4e512c61dedcfdc5ac8f8cfad4ef84052ca6442295d09e5569793a22ff8",
+      "version": "sha512-0a32898da8615037f59c27140ef4665f437b96644c05f7e598afdcdf7e53ef1277af33ea59bb8b2283611c900eda6698be1ca24e76e19baa6cae584aea4e5ca2",
       "files": [
         "SKILL.md",
         "references/compatibility-and-validation.md",
@@ -67,7 +67,7 @@
     },
     {
       "name": "aspire-terminals",
-      "version": "sha512-6996941783740634c91ccf0782edbf3d334fac660a3cbb7559117651b1a0da7d9022d7992f6b3fa7ba1977793be301e697254de9a1f3a74a51511eb9dc1d7131",
+      "version": "sha512-9cc2eb71e64512318954281cae2326a5ead7ba28d9905a171a376bd8c1a58eaa81a6c0cf02aa9e3064717bf5f6757506f63e7171e853b2fd9d6a3d27ae2b44d3",
       "files": [
         "SKILL.md",
         "references/apphost-terminals.md",
@@ -78,7 +78,7 @@
     },
     {
       "name": "aspireify",
-      "version": "sha512-352cb8f3b861f82b28651371205f62e24b07c32e2b3fbca53360f9dd947f073a19e48b173b9885975a755878d8b1c65fe5149a7b739f9793e8a768f746a94fc1",
+      "version": "sha512-f87578775a97b87ddd39b0985e9a1a31e68c6d187283d6278607edd3ccce6d85c8b2b291fa90ddfe24d7706a06df2752f53d5576e4cabccd539584b7c6d3e364",
       "files": [
         "SKILL.md",
         "references/apphost-wiring.md",

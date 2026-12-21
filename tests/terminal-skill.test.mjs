@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { parse } from "yaml";
 import { assertTerminalEdit } from "../evals/terminals/grade-edit.mjs";
+import { sourceConfig } from "../evals/terminals/qualify-examples.mjs";
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const base = read("evals/terminals/app/Program.cs");
@@ -35,7 +36,7 @@ test("terminal skill is version-neutral, bounded and linked to each shipped refe
   }
 });
 
-test("published examples satisfy fixture edit contracts with paired experimental suppression", () => {
+test("published examples satisfy fixture edit contracts with version-scoped warning suppression", () => {
   assert.equal(recipes.length, 4);
   for (const [mode, index] of [["dock", 0], ["prompt", 2], ["headless", 3]]) {
     assertTerminalEdit(candidate(recipes[index]), diff, mode);
@@ -45,13 +46,22 @@ test("published examples satisfy fixture edit contracts with paired experimental
   const resource = read("skills/aspire-terminals/references/resource-terminals.md")
     .match(/```csharp\n([\s\S]*?)\n```/)[1].replace("worker.WithTerminal", "resource.WithTerminal");
   assert.doesNotMatch(resource, /#pragma warning/);
-  const resourceFor136 = `#pragma warning disable ASPIRETERMINAL001\n${resource}\n#pragma warning restore ASPIRETERMINAL001`;
-  assertTerminalEdit(candidate(resourceFor136), diff, "resource");
+  assertTerminalEdit(candidate(resource), diff, "resource");
   const fluent = base.replace(
     'var resource = builder.AddExecutable("worker", "dotnet", builder.AppHostDirectory, toolPath);',
-    '#pragma warning disable ASPIRETERMINAL001\nvar resource = builder.AddExecutable("worker", "dotnet", builder.AppHostDirectory, toolPath)\n    .WithTerminal();\n#pragma warning restore ASPIRETERMINAL001'
+    'var resource = builder.AddExecutable("worker", "dotnet", builder.AppHostDirectory, toolPath)\n    .WithTerminal();'
   );
   assertTerminalEdit(fluent, diff, "resource");
+});
+
+test("resource edits on Aspire 17 reject warning pragmas", () => {
+  for (const recipe of [
+    "#pragma warning disable\nresource.WithTerminal();",
+    "#pragma warning disable ASPIRETERMINAL001\nresource.WithTerminal();",
+    "#pragma warning disable ASPIRETERMINAL001\nresource.WithTerminal();\n#pragma warning restore ASPIRETERMINAL001"
+  ]) {
+    assert.throws(() => assertTerminalEdit(candidate(recipe), diff, "resource"), /does not need warning pragmas/);
+  }
 });
 
 test("edit grading rejects prose, unrelated edits and dangerous lifetime mutations", () => {
@@ -87,6 +97,19 @@ test("terminal evals use real activation and actual-edit graders, with all routi
       assert.ok(stimulus.graders.some(grader => grader.type === "diff-empty"));
     }
   }
+});
+
+test("terminal fixture uses isolated Azure Artifacts feeds", () => {
+  const config = read("evals/terminals/NuGet.config");
+  assert.match(config, /terminal-preview[^>]+https:\/\/pkgs\.dev\.azure\.com\/dnceng\/public\/_packaging\/dotnet9\/nuget\/v3\/index\.json/);
+  assert.match(config, /terminal-public[^>]+https:\/\/pkgs\.dev\.azure\.com\/dnceng\/public\/_packaging\/dotnet-public\/nuget\/v3\/index\.json/);
+  assert.doesNotMatch(config, /api\.nuget\.org/);
+});
+
+test("qualification source override escapes XML and rejects non-HTTPS URLs", () => {
+  const config = sourceConfig('https://example.com/a<b?x=1&y="two"');
+  assert.match(config, /value="https:\/\/example\.com\/a%3Cb\?x=1&amp;y=%22two%22"/);
+  assert.throws(() => sourceConfig("http://example.com/feed"), /must use HTTPS/);
 });
 
 test("dashboard discovery activates the terminal skill without naming APIs", () => {
@@ -149,7 +172,8 @@ test("terminal API guidance preserves the 13.x and 17.0 compatibility boundaries
   assert.match(skill, /six integration REPLs[\s\S]*?Aspire 13\.6\.5/);
   assert.match(skill, /Aspire 13\.5 and 13\.6, `WithTerminal` and `TerminalOptions` require this\s+suppression; in Aspire 17\.0 they do not/);
   assert.match(skill, /`TerminalService`[\s\S]*?remain experimental in 13\.6 and\s+17\.0/);
-  assert.match(reference, /Aspire 13\.5 and 13\.6[\s\S]*?#pragma warning disable ASPIRETERMINAL001[\s\S]*?#pragma warning restore ASPIRETERMINAL001/);
+  assert.match(reference, /Resource-builder `WithTerminal` is stable in Aspire 17\.0/);
+  assert.match(reference, /Aspire 13\.5 and\s+13\.6[\s\S]*?#pragma warning disable ASPIRETERMINAL001[\s\S]*?#pragma warning restore ASPIRETERMINAL001/);
   assert.match(reference, /17\.0[\s\S]*?removes `ShowTerminalHost`/);
   assert.match(reference, /17\.0[\s\S]*?Show hidden resources/);
   assert.match(reference, /await worker\.withTerminal\(\{\s*configure:\s*async options => \{\s*options\.columns = \d+;\s*options\.rows = \d+;/);

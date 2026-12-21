@@ -7,13 +7,18 @@ a service. Keep the resource's existing command, arguments, dependencies and
 environment. For example, given an existing `worker` resource builder:
 
 ```csharp
-worker.WithTerminal();
+worker.WithTerminal(options =>
+{
+    options.Columns = 132;
+    options.Rows = 50;
+});
 ```
 
-In Aspire 13.5 and 13.6, narrowly bracket this call with
+Resource-builder `WithTerminal` is stable in Aspire 17.0. Neither `WithTerminal`
+nor `TerminalOptions` requires suppression in that version. In Aspire 13.5 and
+13.6, narrowly bracket this call with
 `#pragma warning disable ASPIRETERMINAL001` and
-`#pragma warning restore ASPIRETERMINAL001`. Aspire 17.0 does not require this
-suppression for `WithTerminal` or `TerminalOptions`.
+`#pragma warning restore ASPIRETERMINAL001`.
 
 This applies to executable, project and container execution paths. The generic
 constraint accepts `IResource`, but that does not give arbitrary non-compute

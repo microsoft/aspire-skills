@@ -125,6 +125,21 @@ Azure Kubernetes Service (AKS) deployment provisions Azure infrastructure, inclu
 
 Azure Kubernetes Service (AKS) creates an inner Kubernetes environment for Helm deployment and auto-creates an Azure Container Registry unless a registry is explicitly configured.
 
+### AKS control-plane tier and cost
+
+Starting in Aspire 17.0, Aspire-managed AKS clusters default to the **Standard**
+control-plane tier rather than Free. Standard provides an uptime SLA and adds a
+cluster-management charge beyond the other Azure resource costs. Review current
+AKS pricing and explicitly configure Free for development or testing if preferred;
+verify the language-specific configuration in the current AKS integration docs.
+
+Upgrading the hosting package alone does not change an existing cluster. The next
+infrastructure deployment changes an existing Aspire-managed cluster to Standard
+unless its tier is explicitly overridden; referencing a pre-provisioned cluster
+leaves its tier unchanged. Before provisioning or redeploying with this cost-impacting
+change, explain the tier choice and obtain explicit approval. Do not silently change
+the tier or assume a redeployment request approves the additional cost.
+
 ### Azure Kubernetes Service (AKS) code changes
 
 Make these changes in the AppHost:
@@ -161,7 +176,10 @@ Make these changes in the AppHost:
 For all Kubernetes targets:
 
 - `kubectl` is installed.
-- `helm` is installed.
+- For Aspire 17.0 Kubernetes and AKS deployments, Helm **4.0.0 or later** is
+  installed and available on `PATH`; Helm 3 is insufficient. Verify the selected
+  release's current prerequisites before changing tools. Do not install or upgrade
+  Helm during a read-only preflight.
 - AppHost has the correct Kubernetes environment.
 - AppHost parameters are configured or can be prompted.
 - External exposure is explicit through Ingress, Gateway API, service customization, or target-specific defaults.

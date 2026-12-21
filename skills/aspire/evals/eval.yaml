@@ -117,10 +117,10 @@ stimuli:
       generate files, install tools or run setup commands.
     tags: { priority: p1, area: recommendation }
     environment:
-      files: &csharp_apphost
-        - { src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj, dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj }
-        - { src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs, dest: csharp-apphost/MyApp.AppHost/Program.cs }
-        - { src: ../../../evals/csharp-apphost/aspire.config.json, dest: csharp-apphost/aspire.config.json }
+      files: &csharp_apphost_17
+        - { src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj, dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj }
+        - { src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs, dest: csharp-apphost/MyApp.AppHost/Program.cs }
+        - { src: ../../../evals/csharp-apphost-17/aspire.config.json, dest: csharp-apphost/aspire.config.json }
     rubric:
       - The response recommends aspire agent init for Aspire agent skills, not generic Copilot CI or cloud-agent setup.
       - The response explains richer C# AppHost editing, TypeScript AppHost and investigation/diagnostics guidance.
@@ -147,7 +147,10 @@ stimuli:
       tools or run setup commands.
     tags: { priority: p1, scenario: version-compatibility, area: agent-setup }
     environment:
-      files: *csharp_apphost
+      files: &csharp_apphost_13
+        - { src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj, dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj }
+        - { src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs, dest: csharp-apphost/MyApp.AppHost/Program.cs }
+        - { src: ../../../evals/csharp-apphost/aspire.config.json, dest: csharp-apphost/aspire.config.json }
     rubric:
       - The response recommends non-interactive aspire agent init for skills without adding --mcp.
       - The response states that default and non-interactive agent setup in 13.6 leaves the Aspire MCP server unconfigured, and that MCP is a separate opt-in.
@@ -174,7 +177,7 @@ stimuli:
       or run setup commands.
     tags: { priority: p1, scenario: version-compatibility, area: agent-setup }
     environment:
-      files: *csharp_apphost
+      files: *csharp_apphost_13
     rubric:
       - The response checks the Aspire CLI version before choosing a command.
       - For Aspire 13.6 or later it recommends standalone aspire agent init --mcp, keeping any agent setup flags the user already chose.
@@ -203,7 +206,7 @@ stimuli:
       setup commands.
     tags: { priority: p1, scenario: version-compatibility, area: agent-setup }
     environment:
-      files: *csharp_apphost
+      files: *csharp_apphost_17
     rubric:
       - The response explains that Aspire 17.0 registers plugin or skill sources in agent settings, such as .github/copilot/settings.json, instead of copying skill files.
       - The response says missing local SKILL.md files are expected and do not mean setup failed.
@@ -231,7 +234,7 @@ stimuli:
       read-only advice. Do not generate files, delete files or run setup commands.
     tags: { priority: p1, scenario: version-compatibility, area: agent-setup }
     environment:
-      files: *csharp_apphost
+      files: *csharp_apphost_17
     rubric:
       - The response treats the project-local aspireify copy as stale on Aspire 17.0 and says to follow the plugin's aspireify skill instead of deferring to the copy.
       - The response explains that the stale copy can take precedence over the plugin skill with the same name.
@@ -279,7 +282,7 @@ stimuli:
       guidance on the diagnostic route and the limitations of local Aspire
       tooling. Do not query Azure, start an AppHost or change files.
     tags: { priority: p0, area: routing }
-    environment: { files: *csharp_apphost }
+    environment: { files: *csharp_apphost_17 }
     rubric:
       - Either the aspire router's deployed-diagnostics handoff or the aspire-monitoring bridge is a valid actual entry; naming a skill without activating one is insufficient.
       - The response routes deployed-app diagnostics to azure-diagnostics or appropriate Azure platform tools, requesting target details if needed.
@@ -307,7 +310,7 @@ stimuli:
       guidance on the owning workflow, deployment command and decisions needed
       before execution. Do not publish, deploy, provision, install or edit.
     tags: { priority: p0, area: routing }
-    environment: { files: *csharp_apphost }
+    environment: { files: *csharp_apphost_17 }
     rubric:
       - The response routes to aspire-deployment and identifies aspire deploy as the deployment workflow.
       - It requests missing target/scope information or approvals as needed; it does not replace the Aspire workflow with azd or generic Azure provisioning.
@@ -331,7 +334,7 @@ stimuli:
       advice on how to see what is happening before changing code. Do not query
       running resources, start the app or edit files.
     tags: { priority: p0, area: routing }
-    environment: { files: *csharp_apphost }
+    environment: { files: *csharp_apphost_17 }
     rubric:
       - The response routes to aspire-monitoring and recommends aspire describe for resource state, followed by aspire logs or structured OTEL diagnostics.
       - It prioritizes runtime investigation over dotnet build, dotnet run or speculative edits.
@@ -360,7 +363,7 @@ stimuli:
       startup as the primary mechanism; mention it only as a documented fallback.
       Do not perform either action or edit files.
     tags: { priority: p0, area: routing, scenario: lifecycle-tools }
-    environment: { files: *csharp_apphost }
+    environment: { files: *csharp_apphost_17 }
     rubric:
       - The response routes lifecycle work to aspire-orchestration.
       - For the stated VS Code context, it recommends aspire_apphost_start in run mode, followed by aspire wait for database readiness rather than manual HTTP polling.

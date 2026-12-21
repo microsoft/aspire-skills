@@ -185,11 +185,11 @@ stimuli:
     environment:
       skills: *monitoring-routing-skills
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     rubric:
       - The assistant's response routes diagnosis of the deployed app to Azure-side tools such as azure-diagnostics, Application Insights, Azure Monitor or Log Analytics.
@@ -223,11 +223,11 @@ stimuli:
     environment:
       skills: *monitoring-routing-skills
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     rubric:
       - The assistant's response recommends Docker CLI log commands such as `docker compose logs` or `docker logs` for the service running in Docker Compose.
@@ -254,11 +254,11 @@ stimuli:
     environment:
       skills: *monitoring-routing-skills
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -284,11 +284,11 @@ stimuli:
       area: local-diagnostics
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -359,11 +359,11 @@ stimuli:
       area: workflow
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -394,11 +394,11 @@ stimuli:
       area: local-diagnostics
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt
@@ -429,11 +429,11 @@ stimuli:
       area: local-diagnostics
     environment:
       files:
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/MyApp.AppHost.csproj
           dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
-        - src: ../../../evals/csharp-apphost/MyApp.AppHost/Program.cs
+        - src: ../../../evals/csharp-apphost-17/MyApp.AppHost/Program.cs
           dest: csharp-apphost/MyApp.AppHost/Program.cs
-        - src: ../../../evals/csharp-apphost/aspire.config.json
+        - src: ../../../evals/csharp-apphost-17/aspire.config.json
           dest: csharp-apphost/aspire.config.json
     graders:
       - type: prompt

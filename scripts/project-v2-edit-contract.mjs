@@ -16,6 +16,13 @@ export const editCases = {
     profiles: { api: "http", worker: false },
     removeReferences: ["../Migration.Api/Migration.Api.csproj", "../Migration.Worker/Migration.Worker.csproj"]
   },
+  "qualified-17": {
+    fixture: "qualified-17-edit", appHost: "Migration.AppHost/AppHost.csproj", source: "Migration.AppHost/Program.cs",
+    files: ["Migration.AppHost/Program.cs", "Migration.AppHost/AppHost.csproj"],
+    migrate: { api: "../Migration.Api/Migration.Api.csproj" }, profiles: {},
+    removeReferences: ["../Migration.Api/Migration.Api.csproj"],
+    dotnetDiagnostic: false, packageAlreadyPresent: true
+  },
   subset: {
     fixture: "runnable-csharp", appHost, source: csharp,
     files: [csharp, appHost, "Directory.Packages.props"],
@@ -112,7 +119,7 @@ export function compactCode(text) {
 
 function registrations(source) {
   const code = compactCode(source);
-  const pattern = /\b(AddProject<[^>]+>|AddDotnetProjectBlazorGateway|AddDotnetProject|AddBlazorGateway|AddCSharpApp|addProject|addDotnetProject)\(/g;
+  const pattern = /\b(AddProject(?:<[^>]+>)?|AddDotnetProjectBlazorGateway|AddDotnetProject|AddBlazorGateway|AddCSharpApp|addProject|addDotnetProject)\(/g;
   const found = [];
   for (let match; (match = pattern.exec(code));) {
     const start = pattern.lastIndex;
@@ -212,8 +219,10 @@ function removeMigrationDiagnostics(source) {
 
 function removeMigrationPragmas(source, contract) {
   const parsedPragmas = warningPragmas(source);
+  const dotnetMinimum = contract.dotnetDiagnostic === false ? 0 : 1;
+  const dotnetMaximum = Object.keys(contract.migrate).length;
   for (const [diagnostic, minimum, maximum, required] of [
-    ["ASPIREDOTNETPROJECT001", 1, Object.keys(contract.migrate).length, /\bAddDotnetProject(?:BlazorGateway)?\(/],
+    ["ASPIREDOTNETPROJECT001", dotnetMinimum, dotnetMaximum, /\bAddDotnetProject(?:BlazorGateway)?\(/],
     ["ASPIREPROJECTS001", contract.efDiagnostic ? 1 : 0, contract.efDiagnostic ? 1 : 0, /\bapi\.AddEFMigrations\(/]
   ]) {
     const pragmas = parsedPragmas.filter(pragma => pragma.ids.includes(diagnostic));
@@ -239,7 +248,7 @@ function removeMigrationPragmas(source, contract) {
           "EF suppression extends beyond its migrations declaration");
       }
     }
-    if (diagnostic === "ASPIREDOTNETPROJECT001") {
+    if (diagnostic === "ASPIREDOTNETPROJECT001" && dotnetMinimum > 0) {
       const uncovered = registrations(source).found
         .filter(call => call.name in contract.migrate && /^AddDotnetProject(?:BlazorGateway)?$/.test(call.method))
         .map(call => call.name)
@@ -339,14 +348,23 @@ function compactXml(xml) {
     .replace(/\s+/g, "").replace(/<ItemGroup><\/ItemGroup>/g, "");
 }
 
-function assertProject(before, after, removed = [], central = false) {
+function assertProject(before, after, removed = [], central = false, packageAlreadyPresent = false) {
   const additions = xmlElements(after, central ? "PackageVersion" : "PackageReference")
     .filter(item => item.attributes.Include === "Aspire.Hosting.Dotnet");
-  assert.equal(additions.length, 1, "Expected exactly one Dotnet package entry");
-  const expected = { Include: "Aspire.Hosting.Dotnet" };
-  if (central || /<AspireVersion>/.test(before)) expected.Version = "$(AspireVersion)";
-  assert.deepEqual(additions[0].attributes, expected, "Package version ownership changed");
-  assert.match(additions[0].innerContent, /^\s*$/, "Unexpected Dotnet package child content");
+  if (packageAlreadyPresent) {
+    const existing = xmlElements(before, central ? "PackageVersion" : "PackageReference")
+      .filter(item => item.attributes.Include === "Aspire.Hosting.Dotnet");
+    assert.equal(existing.length, 1, "Expected exactly one existing Dotnet package entry");
+    assert.deepEqual(existing[0].attributes, { Include: "Aspire.Hosting.Dotnet", Version: "17.0.0" },
+      "Qualified 17.0 package version changed");
+    assert.equal(additions.length, 1, "Expected the existing Dotnet package entry to remain unchanged");
+  } else {
+    assert.equal(additions.length, 1, "Expected exactly one Dotnet package entry");
+    const expected = { Include: "Aspire.Hosting.Dotnet" };
+    if (central || /<AspireVersion>/.test(before)) expected.Version = "$(AspireVersion)";
+    assert.deepEqual(additions[0].attributes, expected, "Package version ownership changed");
+    assert.match(additions[0].innerContent, /^\s*$/, "Unexpected Dotnet package child content");
+  }
   let previous = before;
   for (const path of removed) {
     const reference = xmlElements(previous, "ProjectReference")
@@ -354,7 +372,7 @@ function assertProject(before, after, removed = [], central = false) {
     assert.ok(reference, `Missing original resource reference ${path}`);
     previous = previous.replace(reference.text, "");
   }
-  assert.equal(compactXml(after.replace(additions[0].text, "")), compactXml(previous),
+  assert.equal(compactXml(packageAlreadyPresent ? after : after.replace(additions[0].text, "")), compactXml(previous),
     "Unexpected project/package/reference changes");
 }
 
@@ -372,7 +390,8 @@ export function assertEditedFixture(beforeRoot, afterRoot, caseName, diff) {
     expected.packages["Aspire.Hosting.Dotnet"] = expected.packages["Aspire.Hosting.AppHost"];
     assert.deepEqual(JSON.parse(after(contract.config)), expected, "Unexpected TypeScript configuration changes");
   } else if (contract.appHost.endsWith(".csproj")) {
-    assertProject(before(contract.appHost), after(contract.appHost), contract.removeReferences);
+    assertProject(before(contract.appHost), after(contract.appHost), contract.removeReferences, false,
+      contract.packageAlreadyPresent);
     if (contract.files.includes("Directory.Packages.props")) {
       assertProject(before("Directory.Packages.props"), after("Directory.Packages.props"), [], true);
     }

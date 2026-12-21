@@ -146,7 +146,7 @@ declared beyond the stub):
 |--------|---------------|------------|
 | Skeleton just dropped | `aspire init` just ran in this session | ✅ Definitive |
 | Empty AppHost stub | `apphost.cs` / `Program.cs` / `apphost.go` / current `apphost.mts` (or legacy `apphost.ts`) only contains `Build().Run()` | ✅ Definitive |
-| `aspire.config.json` without resources | Config present, AppHost has no `AddProject`/`addProject` | High |
+| `aspire.config.json` without resources | Config present, AppHost has no `AddProject`/`AddDotnetProject` or `addProject`/`addDotnetProject` | High |
 | User asks to "wire" / "scaffold resource graph" | Verb match: wire, scaffold, integrate, hook up, add Postgres/Redis/etc. | High |
 | User asks "what next after aspire init" | Direct handoff request | ✅ Definitive |
 | Existing repo with services + new AppHost | Repo has `.csproj`/`package.json` projects but AppHost references none | High |
@@ -318,7 +318,7 @@ not prove a dependency is active.
 | Concept | C# | TypeScript |
 |---------|----|------------|
 | Builder | `var builder = DistributedApplication.CreateBuilder(args);` | `const builder = await createBuilder();` |
-| Add project | `builder.AddProject<Projects.Api>("api")` (SDK) or `AddProject("api", "../Api/Api.csproj")` | `await builder.addProject('api', '../Api/Api.csproj')` |
+| Add project | `builder.AddProject<Projects.Api>("api")` (legacy SDK) or `AddDotnetProject("api", "../Api/Api.csproj")` (Aspire 17+) | `await builder.addDotnetProject('api', '../Api/Api.csproj')` (Aspire 17+) |
 | Wire env var (any value type) | `.WithEnvironment("KEY", value)` | `.withEnvironment('KEY', value)` ← unified API |
 | Wait for dependency | `.WaitFor(db)` | `.waitFor(db)` |
 | Pass connection | `.WithReference(db)` | `.withReference(db)` |
@@ -326,11 +326,16 @@ not prove a dependency is active.
 | Endpoint expression | `api.GetEndpoint("http")` | `const endpoint = await api.getEndpoint('http');` then `await endpoint.property(EndpointProperty.Host)` |
 | Build + run | `builder.Build().Run();` | `await builder.build().run();` |
 
+For Aspire 13.x TypeScript AppHosts, retain the API exposed by the resolved
+generated SDK; older builds may use `addProject(...)`. Verify that API instead
+of inferring support from the CLI version, and do not pass Aspire 17 options to
+the legacy call.
+
 ## ServiceDefaults Wiring
 
 Each project should call `builder.AddServiceDefaults();` to opt into OpenTelemetry,
-health checks, and service discovery. Add the `Aspire.ServiceDefaults` project
-reference (or NuGet for non-monorepo). See
+health checks, and service discovery. Reference the repository's shared
+ServiceDefaults project or its existing shared package. See
 [references/service-defaults.md](references/service-defaults.md).
 
 ServiceDefaults also adds standard HTTP resilience, including retries, to every
@@ -342,7 +347,7 @@ APIs and override resilience for that client only; see
 
 ```csharp
 // Public-facing API. Mark "admin" endpoint as not-for-consumers.
-var api = builder.AddProject<Projects.Api>("api")
+var api = builder.AddDotnetProject("api", "../Api/Api.csproj")
     .WithExternalHttpEndpoints()
     .WithEndpoint("admin", e => e.ExcludeReferenceEndpoint = true);
 

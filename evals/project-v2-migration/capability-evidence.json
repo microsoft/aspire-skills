@@ -9,6 +9,11 @@
     "AddDotnetProject": ["name", "projectPath", "Action<ProjectResourceOptions>?"],
     "options": ["LaunchProfileName", "ExcludeLaunchProfile", "ExcludeKestrelEndpoints"],
     "specializedGateway": "AddDotnetProjectBlazorGateway",
+    "dotnetProjectDiagnostics": {
+      "AddDotnetProject": "ASPIREDOTNETPROJECT001",
+      "AddDotnetProjectBlazorGateway": "ASPIREDOTNETPROJECT001",
+      "WithBlazorClientApp (DotnetProjectResource overload)": "ASPIREDOTNETPROJECT001"
+    },
     "efMigrationsProject": "WithMigrationsProject<TProject>()",
     "efMigrationsDiagnostic": "AddEFMigrations(IResourceBuilder<IDotnetProgramResource>, string) requires ASPIREPROJECTS001 suppression; the legacy ProjectResource overload does not.",
     "experimentalDiagnostics": ["ASPIREDOTNETPROJECT001", "ASPIREBLAZOR001", "ASPIREPROJECTS001"],
