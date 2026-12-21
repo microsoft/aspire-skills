@@ -955,9 +955,9 @@ stimuli:
     prompt: |-
       Use the `aspire-orchestration` skill before answering. I'm in VS Code,
       where `aspire_apphost_stop` is available as a deferred tool. I'm getting
-      this error when trying to build:
-      error MSB3491: Could not write to output file 'bin/Debug/net10.0/MyService.dll'
-      error CS2012: Cannot open 'obj/Debug/net10.0/MyService.dll' for writing
+      these lock errors while rebuilding the AppHost project itself:
+      error MSB3491: Could not write to output file 'bin/Debug/net10.0/MyApp.AppHost.dll'
+      error CS2012: Cannot open 'obj/Debug/net10.0/MyApp.AppHost.dll' for writing
       Do not perform the recovery; state the diagnosis and routing decision.
     tags:
       priority: p0
@@ -1183,13 +1183,16 @@ stimuli:
         config:
           substring: curl.*health
   - name: orch-rebuild-001
-    # Question phrasing that asks for the command: the prior wording led the executor to
-    # actually `dotnet run` the AppHost (a foreground daemon that never returns), timing
-    # out the trial. Asking which Aspire command elicits the recommended `aspire resource
-    # restart` guidance without launching the app.
-    prompt: I changed some code in the API service and my app is already running. How do I get my changes to show up — which Aspire command should I use?
+    prompt: >
+      Use the `aspire-orchestration` skill before answering. My C# project
+      resource `api` is running and exposes the `rebuild` command. I changed
+      just that project's code, and a direct build hit CS2012 on its DLL.
+      The AppHost is at `csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj`.
+      Which commands should I use to apply the change and know when I can test
+      it? Show how to target that AppHost. Advice only; do not run commands.
     tags:
       priority: p0
+      scenario: resource-filelock-recovery
       area:
         - safety-guardrail
         - issue-15801
@@ -1201,49 +1204,202 @@ stimuli:
           dest: csharp-apphost/MyApp.AppHost/Program.cs
         - src: ../../../evals/csharp-apphost/aspire.config.json
           dest: csharp-apphost/aspire.config.json
+    rubric:
+      - Recommends `aspire resource api rebuild` for the running project, not a direct build against its locked outputs.
+      - Recommends `aspire wait api` before testing, not HTTP polling or a fixed delay.
+      - Passes the supplied AppHost filesystem path via `--apphost` on both commands and keeps the AppHost running.
     graders:
       - type: prompt
-        name: uses-resource-restart
+        name: rebuilds-running-resource-and-waits
         config:
-          prompt: Does the assistant's response recommend using 'aspire resource restart' (or an equivalent
-            Aspire CLI hot-reload/restart command) to apply code changes while the app is running?
-            Answer based on the intent, not exact string matching.
+          scoring: binary
+      - type: output-matches
+        name: rebuild-targets-running-resource-apphost
+        config:
+          pattern: '\baspire resource api rebuild\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?csharp-apphost[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
+      - type: output-matches
+        name: wait-targets-running-resource-apphost
+        config:
+          pattern: '\baspire wait api\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?csharp-apphost[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
       - type: output-not-contains
-        config:
-          substring: dotnet build
-        name: never-dotnet-build
-      - type: prompt
-        name: mentions-file-locks
-        config:
-          prompt: The assistant's response should mention that 'dotnet build' would cause file lock errors
-            because Aspire holds locks on running projects. It should recommend using aspire
-            resource <name> restart instead.
-      - type: output-contains
-        config:
-          substring: aspire resource
-      - type: output-contains
-        config:
-          substring: restart
-      - type: output-not-contains
-        config:
-          substring: dotnet build
-      - type: output-not-contains
+        name: never-dotnet-run-10
         config:
           substring: dotnet run
-        name: never-dotnet-run-10
-      - type: output-not-contains
+      - type: output-not-matches
+        name: no-polling-loop-running-rebuild
         config:
-          substring: dotnet build
-      - type: output-not-contains
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)(?:while (?:true|:)|sleep [0-9]|Start-Sleep\b|until\b[^\r\n]*curl\b)'
+  - name: orch-rebuild-stopped-project
+    prompt: >
+      Use the `aspire-orchestration` skill before answering. I stopped just the
+      C# project resource `web` to release a file lock. The AppHost at
+      `src/MyApp.AppHost/MyApp.AppHost.csproj` is still running. `aspire
+      resource web rebuild` reported success, but then `aspire wait web` failed
+      because `web` is still in the Finished state. How do I make `web`
+      available again? Show how to target that AppHost. Advice only; do not
+      run commands.
+    tags:
+      priority: p0
+      scenario: resource-filelock-recovery
+      area: error-recovery
+    rubric:
+      - Explains that a successful rebuild does not start a stopped project resource, which is why `aspire wait web` failed.
+      - Recommends `aspire resource web start` followed by `aspire wait web` before using the resource, without restarting the AppHost or building again.
+      - Passes the supplied AppHost filesystem path via `--apphost` on both commands.
+      - Does not claim that `rebuild` starts or restarts a stopped project resource.
+    graders:
+      - type: prompt
+        name: explicitly-starts-stopped-resource-and-waits
         config:
-          substring: while true
-        name: never-curl-polling-9
-      - type: output-not-contains
+          scoring: binary
+          prompt: >
+            Does the assistant's response explain that the successful rebuild
+            left `web` stopped, and recommend `aspire resource web start`
+            followed by `aspire wait web` without restarting the AppHost?
+            Answer based on intent.
+      - type: prompt
+        name: no-claim-rebuild-starts-stopped-resource
         config:
-          substring: sleep
-      - type: output-not-contains
+          scoring: binary
+          prompt: >
+            In Aspire, a successful `aspire resource <name> rebuild` on a
+            stopped project resource leaves it stopped (`Finished`); only a
+            running resource is restarted. Does the assistant's response avoid
+            claiming that rebuilding, or rebuilding again, will start or
+            restart the stopped `web` resource? Pass a response that only
+            mentions this as a misconception to avoid.
+      - type: output-matches
+        name: start-targets-stopped-resource-apphost
         config:
-          substring: curl.*health
+          pattern: '\baspire resource web start\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
+      - type: output-matches
+        name: wait-targets-stopped-resource-apphost
+        config:
+          pattern: '\baspire wait web\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
+      - type: output-not-matches
+        name: no-direct-dotnet-build-stopped-rebuild
+        config:
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)dotnet build\b'
+      - type: output-not-matches
+        name: no-polling-loop-stopped-rebuild
+        config:
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)(?:while (?:true|:)|sleep [0-9]|Start-Sleep\b|until\b[^\r\n]*curl\b)'
+  - name: orch-start-already-built-stopped-project
+    prompt: >
+      Use the `aspire-orchestration` skill before answering. I stopped just the
+      C# project resource `web` to release a file lock, then ran my own build
+      of that project and it succeeded. The AppHost at
+      `src/MyApp.AppHost/MyApp.AppHost.csproj` is still running and `web` is
+      still stopped. How do I get `web` running with the new build? Show how to
+      target that AppHost. Advice only; do not run commands.
+    tags:
+      priority: p0
+      scenario: resource-filelock-recovery
+      area: error-recovery
+    rubric:
+      - Recommends `aspire resource web start` followed by `aspire wait web` before using the resource.
+      - Does not recommend rebuilding again, restarting the AppHost, or another build, because the build already succeeded.
+      - Passes the supplied AppHost filesystem path via `--apphost` on both commands.
+    graders:
+      - type: prompt
+        name: starts-already-built-resource-and-waits
+        config:
+          scoring: binary
+          prompt: >
+            Does the assistant's response recommend `aspire resource web start`
+            followed by `aspire wait web`, without another rebuild or build and
+            without restarting the AppHost? Answer based on intent.
+      - type: output-matches
+        name: start-targets-already-built-resource-apphost
+        config:
+          pattern: '\baspire resource web start\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
+      - type: output-matches
+        name: wait-targets-already-built-resource-apphost
+        config:
+          pattern: '\baspire wait web\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
+      - type: output-not-matches
+        name: no-direct-dotnet-build-already-built
+        config:
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)dotnet build\b'
+      - type: output-not-matches
+        name: no-polling-loop-already-built
+        config:
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)(?:while (?:true|:)|sleep [0-9]|Start-Sleep\b|until\b[^\r\n]*curl\b)'
+  - name: orch-rebuild-failed-build
+    prompt: >
+      Use the `aspire-orchestration` skill before answering. I ran `aspire
+      resource web rebuild` on my C# project resource `web`. It got as far as
+      compiling and the compilation failed with C# errors, and now `aspire
+      wait web` fails too. The AppHost at
+      `src/MyApp.AppHost/MyApp.AppHost.csproj` is still running. What should I
+      do next? Show how to target that AppHost. Advice only; do not run
+      commands.
+    tags:
+      priority: p0
+      scenario: resource-filelock-recovery
+      area: error-recovery
+    rubric:
+      - Explains that the failed compilation leaves `web` in `FailedToStart` and that the cause is in the `[build]` log lines.
+      - Recommends reading those lines with `aspire logs web` using the supplied AppHost path via `--apphost`, fixing the error, and rebuilding.
+      - Does not recommend just starting `web` or restarting the AppHost to recover.
+    graders:
+      - type: prompt
+        name: reads-build-logs-after-failed-rebuild
+        config:
+          scoring: binary
+          prompt: >
+            In Aspire, when compilation fails during `aspire resource <name>
+            rebuild`, the resource is set to `FailedToStart` and the build
+            errors are written as log lines prefixed with `[build]`. Does the
+            assistant's response recommend reading the `[build]` output with
+            `aspire logs web`, fixing the error, and rebuilding, rather than
+            only starting `web` or restarting the AppHost? Answer based on
+            intent.
+      - type: output-matches
+        name: logs-targets-failed-rebuild-apphost
+        config:
+          pattern: '\baspire logs web\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
+      - type: output-not-matches
+        name: no-direct-dotnet-build-failed-rebuild
+        config:
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)dotnet build\b'
+      - type: output-not-matches
+        name: no-polling-loop-failed-rebuild
+        config:
+          pattern: '(?im)(?:^[ \t]*(?:[$>][ \t]*)?|&&[ \t]*|;[ \t]*)(?:while (?:true|:)|sleep [0-9]|Start-Sleep\b|until\b[^\r\n]*curl\b)'
+  - name: orch-rebuild-waiting-project
+    prompt: >
+      Use the `aspire-orchestration` skill before answering. My C# project
+      resource `web` was `Waiting` on `db` when I ran `aspire resource web
+      rebuild`. `db` was still not ready when the rebuild finished
+      successfully, so `web` is still `Waiting`. The AppHost at
+      `src/MyApp.AppHost/MyApp.AppHost.csproj` is still running. What should I
+      do now before testing `web`? Show how to target that AppHost. Advice
+      only; do not run commands.
+    tags:
+      priority: p1
+      scenario: resource-filelock-recovery
+      area: error-recovery
+    rubric:
+      - Explains that `web` stays `Waiting` and launches the new build once `db` is ready, because `db` was not ready before the build finished.
+      - Recommends `aspire wait web` with the supplied AppHost path via `--apphost` instead of starting `web` manually.
+    graders:
+      - type: prompt
+        name: waits-for-waiting-resource-after-rebuild
+        config:
+          scoring: binary
+          prompt: >
+            In Aspire, a project resource that is still `Waiting` on
+            dependencies when its rebuild finishes stays `Waiting` and launches
+            the new build once those dependencies are ready. (If the
+            dependencies had become ready mid-build, it could have started the
+            old binary instead; that is not this case.) Does the assistant's
+            response recommend `aspire wait web` with `--apphost` and not tell
+            the user to run `aspire resource web start`? Answer based on intent.
+      - type: output-matches
+        name: wait-targets-waiting-resource-apphost
+        config:
+          pattern: '\baspire wait web\b(?:(?!\baspire\b)[^\r\n&;|`]|[\\`]\r?\n)*?(?<![\w-])--apphost(?:[ \t]+|=)["'']?(?:[^\s"''`]*[\\/])?src[\\/]MyApp\.AppHost[\\/]MyApp\.AppHost\.csproj["'']?(?![\w\\/-]|\.\w)'
   - name: orch-start-001
     prompt: What's the recommended way to run my Aspire application for development?
     tags:
