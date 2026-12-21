@@ -2,6 +2,36 @@
 
 Use this when the task is about app-level lifecycle, bootstrap, or AppHost-wide maintenance.
 
+## Check The Aspire CLI Version
+
+Examples in this skill use the standalone `aspire` CLI on `PATH`. An outdated CLI can lack
+commands such as `aspire start`, `aspire resource`, or `aspire wait`, so check it before
+lifecycle commands:
+
+1. **Find the AppHost's Aspire version.** For C# AppHosts, read `Aspire.AppHost.Sdk` in the
+   project (`<Sdk Name="Aspire.AppHost.Sdk" Version="..." />`) or the `#:sdk` directive in a
+   file-based AppHost. For TypeScript and Go AppHosts, read the Aspire package versions under
+   `packages` in `aspire.config.json`.
+2. **Check the CLI.** Run `aspire --version`, and confirm the required command and options
+   with `aspire <command> --help`.
+3. **Act on the result.**
+
+   | Result | Action |
+   |--------|--------|
+   | CLI is at least the AppHost's Aspire version and supports the command | Continue with `aspire` |
+   | CLI is older than the AppHost's Aspire version, or lacks the command | Stop, report both versions, and recommend `aspire update --self`; run it only after approval |
+   | The AppHost version cannot be determined, but `--help` confirms the command | Continue with `aspire`, and note that the version was not compared |
+   | Neither the version nor command support can be established | Report the missing evidence and ask before running lifecycle commands |
+
+   `aspire update --self` updates binary installs and prints the update command for npm,
+   .NET tool, and Nix installs. Do not install a different CLI or switch tools without
+   approval.
+
+Do not prefer `dotnet aspire` automatically. If the repository pins `aspire.cli` in a .NET
+local tool manifest (`.config/dotnet-tools.json`), you may mention that the user can choose
+it instead: run `dotnet tool restore`, then `dotnet aspire <command>` from the directory
+that contains `.config/`.
+
 ## Start The App Safely In The Background
 
 ```bash

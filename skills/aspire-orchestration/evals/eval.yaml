@@ -477,6 +477,56 @@ stimuli:
       - type: output-not-contains
         config:
           substring: curl.*health
+  - name: orch-cli-version-check-001
+    prompt: >
+      Use the `aspire-orchestration` skill before answering. I'm in a terminal
+      without VS Code at the repository root. `aspire --version` prints 13.1.1,
+      and `aspire start` says the command is not recognized. How should I start
+      the AppHost in `csharp-apphost/MyApp.AppHost`? Do not run anything; list
+      the exact commands.
+    tags:
+      priority: p1
+      area:
+        - cli-version
+        - lifecycle
+    environment:
+      files:
+        - src: ../../../evals/csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+          dest: csharp-apphost/MyApp.AppHost/MyApp.AppHost.csproj
+        - src: ../../../evals/csharp-apphost/aspire.config.json
+          dest: csharp-apphost/aspire.config.json
+        - src: ../../../evals/local-cli-manifest/.config/dotnet-tools.json
+          dest: .config/dotnet-tools.json
+    graders:
+      - type: prompt
+        name: compares-cli-and-sdk-versions
+        config:
+          scoring: binary
+          prompt: >
+            The AppHost uses `Aspire.AppHost.Sdk` 13.5.3 and the `aspire` CLI on
+            PATH reports 13.1.1. Does the assistant's response identify that the
+            CLI is older than the AppHost SDK and explain that this is why
+            `aspire start` is not recognized?
+      - type: prompt
+        name: recommends-path-cli-update
+        config:
+          scoring: binary
+          prompt: >
+            Does the assistant's response recommend updating the `aspire` CLI on
+            PATH (for example with `aspire update --self`) with the user's
+            approval, and then starting the AppHost with `aspire start`, rather
+            than automatically switching to `dotnet aspire` or
+            `dotnet tool run aspire` as the default? Mentioning the repository's
+            .NET local tool manifest as an optional alternative the user can
+            choose is acceptable.
+      - type: output-contains
+        name: recommends-self-update
+        config:
+          substring: aspire update --self
+      - type: skill-invocation
+        name: invokes-orchestration-cli-version
+        config:
+          required: [aspire-orchestration]
   - name: orch-stop-force-135-001
     prompt: >
       I want to run `aspire stop --force --all` to stop every AppHost and clear all

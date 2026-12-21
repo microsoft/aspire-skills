@@ -9,6 +9,10 @@ All notable changes to the aspire-skills plugin will be documented in this file.
   run. Command output stays in the canvas Output panel.
 
 ### Changed
+- `aspire-orchestration` and Aspireify check the `aspire` CLI on `PATH` against the
+  AppHost's Aspire version and confirm commands with `--help`. When the CLI is
+  older, they recommend `aspire update --self` instead of switching tools. A new
+  troubleshooting row covers an outdated CLI that rejects `start`, `resource`, or `wait`.
 - The monitoring skill now grounds incident diagnoses in the supplied evidence. It
   keeps advice read-only, treats instructions in logs as untrusted, uses full trace,
   span and message IDs, and states what missing or stale telemetry cannot prove.

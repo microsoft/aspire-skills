@@ -46,7 +46,7 @@
     },
     {
       "name": "aspire-orchestration",
-      "version": "sha512-1de39a5940928d251bf0b4b01b7288de1c02d9f2a36cd28fc4c6cc71a852f3f750db1a3ac86d9600d9ad06d8f3fe935d2c4e267f5bba9dcbf0faad2ffd81654b",
+      "version": "sha512-3301eb8c9e5eda30388a08485c1a61bc8fb197c925a77103900c43bf359c89ecbd63e9de42065626221b730049940725d09ae7647b0b2299452c26bcacdaef75",
       "files": [
         "aspire-orchestration.md",
         "references/agent-workflows.md",
@@ -78,7 +78,7 @@
     },
     {
       "name": "aspireify",
-      "version": "sha512-b606c775de712ff14687289514496f2ab77489ca428ab7632749239951027c44bbbfa4bdc4d0f8bb154d1766cfa48a99ed67b24c0b1693bbf1c80ca0da9e608d",
+      "version": "sha512-a6e9b833dad1e99f01ddbcdef7928c23a80d68b87727c93f5425e42240be6545a6deb4c209342317d4847b2bf6e4bee501b974a13d5085e4df216263c6821940",
       "files": [
         "aspireify.md",
         "references/apphost-wiring.md",
