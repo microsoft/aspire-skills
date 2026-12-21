@@ -4,6 +4,9 @@ on:
   # Like microsoft/aspire, run only for PRs into protected branches and skip
   # `edited`. Retargeting a PR doesn't itself queue a run. Its required check
   # may already have a result from an earlier run, or may wait for a new push.
+  # Do not replace pull_request with pull_request_target: Skill Eval makes
+  # organization-billed model requests and must never run fork code with a
+  # privileged token.
   pull_request:
     branches:
       - main
@@ -14,13 +17,12 @@ on:
       - main
       - dev
       - release/**
-  merge_group:
 
 permissions:
   contents: read
 
-# A newer PR run replaces the previous one. Push and merge-queue runs get their
-# own group, so they are never cancelled or superseded while pending.
+# A newer PR run replaces the previous one. Push runs get their own group, so
+# they are never cancelled or superseded while pending.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: true
@@ -30,7 +32,9 @@ jobs:
     name: Detect required checks
     runs-on: ubuntu-latest
     outputs:
+      run_catalogs: ${{ steps.detect.outputs.run_catalogs }}
       run_skill_lint: ${{ steps.detect.outputs.run_skill_lint }}
+      run_skill_eval: ${{ steps.detect.outputs.run_skill_eval }}
     steps:
       - name: Checkout
         if: github.event_name == 'pull_request'
@@ -46,27 +50,69 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
+          ACTOR: ${{ github.actor }}
         run: |
+          run_catalogs=true
           run_skill_lint=true
+          run_skill_eval=true
           if [ "$EVENT_NAME" = pull_request ]; then
             range="${BASE_SHA:?Missing pull request base SHA}...${HEAD_SHA:?Missing pull request head SHA}"
-            status=0
-            git diff --quiet --no-renames "$range" -- \
-              ':(glob)**/SKILL.md' ':(glob)**/*.yaml' '.vally.yaml' \
-              '.github/workflows/ci.yml' '.github/workflows/skill-lint.yml' || status=$?
-            case "$status" in
-              0)
-                run_skill_lint=false
-                echo "::notice::No skill, eval-spec, or CI workflow changes; skipping Skill Lint."
-                ;;
-              1) ;;
-              *)
-                echo "::error::Could not compare the pull request base and head."
-                exit "$status"
-                ;;
-            esac
+            # Succeeds when the PR changes any of the given paths.
+            changed() {
+              local status=0
+              git diff --quiet --no-renames "$range" -- "$@" || status=$?
+              case "$status" in
+                0) return 1 ;;
+                1) return 0 ;;
+              esac
+              echo "::error::Could not compare the pull request base and head."
+              exit "$status"
+            }
+
+            # The catalog check regenerates opencode/ from skills/ with these
+            # scripts, so any of them can make the committed catalog stale.
+            if ! changed 'skills' 'opencode' 'package.json' \
+                'scripts/build-opencode-catalog.mjs' 'scripts/check-opencode-catalog.mjs' \
+                'scripts/release-catalog.mjs' 'scripts/release-git.mjs' \
+                '.github/workflows/ci.yml' '.github/workflows/catalog-check.yml'; then
+              run_catalogs=false
+              echo "::notice::No skill, catalog, or catalog tooling changes; skipping OpenCode catalogs."
+            fi
+
+            if ! changed ':(glob)**/SKILL.md' ':(glob)**/*.yaml' '.vally.yaml' \
+                '.github/workflows/ci.yml' '.github/workflows/skill-lint.yml'; then
+              run_skill_lint=false
+              echo "::notice::No skill, eval-spec, or CI workflow changes; skipping Skill Lint."
+            fi
+
+            # Coarse on purpose: any change under skills/ (references and
+            # fixtures included), the global eval config, or an eval helper
+            # calls Skill Eval, whose select job picks the exact skills and
+            # selects nothing for skills without eval specs. Keep the helper
+            # list in sync with the patterns select recognizes.
+            if ! changed 'skills' '.vally.yaml' \
+                '.github/workflows/skill-eval.yml' \
+                'scripts/redact-eval-artifacts.mjs' 'scripts/check-eval-results.mjs' \
+                'evals/grade-routing-entry.mjs' 'evals/grade-external-handoff.mjs' \
+                'evals/external-dependencies-python'; then
+              run_skill_eval=false
+              echo "::notice::No skill or eval changes; skipping Skill Eval."
+            # Like microsoft/aspire's model-backed workflows, evaluate only PRs
+            # from branches in this repository, which only users with write
+            # access can push. Fork PRs get a read-only token that cannot make
+            # Copilot requests, and Dependabot-triggered runs lack the
+            # permission too, so both skip the evaluation.
+            elif [ "${HEAD_REPO:?Missing pull request head repository}" != "${BASE_REPO:?Missing pull request base repository}" ] \
+                || [ "$ACTOR" = 'dependabot[bot]' ]; then
+              run_skill_eval=false
+              echo "::notice::Skill Eval makes organization-billed model requests and does not run for fork PRs or Dependabot; skipping Skill Eval."
+            fi
           fi
+          echo "run_catalogs=$run_catalogs" >> "$GITHUB_OUTPUT"
           echo "run_skill_lint=$run_skill_lint" >> "$GITHUB_OUTPUT"
+          echo "run_skill_eval=$run_skill_eval" >> "$GITHUB_OUTPUT"
 
   tests:
     name: Tests
@@ -74,6 +120,8 @@ jobs:
 
   catalogs:
     name: OpenCode catalogs
+    needs: changes
+    if: needs.changes.outputs.run_catalogs == 'true'
     uses: ./.github/workflows/catalog-check.yml
 
   skill-lint:
@@ -82,11 +130,22 @@ jobs:
     if: needs.changes.outputs.run_skill_lint == 'true'
     uses: ./.github/workflows/skill-lint.yml
 
+  skill-eval:
+    name: Skill Eval
+    needs: changes
+    if: needs.changes.outputs.run_skill_eval == 'true'
+    # A called workflow can only narrow the caller's token, so grant the
+    # Copilot request scope its evaluation job needs here.
+    permissions:
+      contents: read
+      copilot-requests: write
+    uses: ./.github/workflows/skill-eval.yml
+
   # The only check the branch rulesets need to require. It always runs, and it
   # fails unless every check this event needed succeeded.
   results:
     name: Final Results
-    needs: [changes, tests, catalogs, skill-lint]
+    needs: [changes, tests, catalogs, skill-lint, skill-eval]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -95,9 +154,12 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           TESTS_RESULT: ${{ needs.tests.result }}
+          RUN_CATALOGS: ${{ needs.changes.outputs.run_catalogs }}
           CATALOGS_RESULT: ${{ needs.catalogs.result }}
           RUN_SKILL_LINT: ${{ needs.changes.outputs.run_skill_lint }}
           SKILL_LINT_RESULT: ${{ needs.skill-lint.result }}
+          RUN_SKILL_EVAL: ${{ needs.changes.outputs.run_skill_eval }}
+          SKILL_EVAL_RESULT: ${{ needs.skill-eval.result }}
         run: |
           status=0
           # A needed check must succeed. An unneeded check may only be skipped
@@ -111,7 +173,8 @@ jobs:
             status=1
           }
           require "Detect required checks" true "$CHANGES_RESULT"
-          require "OpenCode catalogs" true "$CATALOGS_RESULT"
+          require "OpenCode catalogs" "$RUN_CATALOGS" "$CATALOGS_RESULT"
           require "Tests" true "$TESTS_RESULT"
           require "Skill Lint" "$RUN_SKILL_LINT" "$SKILL_LINT_RESULT"
+          require "Skill Eval" "$RUN_SKILL_EVAL" "$SKILL_EVAL_RESULT"
           exit "$status"
