@@ -10,12 +10,15 @@ Start the AppHost with `aspire start` so the CLI manages background execution. I
 aspire start --isolated
 ```
 
-If the next step depends on one resource, wait for it explicitly:
+Then wait for the app before using it:
 
 ```bash
 aspire start --isolated
-aspire wait myapi
+aspire wait --all
 ```
+
+If the next step depends on only one resource, `aspire wait myapi` is enough. On Aspire CLI 17.0 and earlier, which
+have no `--all`, wait for each resource the task needs ([fallback](resource-management.md#older-aspire-clis)).
 
 Keep these points in mind:
 
