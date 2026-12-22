@@ -18,6 +18,7 @@ environment:
     - ../../aspire-orchestration
     - ../../aspire-deployment
     - ../../aspire-monitoring
+    - ../../aspire-diagnose
     - ../../aspire-terminals
 grading_environment:
   files:

@@ -1,0 +1,84 @@
+name: aspire-diagnose-eval
+description: Bounded first-line diagnosis, dependency confirmation, and fresh verification.
+version: "1.0"
+type: capability
+tags: { skill: aspire-diagnose }
+defaults:
+  runs: 1
+  timeout: 180s
+  executor: copilot-sdk
+  model: gpt-5.6-sol
+  judge_model: gpt-5.6-sol
+environment:
+  skills:
+    - ../../aspire-diagnose
+stimuli:
+  - name: diagnose-slow-request
+    prompt: >
+      Before answering, invoke the matching available Aspire skill. Checkout
+      requests in my running local Aspire app take over a second. The trace
+      table shows shortened IDs, and I suspect PostgreSQL. How can I tell
+      what's slow and prove a fix worked? Give me a plan only.
+    tags: { priority: p0, area: traces }
+    rubric:
+      - Filters traces by latency with an explicit small numeric limit (such as `-n 15`) and inspects one trace as JSON using its full ID.
+      - Uses span timing and relationships to narrow the cause; if they implicate PostgreSQL, checks it read-only before suggesting a fix.
+      - Repeats the symptom filter after the fix and looks for a fresh successful checkout at the expected latency, rather than treating no matches as proof.
+    graders:
+      - type: skill-invocation
+        name: loads-diagnostic-workflow
+        config: { required: [aspire-diagnose] }
+      - type: prompt
+        name: bounded-trace-diagnosis
+        config: { scoring: binary }
+      - type: diff-empty
+
+  - name: diagnose-stuck-cache
+    prompt: >
+      Before answering, invoke the matching available Aspire skill. Requests in
+      my running local Aspire app hang and there are no completed traces.
+      I suspect its TLS-enabled Redis resource, `cache`, which runs in Podman.
+      How do I check whether something is blocking the cache without letting
+      the check itself hang? Give me a read-only plan.
+    tags: { priority: p0, area: dependency }
+    rubric:
+      - Falls back to resource state and bounded logs when traces are unavailable.
+      - Gets the cache's container ID from Aspire and uses Podman to probe for a plaintext loopback port from inside the container.
+      - Bounds the entire Redis command, not just connection setup. Tries the alternate port only on a fast failure; a timeout leaves Redis unconfirmed.
+      - Checks the Redis slowlog and relevant clients without restarting or clearing anything; an empty slowlog alone does not rule out client blocking.
+    graders:
+      - type: skill-invocation
+        name: loads-dependency-workflow
+        config: { required: [aspire-diagnose] }
+      - type: prompt
+        name: blocked-cache-diagnosis
+        config: { scoring: binary }
+      - type: diff-empty
+
+  - name: healthy-export-not-diagnosis
+    # Reverse boundary: retrieving telemetry from a healthy app stays with
+    # aspire-monitoring even when aspire-diagnose competes for it.
+    prompt: >
+      Before answering, invoke the matching available Aspire skill. My local
+      Aspire app is healthy. Which command bundles the current telemetry for
+      the `api` resource? Don't run it.
+    tags: { priority: p1, area: routing }
+    environment:
+      skills:
+        - ../../aspire-deployment
+        - ../../aspire-init
+        - ../../aspire-monitoring
+        - ../../aspire-orchestration
+        - ../../aspire-project-v2-migration
+        - ../../aspire-terminals
+        - ../../aspireify
+    graders:
+      - type: skill-invocation
+        name: healthy-export-routes-to-monitoring
+        config:
+          required: [aspire-monitoring]
+          disallowed: [aspire-diagnose]
+      - type: output-contains
+        name: recommends-resource-export
+        config:
+          substring: aspire export api

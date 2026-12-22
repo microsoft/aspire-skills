@@ -17,6 +17,13 @@
       ]
     },
     {
+      "name": "aspire-diagnose",
+      "version": "sha512-7c281243012483c9660052a5107c004bcb2ab01410cce9678b337d11a6131bea80687b932a082c9b47707d7e732a70bea2b9dfa205946bd5847f93032ebd442f",
+      "files": [
+        "SKILL.md"
+      ]
+    },
+    {
       "name": "aspire-init",
       "version": "sha512-57510f8f50e37ce518778283438c28c47b02bc2eca4fff16d58fc299e2c62b448efe1f6ba0d7d77e68fda275404fff72a1e23af6991acc944685a5e0d5e73247",
       "files": [
@@ -27,7 +34,7 @@
     },
     {
       "name": "aspire-monitoring",
-      "version": "sha512-13725675d3a2f196411d712220cdefe7d9ff74c3092cf68e3b9b21a619ef907068c4f2aea49e8461fb95cbd43a18edb44fca2ab5591694715ef96b6cb13ec6f9",
+      "version": "sha512-4a2049d1d2dc67f88dbda407e0445ac0f06a55823cd39815fb01a8202ec7b18b2d76222823629b671bfa02a7208eedfe1a692b90eade6e4b1f7249e139648db6",
       "files": [
         "SKILL.md",
         "references/diagnostics-bridge.md",
